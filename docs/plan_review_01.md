@@ -129,7 +129,20 @@ Items 1–3 (panic containment, supervisor, resume-under-panic) must be answered
 
 **Recommendation:** FRB v2 as the default choice, manual JSON-C-ABI as escape hatch if FRB's build chain fights a target. The boundary *contract* (DTOs only, explicit life cycle, headless initializability per D2) matters more than the tool and holds in both cases. Decide in Phase 0 spike, measured against a real streaming progress test on Linux + Android emulator.
 
-**Spike evidence (T002, 2026-11-23, desktop/Linux only):** six boundary crossings (sync DTO, cursor paging, wall-clock progress stream, typed error enum, deliberate panic with process-survival, opaque handle with Drop count) all PASS live; `cargo test`/`clippy`/`fmt`, `flutter analyze`/`test`/`build linux` green. Boundary panic → Dart `PanicException` carrying the full Rust backtrace, runtime stays alive. Measured friction: async-by-default (sync = `#[frb(sync)]` opt-in); `u64 → BigInt` while `u32 → int`; streams require `StreamSink<T>` parameter style (`impl Stream<Item>` returns unsupported); enums pull in freezed; codegen silently skips unparseable fns unless `stop_on_error: true`. Full log in [plan/tasks/T002](../plan/tasks/T002-ffi-spike-desktop.md). **Decision write-up remains T003's closing item** (its Android-rider is deferred to T022 per platform order).
+**Spike evidence (T002, 2026-11-23, desktop/Linux only):** six boundary crossings (sync DTO, cursor paging, wall-clock progress stream, typed error enum, deliberate panic with process-survival, opaque handle with Drop count) all PASS live; `cargo test`/`clippy`/`fmt`, `flutter analyze`/`test`/`build linux` green. Boundary panic → Dart `PanicException` carrying the full Rust backtrace, runtime stays alive. Measured friction: async-by-default (sync = `#[frb(sync)]` opt-in); `u64 → BigInt` while `u32 → int`; streams require `StreamSink<T>` parameter style (`impl Stream<Item>` returns unsupported); enums pull in freezed; codegen silently skips unparseable fns unless `stop_on_error: true`. Full log in [plan/tasks/T002](../plan/tasks/T002-ffi-spike-desktop.md).
+
+**DECIDED 2026-11-23 (from desktop evidence alone; Android leg rides T022 prep):** **D3 = flutter_rust_bridge v2** for every Dart↔Rust crossing.
+
+- **Version pinning law:** codegen `2.13.0` == Rust crate `flutter_rust_bridge = "=2.13.0"` == pubspec `flutter_rust_bridge: 2.13.0`, all three lockstep. Codegen runs **repo-local** (`.tools/bin`, gitignored) — the machine-global `flutter_rust_bridge_codegen` v1.80.1 belongs to another project and must never be invoked here. Upgrades are a deliberate, three-place, same-day change.
+- **Boundary contract unchanged** (DTO-only, explicit lifecycle, headless initializability per D2): the spike proved the tool can carry the contract, and the contract survives any future tool swap.
+- **Invariant de-risking the Android deferral:** Kotlin → Rust calls are JNI + `extern "C"` **regardless of D3** — D3 governs the Dart↔Rust edge only, so D2's headless-init constraint is not held hostage by this decision.
+- **Android assumption**: FRB v2 is vendor-supported on Android via its cargokit path (the same wrapper that built Linux in T002); re-validated at T022 prep (arm64 `.so`, emulator run, Kotlin headless-init prototype).
+- **Escape-hatch criteria** — reassess D3 (per-crossing or whole bridge, falling back to manual JSON C ABI behind the same DTO contract) only when any of:
+  1. FRB's build chain fails outright on a target platform after one bounded attempt (T022 prep is that first attempt for Android).
+  2. A behavioral defect in the FRB runtime persists past one deliberate fix attempt within a task (e.g., panic-boundary regression, stream-cancellation leak).
+  3. A hard product constraint (startup latency, binary size) whose cause is traced to FRB runtime overhead and that a thinner ABI demonstrably meets in a prototype.
+
+  Escaping on a criterion does not weaken D2/D2.a duties nor the DTO discipline.
 
 ---
 
@@ -184,7 +197,7 @@ Keep `AppCapabilities` config plumbing from day one; **defer** Personal/Family a
 |---|---|---|---|
 | D1 | Native-only thin client, no AWS SDK | Agreed (direction) | Sub-decisions resolved: from-scratch, in-workspace crate; extraction trigger written; capture-once testing strategy agreed |
 | D2 | Engine = core-as-a-service + durable resume | Agreed | Spike acceptance criteria defined; hosting model confirmed against Syncthing wrapper source (`research_01_syncthing_android_hosting.md`); Android do-not-lose list written (§ D2.a); plan Phase 0 to absorb |
-| D3 | FFI: FRB v2 recommended, manual C ABI escape hatch | Open | Decide in Phase 0 with streaming-progress spike |
+| D3 | FFI = FRB v2, 2.13.0 pin law (codegen/rust/pubspec lockstep, repo-local codegen); escape-hatch criteria recorded | **Decided 2026-11-23** | From desktop spike (T002); Android re-validation rides T022 prep; Kotlin→Rust stays JNI+`extern "C"` regardless |
 | D4 | Linux credentials: keyring + passphrase-encrypted fallback | Agreed (option 2 direction) | Per-connection vs master secret still open |
 | D5 | B2 semantics verification list | Agreed (verify list) | Native-only landing makes part of it moot; still document |
 | D6 | Defer edition split | Agreed (defer) | Capability plumbing kept |

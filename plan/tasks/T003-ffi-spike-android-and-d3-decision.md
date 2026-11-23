@@ -1,12 +1,18 @@
 # T003 — D3 decision: FFI mechanism (desktop evidence; Android spike deferred)
 
-- **Status:** `not-started` (desktop spike evidence complete, waiting in [T002](T002-ffi-spike-desktop.md) — this task is unblocked; Android spike rider runs with T022 per platform order)
+- **Status:** `in-progress` (decision recorded 2026-11-23 — closing item = user commit review, same gate as T001/T002)
 - **Milestone:** M0 ([index.md](../index.md))
 - **Depends on:** [T002](T002-ffi-spike-desktop.md) — aggregates T002's evidence into the decision
 
-## Goal
+## Result
 
-Record the D3 decision (FRB v2 vs manual C ABI escape hatch) into `plan_review_01.md`, gating T012. Per the platform-order decision (2026-11-23: Linux → Windows → Android), this is now decided from **desktop evidence alone**; the Android leg moved to T022 prep.
+**D3 = FRB v2, locked** — written into `plan_review_01.md` §D3 ([commit on main](../../docs/plan_review_01.md)):
+
+- Decision paragraph with rationale drawn from the T002 evidence (six crossings live, panic containment with backtraces, cargokit built the Linux bundle end-to-end).
+- **Version pinning law:** codegen 2.13.0 == `flutter_rust_bridge = "=2.13.0"` == pubspec `2.13.0`; codegen repo-local at `.tools/bin/` (global v1.80.1 belongs to another project).
+- **Escape-hatch criteria** (per-crossing or whole bridge → manual JSON C ABI, behind the same DTO contract): build-chain failure on a target after one bounded attempt (T022 prep = Android's first attempt); persistent FRB runtime defect past one deliberate fix; traced product constraint (startup/size) that a thinner ABI demonstrably meets.
+- **Invariant:** Kotlin → Rust is JNI + `extern "C"` regardless of D3; Android assumption (vendor cargokit path) re-validated at T022 prep.
+- Decision-log row (plan_review_01) and index D-table/Open-questions updated to Decided/RESOLVED.
 
 ## Approach
 
@@ -17,5 +23,5 @@ Record the D3 decision (FRB v2 vs manual C ABI escape hatch) into `plan_review_0
 
 ## Done-conditions
 
-- [ ] D3 decision written into `plan_review_01.md` with evidence summary + escape-hatch criteria
-- [ ] T022 carries the Android-spike rider (emulator stream + headless-init prototype as T022 prep)
+- [x] D3 decision written into `plan_review_01.md` with evidence summary + escape-hatch criteria
+- [x] T022 carries the Android-spike rider (emulator stream + headless-init prototype as T022 prep) — rider was written into T022 during the platform-order restructure; verified present in the same session

@@ -21,7 +21,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 | D1 | Native-only from-scratch B2 client, workspace-internal crate, capture-once testing, extraction acknowledged | T004, T007, T008, T027 |
 | D2 | Transfer engine = core-as-a-service + durable resume (hostable with no UI alive) | T010, T011, T022, T024 |
 | D2.a | Android do-not-lose list (panic containment, supervisor, resume-under-panic, null-intent start, orphan cleanup, battery UX, FGS types) | T022, T024 |
-| D3 | FRB v2 vs manual C ABI — **open until spike evidence** | T002, T003 |
+| D3 | FRB v2 **locked** (2.13.0 pin law, repo-local codegen) — decided from desktop spike; escape-hatch criteria recorded; Android re-validation rides T022 | T003, T022 |
 | D4 | Linux credentials: keyring + passphrase-encrypted fallback | T009 |
 | D5 | B2 semantics verification list (deletes, copy, overwrites, restore, hide markers) | T004, T016, T017 |
 | D6 | Capabilities plumbing day one; edition split deferred | T001, T025 |
@@ -35,7 +35,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 |---|---|---|---|
 | [T001](tasks/T001-workspace-and-app-scaffolding.md) | Workspace & app scaffolding | in-progress | — |
 | [T002](tasks/T002-ffi-spike-desktop.md) | FFI spike, desktop (FRB v2 streaming + boundary panic answer) | in-progress | T001 |
-| [T003](tasks/T003-ffi-spike-android-and-d3-decision.md) | D3 decision from desktop evidence (Android spike → T022 prep) | not-started | T002 |
+| [T003](tasks/T003-ffi-spike-android-and-d3-decision.md) | D3 decision from desktop evidence (Android spike → T022 prep) | in-progress (work done, pending review) | T002 |
 | [T004](tasks/T004-live-validation-campaign.md) | Live validation campaign → behavior contract + locked fixtures | not-started | T001 |
 | [T005](tasks/T005-doc-sync-fold-decisions.md) | Doc sync: fold agreed decisions back into `over_view_plan.md` | not-started | — |
 
@@ -119,7 +119,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 ## Open questions
 
 1. ~~**Sequencing:** desktop-first vs waiting for Android~~ **RESOLVED 2026-11-23 (user): platform order Linux → Windows → Android.** T001 closes Linux-only; Windows dev-build leg parked at T012 (phase-2 gate, user's VM); Android = last, M5 tasks unchanged in position, T003's Android spike folded into T022 prep. The one Flutter project still targets all three platforms — this order governs build/verification effort only.
-2. **D3 tool choice** — decided when T003 records evidence from both spikes.
+2. ~~**D3 tool choice**~~ **RESOLVED 2026-11-23: FRB v2 locked from desktop spike evidence (T003, on T002 evidence).** Pin law: codegen 2.13.0 == rust crate == pubspec; codegen repo-local. Escape-hatch criteria (build-chain failure, persistent runtime defect, traced size/startup constraint) written into plan_review_01 §D3. Android re-validation is a T022 prep rider; Kotlin→Rust is JNI+`extern "C"` regardless.
 3. **Credential secret model** (single master passphrase vs per-connection) — decided during T009.
 4. **Thumbnail strategy** (ranged fetch vs full download vs cache keyed by file ID + ETag) — decided in T021.
 5. **Crate extraction** is trigger-based (D1), not a task: fires when the client API is stable across a milestone or T027 (second consumer) starts.
