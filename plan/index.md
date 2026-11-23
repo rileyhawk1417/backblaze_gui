@@ -1,0 +1,131 @@
+# backblaze-gui — Work Plan
+
+Working loop: **read this index → pick the highest-priority task whose dependencies are all completed → read that task's file → do the work → update the task's Status here.** Detail lives in task files; this index is the status board and lookup.
+
+**Plan created:** 2026-11-23. **Current state:** all tasks `not-started`; repo holds only docs — no code yet.
+
+Status legend: `not-started` / `in-progress` / `done` / `superseded`.
+
+---
+
+## Sources (read, don't copy)
+
+- [over_view_plan.md](../docs/over_view_plan.md) — original brief: vision, stacks, phases 0–7, §15 principles, §16 risks
+- [plan_review_01.md](../docs/plan_review_01.md) — review rounds 1–2: decisions D1–D7, D2.a Android do-not-lose list, capture-once testing strategy
+- [research_01_syncthing_android_hosting.md](../docs/research_01_syncthing_android_hosting.md) — verified Syncthing-Android hosting model (feeds D2/T022)
+
+## Decisions that shape the tasks
+
+| ID | Decision (detail in review doc) | Task(s) most affected |
+|---|---|---|
+| D1 | Native-only from-scratch B2 client, workspace-internal crate, capture-once testing, extraction acknowledged | T004, T007, T008, T027 |
+| D2 | Transfer engine = core-as-a-service + durable resume (hostable with no UI alive) | T010, T011, T022, T024 |
+| D2.a | Android do-not-lose list (panic containment, supervisor, resume-under-panic, null-intent start, orphan cleanup, battery UX, FGS types) | T022, T024 |
+| D3 | FRB v2 vs manual C ABI — **open until spike evidence** | T002, T003 |
+| D4 | Linux credentials: keyring + passphrase-encrypted fallback | T009 |
+| D5 | B2 semantics verification list (deletes, copy, overwrites, restore, hide markers) | T004, T016, T017 |
+| D6 | Capabilities plumbing day one; edition split deferred | T001, T025 |
+| D7 | Android distribution = direct APK sideload, no Play Store | T026 |
+
+## Milestones & tasks
+
+### M0 — Phase 0: validation & scaffolding
+
+| ID | Task | Status | Depends on |
+|---|---|---|---|
+| [T001](tasks/T001-workspace-and-app-scaffolding.md) | Workspace & app scaffolding | in-progress | — |
+| [T002](tasks/T002-ffi-spike-desktop.md) | FFI spike, desktop (FRB v2 streaming + boundary panic answer) | not-started | T001 |
+| [T003](tasks/T003-ffi-spike-android-and-d3-decision.md) | FFI spike, Android emulator + headless init; record D3 decision | not-started | T002 |
+| [T004](tasks/T004-live-validation-campaign.md) | Live validation campaign → behavior contract + locked fixtures | not-started | T001 |
+| [T005](tasks/T005-doc-sync-fold-decisions.md) | Doc sync: fold agreed decisions back into `over_view_plan.md` | not-started | — |
+
+### M1 — Phase 1: storage foundation
+
+| ID | Task | Status | Depends on |
+|---|---|---|---|
+| [T006](tasks/T006-local-db-foundation.md) | Local DB foundation (schema, migrations, no-plaintext rule) | not-started | T001 |
+| [T007](tasks/T007-client-auth-session-core-calls.md) | B2 client: auth/session + core object calls (fixture-mocked) | not-started | T001, T004 |
+| [T008](tasks/T008-client-multipart-large-files.md) | B2 client: multipart large files + checksum policy | not-started | T007 |
+| [T009](tasks/T009-credential-vault.md) | Credential vault per D4 | not-started | T006 |
+
+### M2 — Phase 2: transfer engine
+
+| ID | Task | Status | Depends on |
+|---|---|---|---|
+| [T010](tasks/T010-transfer-engine-core.md) | Transfer engine core (jobs, concurrency budgets, events, retry) | not-started | T007, T008 |
+| [T011](tasks/T011-durable-checkpoints-resume.md) | Durable checkpoints + resume across process death | not-started | T010, T006 |
+
+### M3 — Phase 3: Flutter integration (desktop)
+
+| ID | Task | Status | Depends on |
+|---|---|---|---|
+| [T012](tasks/T012-bridge-surface-app-shell.md) | Bridge surface completion + app shell | not-started | T003, T011, T009 |
+| [T013](tasks/T013-connection-management-ux.md) | Connection management UX | not-started | T012, T009, T006 |
+| [T014](tasks/T014-browse-ui-cache-rules.md) | Browse UI + cache/freshness rules + filename↔key mapping | not-started | T012, T007, T006 |
+| [T015](tasks/T015-transfer-ux-directory-transfers.md) | Transfer UX + directory up/down + error presentation | not-started | T014, T011 |
+
+### M4 — Phase 4: full file management (desktop)
+
+| ID | Task | Status | Depends on |
+|---|---|---|---|
+| [T016](tasks/T016-copy-move-rename.md) | Copy / move / rename + multi-object fan-out | not-started | T014, T007 |
+| [T017](tasks/T017-version-history-restore.md) | Version history, restore, permanent delete | not-started | T014, T007 |
+| [T018](tasks/T018-search.md) | Search (three-tier semantics) | not-started | T006, T014 |
+| [T019](tasks/T019-sharing-links.md) | Sharing links | not-started | T007, T014 |
+| [T020](tasks/T020-quota-usage-display.md) | Quota / usage display | not-started | T007, T014 |
+| [T021](tasks/T021-previews-thumbnails.md) | Previews / thumbnails (stretch) | not-started | T014, T011 |
+
+### M5 — Phase 5: Android
+
+| ID | Task | Status | Depends on |
+|---|---|---|---|
+| [T022](tasks/T022-android-service-host.md) | Android service host + D2.a runtime requirements | not-started | T003, T011, T012 |
+| [T023](tasks/T023-android-mobile-ui.md) | Android mobile UI (SAF, transfers-first views) | not-started | T022, T015 |
+| [T024](tasks/T024-android-device-test-matrix.md) | Android kill/resume device test matrix | not-started | T022, T023 |
+
+### M6 — Phase 6: editions & distribution
+
+| ID | Task | Status | Depends on |
+|---|---|---|---|
+| [T025](tasks/T025-editions-capabilities-config.md) | Capabilities config + Personal/Family edition switch (deferred per D6) | not-started | T013 |
+| [T026](tasks/T026-packaging-distribution.md) | Packaging & distribution (direct APK, Windows, Linux) | not-started | T015, T024 |
+
+### M7 — Phase 7: CLI (future)
+
+| ID | Task | Status | Depends on |
+|---|---|---|---|
+| [T027](tasks/T027-cli-consumer.md) | CLI consumer of the core (second consumer → extraction trigger) | not-started | T010, T025 |
+
+## Critical path & effort guide
+
+- **Ready now:** T001 (blocks everything), T005 (doc sync, any time).
+- **Two parallel tracks:** *spike track* T001 → T002 → T003 (locks D3) and *storage track* T001 → T004 → T007 → T008 → T010 → T011. They meet at T012.
+- **Desktop MVP ≈ T001…T015** (est. ~2 weeks with AI-heavy implementation); **full three-platform ≈ through T026** (est. 4.5–6 weeks; Android adds ~1.5–2 weeks incl. device loops). Non-binding — the hard floor is device-test wall-clock, not code volume.
+
+## Minor-gap → task mapping
+
+| Gap (from review doc) | Lands in |
+|---|---|
+| Search scope/freshness | T018 |
+| Filename ↔ object-key mapping (reversible, NFC, Windows-illegal chars) | T014 (+ schema in T006) |
+| Quota/usage display | T020 |
+| Error taxonomy (core-defined codes) | T007 (definition), T015 (presentation) |
+| Thumbnails strategy | T021 |
+| Packaging reality (D7 resolved Android; Windows/Linux open) | T026 |
+| Per-connection concurrency budgets | T010 |
+| Retry/throttle policy per API | T007, T008 |
+| D5 semantics verification | T004 (verify) + T016/T017 (implement) |
+
+## Open questions
+
+1. **Sequencing:** desktop-first (assumed by this order) vs waiting for Android — user's call; reordering only affects T022–T024 timing.
+2. **D3 tool choice** — decided when T003 records evidence from both spikes.
+3. **Credential secret model** (single master passphrase vs per-connection) — decided during T009.
+4. **Thumbnail strategy** (ranged fetch vs full download vs cache keyed by file ID + ETag) — decided in T021.
+5. **Crate extraction** is trigger-based (D1), not a task: fires when the client API is stable across a milestone or T027 (second consumer) starts.
+
+## Assumptions
+
+- A free-tier B2 account + test bucket is available for T004; aws-cli/rclone via an S3 key serve as the external oracle.
+- Tests are captured fixtures locked per D1; no early CI productization (run locally; add CI when a consumer exists).
+- Capabilities plumbing (`AppCapabilities`) exists from T001 so T025 is a config flip, per D6.
