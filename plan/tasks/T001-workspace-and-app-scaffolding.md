@@ -1,13 +1,16 @@
 # T001 — Workspace & app scaffolding
 
-- **Status:** `in-progress` — scaffolded 2026-11-23 by the agent under the project memory override (backblaze_gui is builder-mode; user reviews at task boundaries). Three of four done-conditions verified on Linux; **Windows leg pending in the user's VM**, and user review of commits `8cc8ca0` + `7e8281e` pending before flipping to `done`.
+- **Status:** `in-progress` — scaffolded 2026-11-23 by the agent under the project memory override (backblaze_gui is builder-mode; user reviews at task boundaries). Three of four done-conditions verified on Linux; **Windows leg pending in the user's VM**, and user review of commits `8cc8ca0` + `7e8281e` (superseded in parts by `dafcfb4`, org fix) pending before flipping to `done`.
 - **Milestone:** M0 (index: [index.md](../index.md))
 - **Depends on:** none
 
 ## Approach notes (execution deltas, 2026-11-23)
 
-- `config/` and `scripts/` **deferred** to their first consumer (T002/T026) — empty dirs are just `.gitkeep` noise; parent level stays clean either way.
-- Android applicationId prefix = `dev.riley` (`flutter create --org dev.riley`, project name `backblaze_gui`) — placeholder org, user may want their real domain; changing applicationId after first release is painful.
+- Windows build leg **parked 2026-11-23 by user decision** (VM shared-folder setup deferred). Cost: only this checkbox; nothing in T002/T004 depends on it. When un-parked: in the VM, `cd frontend && flutter analyze && flutter build windows`, tick the box, reference commit/SHA.
+- `config/` + `scripts/` are **deferred-to-first-consumer**, not dropped: `scripts/` is born at T026 (packaging). `config/` may never exist as files-on-disk — while there is a single edition, capabilities are compile-time Rust constants; a `config/` dir only earns existence if presets become runtime config (T025 decides).
+
+**Unverified:** Windows `flutter analyze` + `flutter build windows` (VM deferred, see above).
+- Android applicationId prefix = `dev.seanriley` — **user-decided 2026-11-23**, regenerated in `dafcfb4` (frontend was pure template, so regenerate > file rename). applicationId/namespace: `dev.seanriley.backblaze_gui`.
 - Flutter project name `backblaze_gui`, dir `frontend/` (Dart import path `package:backblaze_gui/...`).
 - Global commitlint hook (user's `~/dots` config, config-conventional + header ≤ 100) applies to all commits in this repo.
 
