@@ -129,6 +129,8 @@ Items 1–3 (panic containment, supervisor, resume-under-panic) must be answered
 
 **Recommendation:** FRB v2 as the default choice, manual JSON-C-ABI as escape hatch if FRB's build chain fights a target. The boundary *contract* (DTOs only, explicit life cycle, headless initializability per D2) matters more than the tool and holds in both cases. Decide in Phase 0 spike, measured against a real streaming progress test on Linux + Android emulator.
 
+**Spike evidence (T002, 2026-11-23, desktop/Linux only):** six boundary crossings (sync DTO, cursor paging, wall-clock progress stream, typed error enum, deliberate panic with process-survival, opaque handle with Drop count) all PASS live; `cargo test`/`clippy`/`fmt`, `flutter analyze`/`test`/`build linux` green. Boundary panic → Dart `PanicException` carrying the full Rust backtrace, runtime stays alive. Measured friction: async-by-default (sync = `#[frb(sync)]` opt-in); `u64 → BigInt` while `u32 → int`; streams require `StreamSink<T>` parameter style (`impl Stream<Item>` returns unsupported); enums pull in freezed; codegen silently skips unparseable fns unless `stop_on_error: true`. Full log in [plan/tasks/T002](../plan/tasks/T002-ffi-spike-desktop.md). **Decision write-up remains T003's closing item** (its Android-rider is deferred to T022 per platform order).
+
 ---
 
 ## D4 — Linux credential storage policy

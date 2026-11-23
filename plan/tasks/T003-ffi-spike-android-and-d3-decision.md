@@ -1,6 +1,6 @@
 # T003 — D3 decision: FFI mechanism (desktop evidence; Android spike deferred)
 
-- **Status:** `not-started`
+- **Status:** `not-started` (desktop spike evidence complete, waiting in [T002](T002-ffi-spike-desktop.md) — this task is unblocked; Android spike rider runs with T022 per platform order)
 - **Milestone:** M0 ([index.md](../index.md))
 - **Depends on:** [T002](T002-ffi-spike-desktop.md) — aggregates T002's evidence into the decision
 
