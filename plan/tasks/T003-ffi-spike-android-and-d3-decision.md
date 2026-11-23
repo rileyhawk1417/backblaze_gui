@@ -1,23 +1,21 @@
-# T003 — FFI spike: Android emulator + headless init; record D3 decision
+# T003 — D3 decision: FFI mechanism (desktop evidence; Android spike deferred)
 
 - **Status:** `not-started`
 - **Milestone:** M0 ([index.md](../index.md))
-- **Depends on:** [T002](T002-ffi-spike-desktop.md) — reuses the proven bridge setup; desktop first, then port
+- **Depends on:** [T002](T002-ffi-spike-desktop.md) — aggregates T002's evidence into the decision
 
 ## Goal
 
-Prove the chosen FFI mechanism builds and runs on `android-arm64` in the emulator **and** that a pure-Kotlin foreground-service shell can initialize the Rust runtime with no Flutter engine alive. Then record the D3 decision with both spikes' evidence.
+Record the D3 decision (FRB v2 vs manual C ABI escape hatch) into `plan_review_01.md`, gating T012. Per the platform-order decision (2026-11-23: Linux → Windows → Android), this is now decided from **desktop evidence alone**; the Android leg moved to T022 prep.
 
 ## Approach
 
-- Build the `.so` for the Android target (FRB's cargokit or `cargo-ndk` + gradle wiring per plan §13).
-- **Headless init prototype (D2 hard constraint from plan_review_01):** minimal Kotlin `Service` that starts the runtime, calls one function, and receives one event — all while no Flutter engine exists (null-intent prototype level; hardening happens in T022).
-- Streaming progress from Rust → Dart in the emulator (the review doc requires both platforms as spike evidence).
-- **Record the D3 decision** in `plan_review_01.md` (FRB v2 default vs manual C ABI escape hatch) considering T002 + T003 evidence. This decision gates T012 — do not start T012 before it lands.
+- Aggregate T002 evidence versions, timings, friction notes, panic-at-boundary behavior, stream ergonomics.
+- Write the D3 decision into `plan_review_01.md`: chosen mechanism + explicit **escape-hatch criteria** (the conditions under which we reassess), recorded toolchain versions.
+- Document the Android feasibility assumption: FRB v2 is vendor-supported on Android (cargokit path); re-validate when T022 prep runs.
+- Note an invariant that de-risks the deferral: **Kotlin → Rust calls are JNI + `extern "C"` regardless of D3** (D3 governs the Dart↔Rust edge only), so the D2 headless-init constraint is not held hostage by this decision.
 
 ## Done-conditions
 
-- [ ] Bridge builds for android-arm64; streaming progress works in the emulator
-- [ ] Rust runtime initializable from Kotlin with no Flutter engine (prototype)
-- [ ] D3 decision written into `plan_review_01.md` with the evidence summary
-
+- [ ] D3 decision written into `plan_review_01.md` with evidence summary + escape-hatch criteria
+- [ ] T022 carries the Android-spike rider (emulator stream + headless-init prototype as T022 prep)

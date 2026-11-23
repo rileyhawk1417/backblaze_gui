@@ -10,6 +10,7 @@ The Kotlin foreground service that hosts the Rust runtime on Android — impleme
 
 ## Approach — D2.a checklist, each item an explicit sub-deliverable
 
+- **T022 prep rider (deferred T003 Android spike, platform order 2026-11-23):** before writing the full service — build the bridge `.so` for `android-arm64` and run it in the emulator; prototype headless init from Kotlin (start runtime, one call, one event, no Flutter engine), re-validating the D3 decision for Android (FRB cargokit path or cargo-ndk per plan §13). D2.a items come after.
 - **[ ] Panic containment (item 1):** panics caught at the FFI boundary (spike-proven in T002) + global panic hook → logcat; service survives a runtime panic.
 - **[ ] Supervisor/restart (item 2):** service detects dead/wedged runtime, re-initializes it without restarting the app process.
 - **[ ] Resume survives the panic (item 3):** T011's persistence discipline re-verified under panic on-device (same invariant, second kill model).

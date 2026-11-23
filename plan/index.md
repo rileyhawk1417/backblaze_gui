@@ -34,8 +34,8 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 | ID | Task | Status | Depends on |
 |---|---|---|---|
 | [T001](tasks/T001-workspace-and-app-scaffolding.md) | Workspace & app scaffolding | in-progress | — |
-| [T002](tasks/T002-ffi-spike-desktop.md) | FFI spike, desktop (FRB v2 streaming + boundary panic answer) | not-started | T001 |
-| [T003](tasks/T003-ffi-spike-android-and-d3-decision.md) | FFI spike, Android emulator + headless init; record D3 decision | not-started | T002 |
+| [T002](tasks/T002-ffi-spike-desktop.md) | FFI spike, desktop (FRB v2 streaming + boundary panic answer) | in-progress | T001 |
+| [T003](tasks/T003-ffi-spike-android-and-d3-decision.md) | D3 decision from desktop evidence (Android spike → T022 prep) | not-started | T002 |
 | [T004](tasks/T004-live-validation-campaign.md) | Live validation campaign → behavior contract + locked fixtures | not-started | T001 |
 | [T005](tasks/T005-doc-sync-fold-decisions.md) | Doc sync: fold agreed decisions back into `over_view_plan.md` | not-started | — |
 
@@ -118,7 +118,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
 ## Open questions
 
-1. **Sequencing:** desktop-first (assumed by this order) vs waiting for Android — user's call; reordering only affects T022–T024 timing.
+1. ~~**Sequencing:** desktop-first vs waiting for Android~~ **RESOLVED 2026-11-23 (user): platform order Linux → Windows → Android.** T001 closes Linux-only; Windows dev-build leg parked at T012 (phase-2 gate, user's VM); Android = last, M5 tasks unchanged in position, T003's Android spike folded into T022 prep. The one Flutter project still targets all three platforms — this order governs build/verification effort only.
 2. **D3 tool choice** — decided when T003 records evidence from both spikes.
 3. **Credential secret model** (single master passphrase vs per-connection) — decided during T009.
 4. **Thumbnail strategy** (ranged fetch vs full download vs cache keyed by file ID + ETag) — decided in T021.

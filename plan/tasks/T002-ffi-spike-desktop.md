@@ -1,6 +1,6 @@
 # T002 — FFI spike: desktop (FRB v2 streaming progress + boundary panic answer)
 
-- **Status:** `not-started`
+- **Status:** `in-progress` (started 2026-11-23; FRB-first trial per review doc D3; desktop = this repo's Linux host per platform order)
 - **Milestone:** M0 ([index.md](../index.md))
 - **Depends on:** [T001](T001-workspace-and-app-scaffolding.md) — needs the workspace + bridge crate slot
 
