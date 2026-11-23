@@ -1,4 +1,4 @@
-package dev.riley.backblaze_gui
+package dev.seanriley.backblaze_gui
 
 import io.flutter.embedding.android.FlutterActivity
 
