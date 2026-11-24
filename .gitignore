@@ -1,3 +1,7 @@
 /target
 /.tools/
 .pi/
+
+# B2 API local reference cache + sdk clone (re-fetchable; see docs/reference/README.md)
+.b2-docs-cache/
+docs/reference/b2sdk/

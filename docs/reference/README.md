@@ -1,0 +1,43 @@
+# B2 API local references
+
+Local copies for T004/T007 work. Sources are re-fetchable; see pins below.
+
+## What's here
+
+- `b2_api/` — per-call markdown, **REGENERATION IN PROGRES** (current files are mixed-quality
+  leftovers from failed extraction runs; do not trust). Authoritative raw HTML cache lives in
+  repo-local gitignored `.b2-docs-cache/{b2raw,b2raw2}/`.
+- `b2sdk/` — clone of https://github.com/Backblaze/b2-sdk-python.
+  **Pin:** commit `45be352` (2026-11-24). NOTE: main branch models API versions v0–v3 only;
+  B2 Native API is at **v4** (prose docs are the v4 authority). Most useful files:
+  - `b2sdk/_internal/raw_api.py` — every native call's request/response field names in one file
+  - `b2sdk/_internal/raw_simulator.py` — Backblaze's own test simulator (model for our fixtures)
+
+## Prose sources for v4 (verified 2026-11-24)
+
+- `https://www.backblaze.com/sitemap.xml` — 2168 URLs, 143 `apidocs/*` (reliable index)
+- `https://www.backblaze.com/llms.txt` — curated canonical page index (WORKS at root path;
+  `/docs/llms.txt` and `/apisocs/llms.txt` serve SPA shells). Lists `https://www.backblaze.com/AGENTS.md`
+  ("guidance for coding agents working with B2") — read next session.
+- `https://backblaze-prod.us.document360.io/apidocs/<slug>` — D360 SSR host; serves per-page HTML
+  with real content for most calls (b2raw2); some pages still shell.
+- `llms-full.txt` 404s on both hosts. Page `.md` mirrors (404) unconfirmed.
+
+## Our 30-page personal-use set
+
+Slug list is `.b2-docs-cache/dl_list.txt` (28 calls + intro; groups/notification/partner/IAM/S3
+excluded per scope decision). Excluded from the sitemap's 143 as: 4 group calls, 2 notification-rule
+calls, partner/IAM/S3/assumerole/computer-backup pages.
+
+## Re-extraction plan (next session)
+
+1. Try REA browser tools: load a page in headless browser, extract rendered article text directly
+   (skips all DOM guessing).
+2. Fallback: D360 JSON data-island parsing (article content embedded server-side in page payload).
+3. Fallback: html5lib parse of `.b2-cache` HTML + pandoc with div-unwrap (previous bug: unwrapped
+   divs but forgot write step; length-threshold wrongly rejected div-soup pages whose real content
+   sat in a script island).
+
+## Rules
+
+- `b2_api/` md files: regenerate, don't hand-edit; then commit as one clean batch.
