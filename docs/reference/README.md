@@ -40,6 +40,16 @@ calls, partner/IAM/S3/assumerole/computer-backup pages.
    divs but forgot write step; length-threshold wrongly rejected div-soup pages whose real content
    sat in a script island).
 
+## Empirical notes (learned 2026-11-24, verify at T004)
+
+- **Realm = `https://api.backblazeb2.com`** (sdk `raw_api.py:47`; doc page; live verified).
+  Subsequent calls go to the `apiUrl` returned by authorize — never back to the realm.
+- **`b2_authorize_account` is GET + Basic auth** (documented; live verified). The SDK uses POST
+  with an empty body, which the server still accepts for now — run both at T004.
+- `b2_authorize_account.md` was rebuilt from DOM extraction (island conversion for that page
+  lost the method banner); carries minor nav artifacts — call pages' params/returns/tables
+  dominate the content either way.
+
 ## Rules
 
 - `b2_api/` md files: regenerate, don't hand-edit; then commit as one clean batch.
