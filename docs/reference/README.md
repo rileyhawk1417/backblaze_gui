@@ -4,9 +4,11 @@ Local copies for T004/T007 work. Sources are re-fetchable; see pins below.
 
 ## What's here
 
-- `b2_api/` — per-call markdown, **REGENERATION IN PROGRES** (current files are mixed-quality
-  leftovers from failed extraction runs; do not trust). Authoritative raw HTML cache lives in
-  repo-local gitignored `.b2-docs-cache/{b2raw,b2raw2}/`.
+- `b2_api/` — all 30 pages (intro + 28 personal-use calls) as verified GFM markdown
+  (2026-11-24). Method: article content pulled from Document360 JSON data islands
+  (`\u003C`-escaped HTML string literals in `<script>`) via `.b2-docs-cache/` raw HTML, then
+  pandoc → gfm. The intro page alone uses plain DOM extraction. Do not hand-edit; regenerate
+  from the cache if needed.
 - `b2sdk/` — clone of https://github.com/Backblaze/b2-sdk-python.
   **Pin:** commit `45be352` (2026-11-24). NOTE: main branch models API versions v0–v3 only;
   B2 Native API is at **v4** (prose docs are the v4 authority). Most useful files:
