@@ -5,3 +5,8 @@
 # B2 API local reference cache + sdk clone (re-fetchable; see docs/reference/README.md)
 .b2-docs-cache/
 docs/reference/b2sdk/
+
+# Credentials — dev tooling loads these at runtime; never commit (docs/reference README documents the convention)
+.env
+.env.*
+crates/harness/env_loader.sh

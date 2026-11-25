@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/b2-client", "crates/app-core", "crates/bridge"]
+members = ["crates/b2-client", "crates/app-core", "crates/bridge", "crates/harness"]
 
 # Per-crate dependency versions for now. Introduce [workspace.dependencies]
 # the moment two crates need the same dependency at the same version
