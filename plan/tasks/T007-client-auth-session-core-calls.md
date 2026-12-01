@@ -1,8 +1,28 @@
 # T007 — B2 client: auth/session + core object calls (fixture-mocked)
 
-- **Status:** `not-started`
+- **Status:** `in-progress` — M3 builder mode (agent implements, user reviews per slice)
 - **Milestone:** M1 ([index.md](../index.md))
 - **Depends on:** [T001](T001-workspace-and-app-scaffolding.md), [T004](T004-live-validation-campaign.md) — fixtures/contract gate the mock tests
+
+## Slices (M3 builder mode — each lands green + live-verified before review)
+
+- [x] **Slice 1 — scaffold + auth/session + auto-reauth (2026-11-29, landed):**
+  - Deps: reqwest(json, async — no "blocking") + serde + thiserror 2 + tokio(sync only). `basic_auth` via reqwest — base64 dep dropped.
+  - Error taxonomy v0 on `thiserror`: `B2{status,code,message}` + `Http(reqwest)`. **Trimmed on purpose**: harness's `MissingEnv`/`Io` were app-shell concerns; `InvalidResponse` returns when header-parsing calls exist (slice 2+). One variant only when something handles it.
+  - `types/auth.rs` ported from harness: `AllowedPermissions`, `StorageApi`, `ApiInfo`, `AuthAccount`, + `KeyInfo`/`ListKeysResponse`/`ListKeysRequest`.
+  - **Port catches (harness bugs fixed on arrival):**
+    1. harness authorize did `.json().unwrap()` with no status check → a wrong key (401 body) would panic, not error. Fixed via `b2_or_err` (response-custody law: drain body first on error path).
+    2. `applicationKeyExpirationTimestamp: Option<u32>` — u32 can't hold ms-epoch (~1.8e12), any expiring key would fail decode → `Option<u64>` (u64 wire law).
+    3. `KeyInfo.expiration_time_stamp` renames to `expirationTimeStamp` (wrong wire name — would fail decode) → `expiration_timestamp`.
+    4. `namePrefix` / `bucketIds` can be null on real keys → `Option` (b2sdk simulator is the wire source; doc scrape lost its tables).
+  - `B2Session`: credentials + `RwLock<AuthAccount>` (session's only mutable state is refreshing itself; callers get snapshot clones, never hold locks across await). `post_json` helper: on 401 `expired_auth_token` → re-authorize once → replay identical request; second 401 propagates, never loops. 429/503+Retry-After deliberately NOT bundled — own slice 3 policy.
+  - First real `post_json` caller: `b2_list_keys` (T007 call set; `get_account_info` struck from the list — v3-era call, no v4 doc page). DTO marked `TODO(t004)` for fixture capture (T028).
+  - Gate: 3 unit tests green (authorize shape, u64 ms-epoch, list_keys nullables) · clippy 0 · fmt clean · **live run PASS** (authorize + list_keys against real account; part sizes match M1 values).
+  - Note: capabilities count drifted 30 (M1, 2026-11-24) → 29 (2026-11-29) — server-side drift; contract doc gets a note.
+- [ ] **Slice 2 — core object calls part 1:** `get_upload_url`, `upload_file` (small path, header metadata), `get_file_info`, `list_file_names`(+versions); `InvalidResponse` variant returns here.
+- [ ] **Slice 3 — core object calls part 2 + policies:** `delete_file_version`, `hide_file`, `copy_file`, `get_download_authorization`, bucket calls (capability-gated), 429/503 + `Retry-After` retry policy, upload-URL/token reuse decision.
+- [ ] **Slice 4 — large-file set + receipt DTO:** `start_large_file` / `upload_part` / `finish_large_file` / `cancel_large_file` / `list_parts` / `list_unfinished_large_files`; upload-part receipt as **its own DTO** (harness alias drift silently dropped the echo — 2026-11-29 note); checksum policy as verdicted by T004.
+- [ ] **Slice 5 — fixture-mocked tests (with T028):** decode fixtures through `B2Session::from_auth` seam; token-expiry-mid-flow + upload-URL re-acquire scenarios.
 
 ## Goal
 
@@ -10,7 +30,7 @@ The `b2-client` crate: working auth/session state machine and the core call set,
 
 ## Approach
 
-- Calls (sized by the review-doc estimate of 12–18): `authorize_account`, token refresh loop on 401 (auto re-auth mandatory — D1), `create/list/delete_bucket` (capability-gated), `list_file_names` (+ versions), `upload_file` small path with upload-URL acquire/re-acquire, `download_file_by_name/id`, `hide_file`, `delete_file_version`, `copy_file`, `get_account_info`, `get_download_authorization`.
+- Calls (sized by the review-doc estimate of 12–18): `authorize_account`, token refresh loop on 401 (auto re-auth mandatory — D1), `create/list/delete_bucket` (capability-gated), `list_file_names` (+ versions), `upload_file` small path with upload-URL acquire/re-acquire, `download_file_by_name/id`, `hide_file`, `delete_file_version`, `copy_file`, `get_download_authorization`. (`get_account_info` struck 2026-11-29 — v3-era call, no v4 doc page.) Also landed slice 1: `b2_list_keys`.
 - Checksum policy (SHA1 vs CRC32c, per-part rules) as **verdicted by T004**, not by guesswork.
 - Retry policy per API: 429/503 with `Retry-After`, bounded retries, no retries on auth errors (refresh instead).
 - **Error taxonomy v0** (minor gap → task mapping): stable error codes as an enum + user-presentable messages defined in the core, not the UI.
