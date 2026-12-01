@@ -1,14 +1,12 @@
 use super::B2Session;
 
-use crate::types::errors::{B2ApiError, HarnessError};
+use crate::types::errors::HarnessError;
 use crate::types::files::*;
-use crate::utils::constants::{BACK_BLAZE_API, BACK_BLAZE_API_VERSION};
+use crate::utils::constants::BACK_BLAZE_API_VERSION;
 use reqwest::header::AUTHORIZATION;
-use serde::Deserialize;
 use sha1::{Digest, Sha1};
 use std::error::Error;
 use std::{
-    fs::{File, read},
     io::{self, Read},
     path::Path,
 };
@@ -206,7 +204,7 @@ impl B2Session {
         upload_auth_token: String,
         upload_part_url: String,
         file_path: &Path,
-        min_part_size: Option<u32>,
+        _min_part_size: Option<u32>,
     ) -> Result<Vec<String>, Box<dyn Error>> {
         //NOTE: Ideal for small files but not ideal for large files, see T008
         let file_bytes = tokio::fs::read(file_path).await?; // one read, whole file                                                                                                                   

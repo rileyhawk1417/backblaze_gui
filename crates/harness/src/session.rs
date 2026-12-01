@@ -1,11 +1,10 @@
-use crate::types::auth_acc::{self, AuthAccount};
+use crate::types::auth_acc::AuthAccount;
 use crate::types::errors::{B2ApiError, HarnessError};
 use crate::utils::constants::{BACK_BLAZE_API, BACK_BLAZE_API_VERSION};
 use crate::utils::helpers::client_helper;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::Client;
 use reqwest::header::AUTHORIZATION;
-use std::env;
 use std::error::Error;
 
 pub struct B2Session {
