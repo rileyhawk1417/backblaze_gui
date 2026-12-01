@@ -15,7 +15,7 @@ pub struct StorageApi {
     pub allowed: AllowedPermissions,
     pub api_url: String,
     pub download_url: String,
-    pub recommended_part_size: u32,
+    pub recommended_part_size: u64,
     pub s3_api_url: String,
 }
 

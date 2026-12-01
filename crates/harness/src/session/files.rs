@@ -207,9 +207,8 @@ impl B2Session {
         _min_part_size: Option<u32>,
     ) -> Result<Vec<String>, Box<dyn Error>> {
         //NOTE: Ideal for small files but not ideal for large files, see T008
-        let file_bytes = tokio::fs::read(file_path).await?; // one read, whole file                                                                                                                   
-        let part_size = 5 * 1024 * 1024 * 1024;
     ) -> Result<Vec<String>, HarnessError> {
+        let part_size = self.auth.api_info.storage_api.recommended_part_size;
 
         let mut part_sha1s: Vec<String> = Vec::new();
         let mut part_no = 1u32;
