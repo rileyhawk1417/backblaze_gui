@@ -5,6 +5,7 @@ use reqwest::header::HeaderMap;
 use serde::{Deserialize, Serialize};
 
 use crate::types::errors::HarnessError;
+
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CancelLargeFileResponse {
@@ -74,6 +75,7 @@ pub struct UploadPart {
 }
 
 pub type GetUploadUrlResponse = UploadPart;
+pub type UploadPartResponse = UploadPart;
 pub type GetUploadPartUrlResponse = UploadPart;
 pub type HideFileResponse = FileInfo;
 
