@@ -4,6 +4,7 @@ use percent_encoding::percent_decode_str;
 use reqwest::header::HeaderMap;
 use serde::{Deserialize, Serialize};
 
+use crate::types::errors::HarnessError;
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CancelLargeFileResponse {
@@ -120,7 +121,7 @@ pub struct DownloadedFile {
 }
 
 impl DownloadedFile {
-    pub fn from_headers(headers: &HeaderMap) -> Result<Self, Box<dyn std::error::Error>> {
+    pub fn from_headers(headers: &HeaderMap) -> Result<Self, HarnessError> {
         let get = |name: &str| -> Option<String> {
             headers
                 .get(name)
@@ -141,9 +142,15 @@ impl DownloadedFile {
             }
         }
         Ok(Self {
-            file_id: get("x-bz-file-id").ok_or("missing x-bz-file-id header")?,
-            file_name: decoded(get("x-bz-file-name")).ok_or("missing x-bz-file-name header")?,
-            content_sha1: get("x-bz-content-sha1").ok_or("missing x-bz-content-sha1 header")?,
+            file_id: get("x-bz-file-id").ok_or(HarnessError::InvalidResponse {
+                what: "missing x-bz-file-id header",
+            })?,
+            file_name: decoded(get("x-bz-file-name")).ok_or(HarnessError::InvalidResponse {
+                what: "missing x-bz-file-name header",
+            })?,
+            content_sha1: get("x-bz-content-sha1").ok_or(HarnessError::InvalidResponse {
+                what: "missing x-bz-content-sha1 header",
+            })?,
             content_type: get("content-type").unwrap_or_default(),
             upload_timestamp: get("x-bz-upload-timestamp").and_then(|v| v.parse().ok()),
             info,

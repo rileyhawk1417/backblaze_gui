@@ -201,30 +201,38 @@ impl B2Session {
 
     pub async fn b2_upload_part(
         &self,
-        upload_auth_token: String,
-        upload_part_url: String,
+        upload_auth_token: &str,
+        upload_part_url: &str,
         file_path: &Path,
-        _min_part_size: Option<u32>,
-    ) -> Result<Vec<String>, Box<dyn Error>> {
-        //NOTE: Ideal for small files but not ideal for large files, see T008
     ) -> Result<Vec<String>, HarnessError> {
+        let file_bytes = tokio::fs::read(file_path)
+            .await
+            .map_err(|e| HarnessError::Io {
+                path: file_path.display().to_string(),
+                source: e,
+            })?;
         let part_size = self.auth.api_info.storage_api.recommended_part_size;
 
         let mut part_sha1s: Vec<String> = Vec::new();
         let mut part_no = 1u32;
 
-        for chunk in file_bytes.chunks(part_size) {
+        for chunk in file_bytes.chunks(
+            part_size
+                .try_into()
+                .expect("recommended_part_size must fit usize; all supported targets are 64-bit"),
+        ) {
             let sha = hex::encode(Sha1::digest(chunk));
             let response = self
                 .client
-                .post(&upload_part_url)
-                .header("Authorization", &upload_auth_token)
+                .post(upload_part_url)
+                .header("Authorization", upload_auth_token)
                 .header("X-Bz-Part-Number", part_no)
                 .header("X-Bz-Content-Sha1", &sha)
                 .body(chunk.to_vec())
                 .send()
                 .await?;
-            let _response = self.b2_or_err(response).await?;
+            let response = self.b2_or_err(response).await?;
+            let res: UploadPartResponse = response.json().await?;
             part_sha1s.push(sha);
             part_no += 1;
         }
@@ -513,7 +521,7 @@ impl B2Session {
                 "{}/b2api/{}/b2_update_file_retention",
                 self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
-            .json(&serde_json::to_string_pretty(&file_retention_value).unwrap())
+            .json(&file_retention_value)
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
             .await?;

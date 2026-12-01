@@ -13,6 +13,9 @@ pub enum HarnessError {
         source: std::io::Error,
     },
     MissingEnv(&'static str),
+    InvalidResponse {
+        what: &'static str,
+    },
 }
 
 impl std::fmt::Display for HarnessError {
@@ -28,6 +31,7 @@ impl std::fmt::Display for HarnessError {
             HarnessError::MissingEnv(name) => {
                 write!(f, "missing env var {name} (export it, don't hardcode)")
             }
+            HarnessError::InvalidResponse { what } => write!(f, "invalid response: what={what}"),
         }
     }
 }
