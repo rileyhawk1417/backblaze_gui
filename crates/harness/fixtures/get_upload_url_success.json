@@ -1,0 +1,12 @@
+{
+  "call": "b2_get_upload_url",
+  "captured_at_unix_ms": 1796161030883,
+  "method": "harness live run (native reqwest)",
+  "note": "upload credentials are per-call: authorizationToken here is distinct from the session token; uploadUrl binds bucket+auth (both redacted)",
+  "response": {
+    "authorizationToken": "(redacted)",
+    "bucketId": "(redacted)",
+    "fileId": "(redacted)",
+    "uploadUrl": "(redacted)"
+  }
+}

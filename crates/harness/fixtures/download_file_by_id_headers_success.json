@@ -1,0 +1,15 @@
+{
+  "call": "b2_download_file_by_id",
+  "captured_at_unix_ms": 1796161030883,
+  "method": "harness live run (native reqwest)",
+  "note": "third-host law: downloads hit downloadUrl, not apiUrl; x-bz-* headers carry the metadata",
+  "response": {
+    "contentSha1": "2c8ec14df9ad2203b31cac06b187fe5a66c7bae9",
+    "contentType": "application/octet-stream",
+    "fileId": "(redacted)",
+    "fileName": "Cargo.toml",
+    "info": {},
+    "note": "bytes excluded by design: the download contract lives in x-bz-* headers; body verified by the SHA1 gate above",
+    "uploadTimestamp": 1796161032377
+  }
+}

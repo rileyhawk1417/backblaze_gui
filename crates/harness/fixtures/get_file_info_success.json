@@ -1,0 +1,31 @@
+{
+  "call": "b2_get_file_info",
+  "captured_at_unix_ms": 1796161030883,
+  "method": "harness live run (native reqwest)",
+  "note": "returns the FileInfo shape (DTO-consolidated with the upload receipt)",
+  "response": {
+    "accountId": "(redacted)",
+    "action": "upload",
+    "bucketId": "(redacted)",
+    "contentLength": 313,
+    "contentMd5": "e592b224541ac325b044da19d5cca03c",
+    "contentSha1": "2c8ec14df9ad2203b31cac06b187fe5a66c7bae9",
+    "contentType": "application/octet-stream",
+    "fileId": "(redacted)",
+    "fileInfo": {},
+    "fileName": "Cargo.toml",
+    "fileRetention": {
+      "mode": null,
+      "retainUntilTimestamp": null
+    },
+    "legalHold": {
+      "isClientAuthorizedToRead": true,
+      "value": null
+    },
+    "serverSideEncryption": {
+      "algorithm": "AES256",
+      "mode": "SSE-B2"
+    },
+    "uploadTimestamp": 1796161032377
+  }
+}
