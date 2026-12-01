@@ -1,6 +1,6 @@
 # T001 — Workspace & app scaffolding
 
-- **Status:** `in-progress` — Linux legs green; **platform order decided 2026-11-23 (Linux → Windows → Android)**: Windows dev-build leg **moved to T012** (phase-2 gate), Android never touches this task. Closing item: user commit review (or explicit green-light) → flip to `done`.
+- **Status:** `done` **2026-11-29** — Linux legs green; commit review satisfied by the continuous harness gate reviews (incl. full-code B− review 2026-11-26; all refactors reviewed turn-by-turn). Platform order decided 2026-11-23 (Linux → Windows → Android): Windows dev-build leg **moved to T012** (phase-2 gate), Android never touches this task.
 - **Milestone:** M0 (index: [index.md](../index.md))
 - **Depends on:** none
 

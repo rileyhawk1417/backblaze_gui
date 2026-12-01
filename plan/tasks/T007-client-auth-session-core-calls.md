@@ -23,4 +23,6 @@ The `b2-client` crate: working auth/session state machine and the core call set,
 - [ ] Token refresh loop verified by fixture (401 → re-auth → replay original request)
 - [ ] Error taxonomy v0 enum exists with stable codes
 - [ ] `cargo tree` confirms the crate stays dependency-clean
+- [ ] Upload URL / auth-token reuse policy settled (URLs live ~24h; cache across a batch vs re-acquire per-op) — carried from harness TODO note, 2026-11-29
+- [ ] Upload-part receipt decoded as its OWN DTO (`fileId`/`partNumber`/`contentLength`/`contentSha1`) — harness aliased it to the upload-credentials struct (`UploadPart`), so part-echo fields are silently dropped by serde (2026-11-29 note)
 

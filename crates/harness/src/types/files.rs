@@ -65,7 +65,7 @@ pub struct CopyPartResponse {
     pub upload_timestamp: u64,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct UploadPart {
     pub bucket_id: Option<String>,
@@ -95,7 +95,6 @@ pub struct FileInfo {
     pub legal_hold: LegalHoldValue,
     pub server_side_encryption: ServerSideEncryptionValue,
     pub upload_timestamp: u64,
-    pub size: Option<u64>,
     pub content_md5: Option<String>,
 }
 

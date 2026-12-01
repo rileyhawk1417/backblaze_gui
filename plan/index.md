@@ -2,7 +2,7 @@
 
 Working loop: **read this index → pick the highest-priority task whose dependencies are all completed → read that task's file → do the work → update the task's Status here.** Detail lives in task files; this index is the status board and lookup.
 
-**Plan created:** 2026-11-23. **Current state:** all tasks `not-started`; repo holds only docs — no code yet.
+**Plan created:** 2026-11-23. **Checkpoint 2026-11-29:** spike track **done** (T001–T003, D3 locked); T004 under way (v4 reference pulled, batch-1 captures banked — *not yet committed*); storage track (T006–T009) is next. Repo: 3 crates + Flutter + scratch harness (`crates/harness`, coaching-mode), ~26 commits.
 
 Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
@@ -33,10 +33,10 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
 | ID | Task | Status | Depends on |
 |---|---|---|---|
-| [T001](tasks/T001-workspace-and-app-scaffolding.md) | Workspace & app scaffolding | in-progress | — |
-| [T002](tasks/T002-ffi-spike-desktop.md) | FFI spike, desktop (FRB v2 streaming + boundary panic answer) | in-progress | T001 |
-| [T003](tasks/T003-ffi-spike-android-and-d3-decision.md) | D3 decision from desktop evidence (Android spike → T022 prep) | in-progress (work done, pending review) | T002 |
-| [T004](tasks/T004-live-validation-campaign.md) | Live validation campaign → behavior contract + locked fixtures | not-started | T001 |
+| [T001](tasks/T001-workspace-and-app-scaffolding.md) | Workspace & app scaffolding | **done** 2026-11-29 | — |
+| [T002](tasks/T002-ffi-spike-desktop.md) | FFI spike, desktop (FRB v2 streaming + boundary panic answer) | **done** 2026-11-29 | T001 |
+| [T003](tasks/T003-ffi-spike-android-and-d3-decision.md) | D3 decision from desktop evidence (Android spike → T022 prep) | **done** 2026-11-29 | T002 |
+| [T004](tasks/T004-live-validation-campaign.md) | Live validation campaign → behavior contract + locked fixtures | **in-progress** (batch-1 banked, uncommitted ⚠) | T001 |
 | [T005](tasks/T005-doc-sync-fold-decisions.md) | Doc sync: fold agreed decisions back into `over_view_plan.md` | not-started | — |
 
 ### M1 — Phase 1: storage foundation

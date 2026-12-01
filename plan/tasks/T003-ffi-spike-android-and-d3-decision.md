@@ -1,6 +1,6 @@
 # T003 — D3 decision: FFI mechanism (desktop evidence; Android spike deferred)
 
-- **Status:** `in-progress` (decision recorded 2026-11-23 — closing item = user commit review, same gate as T001/T002)
+- **Status:** `done` **2026-11-29** — D3 = FRB v2 locked (commit `291584d`); escape-hatch criteria recorded in plan_review_01 §D3
 - **Milestone:** M0 ([index.md](../index.md))
 - **Depends on:** [T002](T002-ffi-spike-desktop.md) — aggregates T002's evidence into the decision
 

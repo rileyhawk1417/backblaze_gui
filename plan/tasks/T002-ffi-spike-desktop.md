@@ -1,6 +1,6 @@
 # T002 — FFI spike: desktop (FRB v2 streaming progress + boundary panic answer)
 
-- **Status:** `in-progress` (evidence complete 2026-11-23 — all six crossings PASS live on Linux; closure pending user commit review. Decision write-up itself lives in [T003](T003-ffi-spike-android-and-d3-decision.md))
+- **Status:** `done` **2026-11-29** — all six crossings PASS live on Linux (commits `860b327`, `9201c17`); commit review satisfied by the continuous harness gate reviews. Decision write-up lives in [T003](T003-ffi-spike-android-and-d3-decision.md)
 - **Milestone:** M0 ([index.md](../index.md))
 - **Depends on:** [T001](T001-workspace-and-app-scaffolding.md) — needs the workspace + bridge crate slot
 
