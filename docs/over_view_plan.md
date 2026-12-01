@@ -2,7 +2,9 @@ Backblaze B2 Client
 
 Project Overview & Technical Architecture Brief
 
-Status: Initial architecture proposal
+Status: Architecture brief v1 — original proposal folded with decisions D1–D7 (T005, 2026-11-29). Where a decided decision contradicts an earlier paragraph in this document, the decision wins.
+
+Implementation status is tracked in plan/index.md (T001–T028) — this document is not re-synced per task.
 Project type: Cross-platform B2 file management application
 Primary targets: Linux, Windows, Android
 Primary objective: Build a user-friendly application for managing Backblaze B2 storage without requiring users to access the Backblaze web dashboard.
@@ -101,17 +103,17 @@ Tokio
 
 Concurrent operations
 
-Storage SDK
+B2 client
 
-AWS SDK for Rust
+In-house Rust crate (`b2-client`)
 
-S3-compatible operations
+Backblaze Native API, thin client (D1)
 
-B2 API
+FFI bridge
 
-Backblaze Native API
+flutter_rust_bridge 2.13.0 (pinned, D3)
 
-B2-specific capabilities
+Dart↔Rust bindings
 
 Local database
 
@@ -151,7 +153,7 @@ Storage provider abstraction.
 
 Backblaze B2 integration.
 
-S3-compatible operations.
+S3 stays an optional future provider behind the abstraction (D1) — not an initial deliverable.
 
 Connection management.
 
@@ -227,35 +229,22 @@ CLI implementation is not part of the initial delivery milestone.
 
 Suggested Cargo workspace:
 
-b2-client/
-├── Cargo.toml
-│
+backblaze_gui/                  (one monorepo)
+├── Cargo.toml                  (workspace root)
 ├── crates/
-│   ├── core/
-│   ├── storage/
-│   ├── provider-b2/
-│   ├── provider-s3/
-│   ├── transfers/
-│   ├── connections/
-│   ├── credentials/
-│   ├── database/
-│   ├── permissions/
-│   ├── events/
-│   └── previews/
-│
-├── apps/
-│   ├── cli/
-│   └── flutter_bridge/
-│
-├── frontend/
-│
-├── android/
-│
-└── config/
+│   ├── b2-client/              pure B2 native-API client — no app types, no DB (D1)
+│   ├── app-core/               capabilities + application state; owns the SQLite metadata store
+│   ├── bridge/                 FRB surface — depends on app-core, never the reverse
+│   └── harness/                scratch live-capture harness + locked fixtures (T004)
+├── frontend/                   ONE Flutter project, all three platforms
+├── plan/                       task index + per-task files (T001–T028)
+└── docs/                       briefs, decisions, API references, behavior contract
 
 The workspace should support independent crate testing and building.
 
 Avoid unnecessary crate fragmentation. Introduce boundaries where they represent meaningful responsibilities.
+
+`b2-client` extraction trigger (D1, written 2026-11-23): extract to its own repo when (a) its API surface is stable across a milestone, or (b) a second consumer exists (CLI, scripts). Dependency hygiene (no app crates, no app types in its public API) is what keeps that extraction a chore instead of a project.
 
 6. Storage Provider Architecture
 
@@ -263,15 +252,11 @@ Although Backblaze B2 is the initial and primary provider, avoid coupling the en
 
 Introduce a storage provider abstraction.
 
-Initial provider implementations:
+Initial provider implementation (D1):
 
-B2 S3-compatible API.
+B2 Native API — the only provider during development, via the in-house `b2-client` crate (thin client, personal-use surface, captured fixtures as the behavior contract).
 
-B2 Native API.
-
-The S3 API should handle ordinary object operations where appropriate.
-
-The Native API should handle B2-specific functionality not available through S3, particularly application key management.
+The S3-compatible layer is a deliberate non-goal for now: it collapses from "second provider" to "optional future provider" kept only behind the abstraction in §6. aws-cli / rclone against the same bucket remain the independent verification oracle during development (D1 testing).
 
 Potential future providers should be accommodated without requiring frontend rewrites.
 
@@ -296,6 +281,8 @@ Server-side copying where supported.
 Multipart upload behaviour.
 
 Provider-specific operation limitations.
+
+Filename ↔ object-key mapping: deterministic, reversible sanitization with the original key stored in the database; NFC Unicode normalization; Windows-illegal characters handled on download (review 01 minor gap).
 
 Do not pretend every operation is atomic.
 
@@ -337,13 +324,13 @@ Local metadata and browsing preferences.
 
 Do not assume one account, one bucket or one application key.
 
-Credentials should be stored in secure platform-specific storage rather than plaintext SQLite records.
+Credentials should be stored in secure platform-specific storage rather than plaintext SQLite records. Linux policy (D4): use the OS keyring when present; otherwise fall back to a passphrase-encrypted file, with the degraded mode surfaced loudly in the UI — never silently weaker. Open sub-decision (settled at Phase 1 credentials work): per-connection secrets vs one master secret.
 
 Support restricted application keys and bucket/prefix-level access wherever possible.
 
 8. Application Editions and Capabilities
 
-The application should be designed for multiple product editions from the beginning.
+Product editions (D6): the Personal/Family split is deferred to Phase 6 — building both now is premature productization. Built from day one instead: the capability plumbing (`AppCapabilities`) so the later split is a configuration flip, not an architectural change.
 
 Initial conceptual editions:
 
@@ -399,6 +386,8 @@ Search objects.
 
 Refresh listings.
 
+Search semantics (D1: B2 has no server-side search — cheapest scope first): (1) filtered scan of the cached folder listing; (2) bucket-wide search over the cached listing; (3) on-demand deep listing with progress. The listing cache and any search index live in the app-core SQLite store (§12) — `b2-client` stays a pure API client and never owns application state, which is what keeps its extraction cheap (D1).
+
 Advanced File Management
 
 View historical versions.
@@ -407,13 +396,15 @@ Restore previous versions.
 
 Permanently delete historical versions where authorized.
 
-Preview supported images and documents.
+Preview supported images and documents (thumbnails are a deliberate strategy: B2 has no server-side resizing — thumb cache keyed by file ID + ETag, ranged fetch where useful).
 
 Generate and manage sharing links.
 
 Copy object references and links.
 
 View object metadata.
+
+Show storage usage and quota (b2_get_account_info) — "how full is this" matters to non-technical users.
 
 Manage bucket configuration.
 
@@ -429,13 +420,13 @@ Concurrent uploads and downloads.
 
 Multipart uploads.
 
-Configurable concurrency.
+Configurable concurrency — one global Tokio budget partitioned per connection, so a single account cannot starve the others.
 
 Progress reporting.
 
 Pause and cancellation where technically supported.
 
-Retry failed operations.
+Retry failed operations (per-API law: 429/503 honored via Retry-After backoff; 401 expired_auth_token triggers auto re-auth and replay of the original request).
 
 Resume interrupted transfers.
 
@@ -445,9 +436,7 @@ Integrity verification.
 
 Transfer history.
 
-The transfer engine must not depend on the Flutter application remaining active.
-
-Persist sufficient state to recover after application or process termination.
+Engine independence, made mechanical (D2): the engine must be hostable while no UI engine is alive, and every transfer must be resumable after full process death. Flutter is one client of the engine, not its host. Resume lives in the engine's persisted state — never in a UI session (prior art: Syncthing, research_01_syncthing_android_hosting.md).
 
 10. Android-Specific Requirements
 
@@ -490,6 +479,8 @@ Transfer interruption.
 Resumption.
 
 Avoid implementing complex Android background infrastructure before validating the basic Rust/Flutter integration.
+
+Android hosting do-not-lose list (D2.a, full version in research_01_syncthing_android_hosting.md): panic containment at the FFI boundary (PROVEN in T002 — Dart receives PanicException, runtime survives); supervisor restart without killing the app process; resume-under-panic (same durable-state invariant verified under both kill models); null-intent engine start on a re-created service instance; orphan cleanup at start; battery-optimization exemption degrading loudly if revoked; Android 14+ FGS types with UIDT jobs as an addition. Supervisor + resume-under-panic are T022 acceptance criteria. Distribution is decided separately (§13, D7).
 
 Mobile functionality should prioritize photos, videos and documents rather than reproducing every advanced desktop administration feature.
 
@@ -573,13 +564,17 @@ Rust libraries must be compiled for the appropriate target ABI.
 
 Flutter communicates with the Rust core through a deliberately designed FFI interface.
 
-Investigate whether flutter_rust_bridge or a small manually maintained C ABI is the better fit.
+FFI bridge is DECIDED (D3, 2026-11-23): flutter_rust_bridge v2, pinned in three places in lockstep — codegen 2.13.0 == Rust crate `flutter_rust_bridge = "=2.13.0"` == pubspec `flutter_rust_bridge: 2.13.0`. Codegen runs repo-local (`.tools/bin`); a machine-global codegen binary is never invoked here. Manual JSON C ABI remains the escape hatch behind the same DTO contract; reassessment criteria live in plan_review_01 (D3). Kotlin→Rust stays JNI + `extern "C"` regardless.
 
 Avoid exposing internal Rust types directly across the FFI boundary.
 
 Maintain pinned dependencies and reproducible build configurations.
 
+Distribution (D7, 2026-11-23): Android ships as a direct-APK sideload — Play Store is out of scope; updates are self-managed (manual reinstall now, in-app update check as a later option). Windows code signing (paid cert) is optional without broad distribution. Linux packaging choice (deb/Flatpak/AppImage) remains open.
+
 14. Development Milestones
+
+Phase 0 is complete (T002/T003 spikes, T004 live capture campaign); T007 (client core) in progress. Per-task status lives in plan/index.md (T001–T028); the phases below are the original shape and are not re-synced.
 
 Phase 0: Architecture Validation
 
@@ -593,7 +588,7 @@ Test Rust native library builds for all target platforms.
 
 Test secure credential storage.
 
-Verify the selected AWS SDK works against B2.
+Validate the native B2 API surface — auth round-trip, upload/download, large files (done: harness campaign T004; fixtures + docs/contract_b2_behaviour.md).
 
 Investigate Android 12 and Android 14+ background execution.
 
@@ -763,13 +758,23 @@ Avoid unnecessary dependencies and premature abstractions.
 
 Prefer maintainable, documented implementations over clever shortcuts.
 
+Grow-then-split: grow a module or crate to roughly 300–400 lines / 8–10 methods per domain before splitting; never pre-empt.
+
+Provider errors become stable, user-facing error codes in the core — never bolted onto the UI; localization is a core responsibility for a non-technical audience (the HarnessError taxonomy proven in T004 carries into b2-client).
+
+Panics never cross the FFI boundary silently: caught at the boundary, surfaced as typed errors (T002 proved PanicException + runtime survival); library code bans silent panics.
+
+Defaults obey the same law as capabilities: correctness defaults (part size, retry, re-auth) live in the backend; preference defaults (sort order, view mode) live in the UI. A backend default must never mean "delete something".
+
 16. Major Risks Requiring Investigation
 
 The implementation team should specifically investigate:
 
-AWS SDK compatibility with Backblaze B2.
+Contract drift (D1 testing): a wrong assumption fossilized in day-one fixtures survives every mock-based test — versioning cannot catch it; the opt-in live smoke suite exists for exactly this (plan review 01, testing strategy).
 
-Native API versus S3 operation coverage.
+Native-API coverage: does the personal-use surface (~28 calls inventoried 2026-11) cover every product feature? New UI features check the surface before assuming.
+
+Verification checklist status: live answers are recorded in `docs/contract_b2_behaviour.md` (behavior contract — fixture-referenced facts, `TODO(t004)` markers for the unverified remainder). §16's "investigate" items resolve through that doc and the fixture set in `crates/harness/fixtures/`.
 
 Flutter FFI stability and platform build complexity.
 

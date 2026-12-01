@@ -1,6 +1,6 @@
 # Plan Review 01 — Open Points from the Architecture Discussion
 
-Status: review record (round 1, 2026-11-23; round-2 addenda marked "agreed in round 2" / "round-2 update")
+Status: review record (round 1, 2026-11-23; round-2 addenda marked "agreed in round 2" / "round-2 update") — **all decisions below were folded into `over_view_plan.md` on 2026-11-29 (T005, folds E1–E15)**; this doc is now the historical record of positions and reasoning per its own strike protocol. Still open after the fold: D4 per-connection-vs-master secret (settles at Phase 1 credentials work), Windows code signing (optional), Linux packaging choice, and the §16 Flutter-FFI-stability risk (largely answered by T002; formally re-checked at T022 prep, Android leg).
 Companion to: `over_view_plan.md` — this file captures review round 1: positions taken in discussion, open decisions, and items the plan must absorb. Nothing here is binding until marked Resolved in the decision log. Resolved items should be folded back into `over_view_plan.md` and struck from here.
 
 ---
