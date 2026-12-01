@@ -2,5 +2,18 @@
 name = "b2-client"
 version = "0.1.0"
 edition = "2024"
+description = "Thin Backblaze B2 Native API client (D1: pure client — no app types, no DB)"
 
 [dependencies]
+# NOTE: "blocking" deliberately absent (async review, M2) — everything is tokio-async.
+reqwest = { version = "0.13.5", features = ["json"] }
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2"
+# Only "sync": the session's authorize response lives behind a RwLock so it can
+# refresh itself mid-session. Runtime/features come from the app, not the client.
+tokio = { version = "1.54.1", features = ["sync"] }
+
+[dev-dependencies]
+# Examples + tests need a runtime; the crate itself never spawns one.
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
