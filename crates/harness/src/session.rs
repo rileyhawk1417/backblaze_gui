@@ -1,7 +1,6 @@
 use crate::types::auth_acc::AuthAccount;
 use crate::types::errors::{B2ApiError, HarnessError};
 use crate::utils::constants::{BACK_BLAZE_API, BACK_BLAZE_API_VERSION};
-use crate::utils::helpers::client_helper;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::Client;
 use reqwest::header::AUTHORIZATION;
@@ -18,7 +17,7 @@ impl B2Session {
             "{}/{}/b2_authorize_account",
             BACK_BLAZE_API, BACK_BLAZE_API_VERSION
         );
-        let client = client_helper();
+        let client = Client::new();
         let auth_format = format!("{}:{}", key_id, app_key);
         let encoded_key = STANDARD.encode(auth_format);
         let auth_header = format!("Basic {}", encoded_key);
@@ -28,10 +27,7 @@ impl B2Session {
             .send()
             .await?;
         let auth: AuthAccount = res.json().await.unwrap();
-        Ok(Self {
-            client: Client::new(),
-            auth,
-        })
+        Ok(Self { client, auth })
     }
 
     pub fn new(auth: AuthAccount) -> Self {
