@@ -49,6 +49,18 @@ calls, partner/IAM/S3/assumerole/computer-backup pages.
 - `b2_authorize_account.md` was rebuilt from DOM extraction (island conversion for that page
   lost the method banner); carries minor nav artifacts — call pages' params/returns/tables
   dominate the content either way.
+- **`b2_finish_large_file.md` is hollow** (param tables lost in island extraction — verify via
+  `b2sdk raw_api.py:698-707` / `raw_simulator.py:761`, or re-pull) and its sample-response API
+  panel shows a `null` placeholder. Live capture (2026-11-26, fixture
+  `crates/harness/fixtures/finish_large_file_success.json` + `*.error.json`):
+  response is a **full upload-result object** (fileId/fileName/contentSha1/fileRetention/…).
+  Contract facts: finish requires **≥ 2 parts** (single-part = 400 bad_request); last part may
+  be small; assembled file's `contentSha1` = literal `"none"` (per-part SHA1 is the
+  verification path); `contentMd5` may be null; `fileRetention`/`legalHold` use the nested
+  `{isClientAuthorizedToRead, value}` shape; `uploadTimestamp` is ms-epoch u64; SSE-B2/AES256
+  applies by default with no request headers.
+- Doc sample-response panels can render `null` placeholders when unfilled — don't read them
+  as the contract; cross-check page prose + sdk + live capture.
 
 ## Rules
 
