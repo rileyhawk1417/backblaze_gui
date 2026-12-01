@@ -1,5 +1,8 @@
 use super::B2Session;
-use crate::types::auth_acc::{CreateKeyResponse, DeleteKeyResponse, ListKeysResponse};
+use crate::{
+    types::auth_acc::{CreateKeyResponse, DeleteKeyResponse, ListKeysResponse},
+    utils::constants::BACK_BLAZE_API_VERSION,
+};
 use reqwest::header::AUTHORIZATION;
 use std::error::Error;
 
@@ -15,8 +18,8 @@ impl B2Session {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_create_key",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_create_key",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .json(&serde_json::json!({
@@ -29,7 +32,8 @@ impl B2Session {
             }))
             .send()
             .await?;
-        let response_json: CreateKeyResponse = res.error_for_status()?.json().await?;
+        let res = self.b2_or_err(res).await?;
+        let response_json: CreateKeyResponse = res.json().await?;
         Ok(response_json)
     }
 
@@ -40,8 +44,8 @@ impl B2Session {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_delete_key",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_delete_key",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .json(&serde_json::json!({
@@ -49,7 +53,8 @@ impl B2Session {
             }))
             .send()
             .await?;
-        let response_json: DeleteKeyResponse = res.error_for_status()?.json().await?;
+        let res = self.b2_or_err(res).await?;
+        let response_json: DeleteKeyResponse = res.json().await?;
         Ok(response_json)
     }
 
@@ -57,16 +62,16 @@ impl B2Session {
         let res = self
             .client
             .get(format!(
-                "{}/b2api/v4/b2_list_keys",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_list_keys",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::json!({
                 "accountId": self.auth.account_id,
             }))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let response_json: ListKeysResponse = res.json().await?;
 
         Ok(response_json)

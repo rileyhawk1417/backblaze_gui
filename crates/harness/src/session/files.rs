@@ -1,7 +1,8 @@
 use super::B2Session;
 
+use crate::types::errors::{B2ApiError, HarnessError};
 use crate::types::files::*;
-use crate::utils::constants::BACK_BLAZE_API;
+use crate::utils::constants::{BACK_BLAZE_API, BACK_BLAZE_API_VERSION};
 use reqwest::header::AUTHORIZATION;
 use serde::Deserialize;
 use sha1::{Digest, Sha1};
@@ -18,52 +19,49 @@ impl B2Session {
         upload_auth_token: String,
         upload_url: String,
         file_path: &Path,
-    ) -> Result<UploadFileResponse, Box<dyn Error>> {
-        let mut hasher = Sha1::new();
-        let mut file = File::open(file_path)?;
-        let metadata = std::fs::metadata(file_path)?;
-        let file_bytes = std::fs::read(file_path).unwrap();
+    ) -> Result<UploadFileResponse, HarnessError> {
+        let file_bytes = tokio::fs::read(file_path)
+            .await
+            .map_err(|e| HarnessError::Io {
+                path: file_path.display().to_string(),
+                source: e,
+            })?;
         let file_size = file_bytes.len();
         let file_name = std::path::Path::new(file_path)
             .file_name()
-            .unwrap()
+            .ok_or_else(|| HarnessError::Io {
+                path: file_path.display().to_string(),
+                source: io::Error::new(io::ErrorKind::InvalidInput, "path has no filename"),
+            })?
             .to_string_lossy()
             .to_string();
-        let mut buf = [0u8; 8192];
-        loop {
-            let n = file.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-        }
-        let sha1_content = hex::encode(hasher.finalize());
+        let sha1_content = hex::encode(Sha1::digest(&file_bytes));
         let res = self
             .client
             .post(upload_url)
             .header(AUTHORIZATION, upload_auth_token)
             .header("X-Bz-File-Name", file_name)
-            .header("X-Bz-Info-Author", "")
             .header("X-Bz-Content-Sha1", sha1_content)
-            .header("Content-Type", "")
-            .header("X-Bz-Server-Side-Encryption", "AES256")
+            .header("Content-Type", "b2/x-auto")
+            .header("Content-Length", file_size)
             .body(file_bytes)
             .send()
             .await?;
-        let response_json: UploadFileResponse = res.error_for_status()?.json().await?;
+        let res = self.b2_or_err(res).await?;
+        let response_json: UploadFileResponse = res.json().await?;
 
         Ok(response_json)
     }
     pub async fn b2_get_file_info(
         &self,
-        file_id: String,
-    ) -> Result<GetFileInfoResponse, Box<dyn std::error::Error>> {
+        file_id: &String,
+    ) -> Result<GetFileInfoResponse, Box<dyn Error>> {
         {
             let res = self
                 .client
                 .post(format!(
-                    "{}/b2api/v4/b2_get_file_info",
-                    self.auth.api_info.storage_api.api_url
+                    "{}/b2api/{}/b2_get_file_info",
+                    self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
                 ))
                 .header(AUTHORIZATION, self.auth.authorization_token.clone())
                 .json(&serde_json::json!({
@@ -71,7 +69,8 @@ impl B2Session {
                 }))
                 .send()
                 .await?;
-            let response_json: GetFileInfoResponse = res.error_for_status()?.json().await?;
+            let res = self.b2_or_err(res).await?;
+            let response_json: GetFileInfoResponse = res.json().await?;
 
             Ok(response_json)
         }
@@ -80,12 +79,12 @@ impl B2Session {
     pub async fn b2_get_upload_url(
         &self,
         bucket_id: String,
-    ) -> Result<GetUploadUrlResponse, Box<dyn std::error::Error>> {
+    ) -> Result<GetUploadUrlResponse, Box<dyn Error>> {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_get_upload_url",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_get_upload_url",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .json(&serde_json::json!({
@@ -93,7 +92,8 @@ impl B2Session {
             }))
             .send()
             .await?;
-        let response_json: GetUploadUrlResponse = res.error_for_status()?.json().await?;
+        let res = self.b2_or_err(res).await?;
+        let response_json: GetUploadUrlResponse = res.json().await?;
 
         Ok(response_json)
     }
@@ -101,12 +101,12 @@ impl B2Session {
     pub async fn b2_get_upload_part_url(
         &self,
         file_id: String,
-    ) -> Result<GetUploadPartUrlResponse, Box<dyn std::error::Error>> {
+    ) -> Result<GetUploadPartUrlResponse, Box<dyn Error>> {
         let res = self
             .client
             .get(format!(
-                "{}/b2api/v4/b2_get_upload_part_url",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_get_upload_part_url",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .json(&serde_json::json!({
@@ -114,7 +114,8 @@ impl B2Session {
             }))
             .send()
             .await?;
-        let response_json: GetUploadPartUrlResponse = res.error_for_status()?.json().await?;
+        let res = self.b2_or_err(res).await?;
+        let response_json: GetUploadPartUrlResponse = res.json().await?;
 
         Ok(response_json)
     }
@@ -126,12 +127,12 @@ impl B2Session {
         part_number: u32,
         //NOTE: This is for when you want to partially copy the file
         //file_size_range: u32
-    ) -> Result<CopyPartResponse, Box<dyn std::error::Error>> {
+    ) -> Result<CopyPartResponse, Box<dyn Error>> {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_copy_part",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_copy_part",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .json(&serde_json::json!({
@@ -143,7 +144,8 @@ impl B2Session {
             }))
             .send()
             .await?;
-        let response_json: CopyPartResponse = res.error_for_status()?.json().await?;
+        let res = self.b2_or_err(res).await?;
+        let response_json: CopyPartResponse = res.json().await?;
 
         Ok(response_json)
     }
@@ -154,12 +156,12 @@ impl B2Session {
         file_name: String,
         //NOTE: This is for when you want to partially copy the file
         //file_size_range: u32
-    ) -> Result<CopyFileResponse, Box<dyn std::error::Error>> {
+    ) -> Result<CopyFileResponse, Box<dyn Error>> {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_copy_file",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_copy_file",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::json!({
                 "sourceFileId": source_file_id,
@@ -170,7 +172,8 @@ impl B2Session {
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
             .await?;
-        let response_json: CopyFileResponse = res.error_for_status()?.json().await?;
+        let res = self.b2_or_err(res).await?;
+        let response_json: CopyFileResponse = res.json().await?;
 
         Ok(response_json)
     }
@@ -178,10 +181,10 @@ impl B2Session {
     pub async fn b2_cancel_large_file(
         &self,
         file_id: String,
-    ) -> Result<CancelLargeFileResponse, Box<dyn std::error::Error>> {
+    ) -> Result<CancelLargeFileResponse, Box<dyn Error>> {
         let url = format!(
-            "{}/b2_cancel_large_file",
-            self.auth.api_info.storage_api.api_url
+            "{}/b2api/{}/b2_cancel_large_file",
+            self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
         );
         let res = self
             .client
@@ -192,49 +195,8 @@ impl B2Session {
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
             .await?;
-        let response_json: CancelLargeFileResponse = res.error_for_status()?.json().await?;
-
-        Ok(response_json)
-    }
-
-    pub async fn b2_get_upload_file(
-        &self,
-        upload_auth_token: String,
-        upload_url: String,
-        file_path: &Path,
-    ) -> Result<UploadFileResponse, Box<dyn std::error::Error>> {
-        let mut hasher = Sha1::new();
-        let mut file = File::open(file_path)?;
-        let metadata = std::fs::metadata(file_path)?;
-        let file_bytes = std::fs::read(file_path).unwrap();
-        let file_size = file_bytes.len();
-        let file_name = std::path::Path::new(file_path)
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .to_string();
-        let mut buf = [0u8; 8192];
-        loop {
-            let n = file.read(&mut buf)?;
-            if n == 0 {
-                break;
-            }
-            hasher.update(&buf[..n]);
-        }
-        let sha1_content = hex::encode(hasher.finalize());
-        let res = self
-            .client
-            .post(upload_url)
-            .header(AUTHORIZATION, upload_auth_token)
-            .header("X-Bz-File-Name", file_name)
-            .header("X-Bz-Info-Author", "")
-            .header("X-Bz-Content-Sha1", sha1_content)
-            .header("Content-Type", "")
-            .header("X-Bz-Server-Side-Encryption", "AES256")
-            .body(file_bytes)
-            .send()
-            .await?;
-        let response_json: UploadFileResponse = res.error_for_status()?.json().await?;
+        let res = self.b2_or_err(res).await?;
+        let response_json: CancelLargeFileResponse = res.json().await?;
 
         Ok(response_json)
     }
@@ -245,7 +207,7 @@ impl B2Session {
         upload_part_url: String,
         file_path: &Path,
         min_part_size: Option<u32>,
-    ) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    ) -> Result<Vec<String>, Box<dyn Error>> {
         //NOTE: Ideal for small files but not ideal for large files, see T008
         let file_bytes = tokio::fs::read(file_path).await?; // one read, whole file                                                                                                                   
         let part_size = 5 * 1024 * 1024 * 1024;
@@ -263,8 +225,8 @@ impl B2Session {
                 .header("X-Bz-Content-Sha1", &sha)
                 .body(chunk.to_vec())
                 .send()
-                .await?
-                .error_for_status()?;
+                .await?;
+            let _response = self.b2_or_err(response).await?;
             part_sha1s.push(sha);
             part_no += 1;
         }
@@ -281,8 +243,8 @@ impl B2Session {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_delete_file_version",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_delete_file_version",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .json(&serde_json::json!({
@@ -291,26 +253,26 @@ impl B2Session {
             }))
             .send()
             .await?;
-        let response_json: DeleteFileVersionResponse = res.error_for_status()?.json().await?;
+        let res = self.b2_or_err(res).await?;
+        let response_json: DeleteFileVersionResponse = res.json().await?;
 
         Ok(response_json)
     }
 
     pub async fn b2_download_file_by_id(
         &self,
-        file_id: String,
+        file_id: &String,
     ) -> Result<DownloadedFile, Box<dyn Error>> {
         let res = self
             .client
             .get(format!(
-                "{}/b2api/v4/b2_download_file_by_id?fileId={}",
-                self.auth.api_info.storage_api.download_url, file_id
+                "{}/b2api/{}/b2_download_file_by_id?fileId={}",
+                self.auth.api_info.storage_api.download_url, BACK_BLAZE_API_VERSION, file_id
             ))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
-
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let headers = res.headers().clone();
         let bytes = res.bytes().await?;
         let mut file = DownloadedFile::from_headers(&headers)?;
@@ -326,8 +288,8 @@ impl B2Session {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_finish_large_file",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_finish_large_file",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::json!({
                 "fileId": file_id,
@@ -335,8 +297,8 @@ impl B2Session {
             }))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let response_json: FinishLargeFileUploadResponse = res.json().await?;
 
         Ok(response_json)
@@ -351,8 +313,8 @@ impl B2Session {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_get_download_authorization",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_get_download_authorization",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::json!({
                 "bucketId": bucket_id,
@@ -361,8 +323,8 @@ impl B2Session {
             }))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let response_json: GetDownloadAuthorizationResponse = res.json().await?;
 
         Ok(response_json)
@@ -376,8 +338,8 @@ impl B2Session {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_hide_file",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_hide_file",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::json!({
                 "bucketId": bucket_id,
@@ -385,8 +347,8 @@ impl B2Session {
             }))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let response_json: HideFileResponse = res.json().await?;
 
         Ok(response_json)
@@ -399,16 +361,16 @@ impl B2Session {
         let res = self
             .client
             .get(format!(
-                "{}/b2api/v4/b2_list_file_names",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_list_file_names",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::json!({
                 "bucketId": bucket_id,
             }))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let response_json: ListFileNamesResponse = res.json().await?;
 
         Ok(response_json)
@@ -421,16 +383,16 @@ impl B2Session {
         let res = self
             .client
             .get(format!(
-                "{}/b2api/v4/b2_list_file_versions",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_list_file_versions",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::json!({
                 "bucketId": bucket_id,
             }))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let response_json: ListFileVersionsResponse = res.json().await?;
 
         Ok(response_json)
@@ -443,16 +405,16 @@ impl B2Session {
         let res = self
             .client
             .get(format!(
-                "{}/b2api/v4/b2_list_parts",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_list_parts",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::json!({
                 "fileId": file_id,
             }))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let response_json: ListFilePartsResponse = res.json().await?;
 
         Ok(response_json)
@@ -465,16 +427,16 @@ impl B2Session {
         let res = self
             .client
             .get(format!(
-                "{}/b2api/v4/b2_list_unfinished_large_files",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_list_unfinished_large_files",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::json!({
                 "bucketId": bucket_id,
             }))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let response_json: ListFilePartsResponse = res.json().await?;
 
         Ok(response_json)
@@ -489,8 +451,8 @@ impl B2Session {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_start_large_file",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_start_large_file",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::json!({
                 "bucketId": bucket_id,
@@ -499,8 +461,8 @@ impl B2Session {
             }))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let response_json: StartLargeFileResponse = res.json().await?;
 
         Ok(response_json)
@@ -515,8 +477,8 @@ impl B2Session {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_update_file_legal_hold",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_update_file_legal_hold",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::json!({
                 "fileName": file_name,
@@ -525,8 +487,8 @@ impl B2Session {
             }))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let response_json: UpdateLegalHoldResponse = res.json().await?;
 
         Ok(response_json)
@@ -550,14 +512,14 @@ impl B2Session {
         let res = self
             .client
             .post(format!(
-                "{}/b2api/v4/b2_update_file_retention",
-                self.auth.api_info.storage_api.api_url
+                "{}/b2api/{}/b2_update_file_retention",
+                self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .json(&serde_json::to_string_pretty(&file_retention_value).unwrap())
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let res = self.b2_or_err(res).await?;
         let response_json: UpdateFileRetentionResponse = res.json().await?;
 
         Ok(response_json)

@@ -20,7 +20,7 @@ pub struct FileRetentionValue {
     pub retain_until_timestamp: Option<u64>,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct LegalHoldValue {
     pub is_client_authorized_to_read: bool,
@@ -49,18 +49,12 @@ pub struct UpdateFileRetentionResponse {
     pub file_retention: FileRetentionValue,
 }
 
-#[derive(Deserialize, Debug, Clone)]
-#[serde(rename_all = "camelCase")]
-pub struct FileInfoStruct {
-    pub src_last_modified_millis: String,
-}
-
 pub type CopyFileResponse = FileInfo;
 
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct CopyPartResponse {
-    pub content_length: u32,
+    pub content_length: u64,
     pub content_md5: String,
     pub content_sha1: String,
     pub file_id: String,
@@ -90,12 +84,12 @@ pub struct FileInfo {
     pub file_name: String,
     pub bucket_id: Option<String>,
     pub account_id: String,
-    pub content_length: u32,
+    pub content_length: u64,
     pub content_sha1: String,
     pub content_type: String,
     pub file_info: BTreeMap<String, String>,
     pub file_retention: FileRetentionValue,
-    pub legal_hold: BTreeMap<String, String>,
+    pub legal_hold: LegalHoldValue,
     pub server_side_encryption: ServerSideEncryptionValue,
     pub upload_timestamp: u64,
     pub size: Option<u64>,
@@ -114,7 +108,7 @@ pub struct DeleteFileVersionResponse {
     pub file_name: String,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct DownloadedFile {
     pub file_id: String,
     pub file_name: String,
