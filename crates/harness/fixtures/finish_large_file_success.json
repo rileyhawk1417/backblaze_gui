@@ -1,0 +1,45 @@
+{
+    "captured_at": "2026-11-29T16:34:42.280250",
+    "bucket": "warehouse",
+    "method": "live curl against production B2 (doc-contract verification)",
+    "note": "b2_finish_large_file sample-response panel in docs displays null placeholder; LIVE call returns full upload-result object. Discoveries: (1) >=2 parts required, last part may be small (1KB ok) - see *.error.json; (2) contentSha1 is literal 'none' for assembled large files (per-part SHA1 is the verification path); (3) contentMd5 can be null; (4) fileRetention/legalHold are the NESTED {isClientAuthorizedToRead, value} shape; (5) uploadTimestamp is ms-epoch u64; (6) SSE-B2/AES256 applied by default with no request headers.",
+    "calls": {
+        "b2_finish_large_file": {
+            "request": {
+                "fileId": "(redacted)",
+                "partSha1Array": [
+                    "<sha1_5MB_part>",
+                    "<sha1_1KB_part>"
+                ]
+            },
+            "response": {
+                "accountId": "(redacted)",
+                "action": "upload",
+                "bucketId": "(redacted)",
+                "contentLength": 5001024,
+                "contentMd5": null,
+                "contentSha1": "none",
+                "contentType": "application/octet-stream",
+                "fileId": "4_zae78481125250795aa29091a_f260b9e6b97efe86f_d20261129_m143407_c003_v0312048_t0052_u01795962847505",
+                "fileInfo": {},
+                "fileName": "finish-null-test-1795962847.bin",
+                "fileRetention": {
+                    "isClientAuthorizedToRead": true,
+                    "value": {
+                        "mode": null,
+                        "retainUntilTimestamp": null
+                    }
+                },
+                "legalHold": {
+                    "isClientAuthorizedToRead": true,
+                    "value": null
+                },
+                "serverSideEncryption": {
+                    "algorithm": "AES256",
+                    "mode": "SSE-B2"
+                },
+                "uploadTimestamp": 1795962847505
+            }
+        }
+    }
+}

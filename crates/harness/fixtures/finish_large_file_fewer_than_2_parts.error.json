@@ -1,0 +1,19 @@
+{
+  "captured_at": "2026-11-29T16:34:03.215162",
+  "bucket": "r1l37-warehouse",
+  "method": "live curl against production B2 (doc-contract verification)",
+  "outcome": "error",
+  "note": "finish REQUIRES >= 2 parts; single-part finish = 400 bad_request. Discovered live; not stated in extracted doc prose. Last part may be small (verified 1KB in success fixture).",
+  "call": "b2_finish_large_file",
+  "request_sent": {
+    "fileId": "(redacted, single-part large file)",
+    "partSha1Array": [
+      "(one sha1)"
+    ]
+  },
+  "response": {
+    "code": "bad_request",
+    "message": "large files must have at least 2 parts",
+    "status": 400
+  }
+}
