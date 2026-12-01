@@ -2,6 +2,7 @@ use serde::Deserialize;
 
 pub mod auth_acc;
 pub mod buckets;
+pub mod errors;
 pub mod files;
 
 #[derive(Deserialize, Debug, Clone)]
