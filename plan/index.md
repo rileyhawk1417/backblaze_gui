@@ -36,7 +36,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 | [T001](tasks/T001-workspace-and-app-scaffolding.md) | Workspace & app scaffolding | **done** 2026-11-29 | — |
 | [T002](tasks/T002-ffi-spike-desktop.md) | FFI spike, desktop (FRB v2 streaming + boundary panic answer) | **done** 2026-11-29 | T001 |
 | [T003](tasks/T003-ffi-spike-android-and-d3-decision.md) | D3 decision from desktop evidence (Android spike → T022 prep) | **done** 2026-11-29 | T002 |
-| [T004](tasks/T004-live-validation-campaign.md) | Live validation campaign → behavior contract + locked fixtures | **in-progress** (batch-1 banked, uncommitted ⚠) | T001 |
+| [T004](tasks/T004-live-validation-campaign.md) | Live validation campaign → behavior contract + locked fixtures | **in-progress** (batch-1+2 banked, contract doc v0) | T001 |
 | [T005](tasks/T005-doc-sync-fold-decisions.md) | Doc sync: fold agreed decisions back into `over_view_plan.md` | not-started | — |
 
 ### M1 — Phase 1: storage foundation

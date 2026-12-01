@@ -5,10 +5,10 @@
   - ✅ Batch-1 captures: `finish_large_file` pair (success + fewer-than-2-parts), dated + redaction-verified — **banked to disk but never committed ⚠️**
   - ✅ Six live-proven contract facts (finish ≥2 parts, `contentSha1:"none"` for large files, `contentMd5:null`, nested retention/hold, ms-epoch timestamps, SSE-B2 default) recorded in `docs/reference/README.md`
   - ✅ Error-path discovery: part-size failure modes (>5GB decimal 400, <2-parts finish 400)
-  - ⬜ **Commit the batch-1 fixtures** (lock law: uncommitted = not captured)
-  - ⬜ Happy-path trio captures (get_upload_url / upload_file / get_file_info / download headers — upload trio exercised live, SHA1 round-trip verified 2026-11-29, fixtures not yet captured)
-  - ⬜ Error-path captures (401 expiry, 429 rate-limit, checksum mismatch, bad bucket)
-  - ⬜ `docs/contract_b2_behaviour.md` — the written behavior contract this task exists to produce
+  - ✅ Commit the batch-1 fixtures (lock law satisfied: `49a78a9`, `506240f`)
+  - ✅ Happy-path trio + download-header captures 2026-11-29 (`get_upload_url_success`, `upload_file_success`, `get_file_info_success`, `download_file_by_id_headers_success`) — auto-captured, redacted at capture time via `REDACT_KEYS`
+  - ✅ **Contract doc v0 drafted: `docs/contract_b2_behaviour.md`** (authority ladder, wire conventions, error envelope, 7 calls, `TODO(t004)` markers for unverified claims)
+  - ⬜ Error-path captures (401 expiry, 429 rate-limit, checksum mismatch, bad bucket) + the TODO(t004) items in the contract doc
 - **Milestone:** M0 ([index.md](../index.md))
 - **Depends on:** [T001](T001-workspace-and-app-scaffolding.md) — needs the `b2-client` crate slot for the scratch harness
 
