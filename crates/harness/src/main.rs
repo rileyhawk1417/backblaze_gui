@@ -1,6 +1,6 @@
 use harness::session::B2Session;
 use harness::types::errors::HarnessError;
-use serde_json::{json, Value};
+use serde_json::{Value, json};
 use sha1::Digest;
 use sha1::Sha1;
 use std::env;
@@ -69,9 +69,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // bucket id lives in env, never in the repo (repo is going public)
     let b2_bucket_id = env::var("B2_BUCKET_ID")?;
     let client = B2Session::authorize(&b2_key_id, &b2_app_key).await?;
-    let now_ms = SystemTime::now()
-        .duration_since(UNIX_EPOCH)?
-        .as_millis() as u64;
+    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     let file_read = tokio::fs::read(std::path::Path::new("Cargo.toml"))
         .await
         .map_err(|e| HarnessError::Io {
@@ -157,18 +155,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 
         println!(
             "Upload sha1: {}\n Cloud Sha1: {}\n Downloaded Sha1: {}\n",
-            upload_file_result.content_sha1,
-            get_file_info.content_sha1,
-            download_file.content_sha1
+            upload_file_result.content_sha1, get_file_info.content_sha1, download_file.content_sha1
         );
     } else {
         println!("Files dont match!");
 
         println!(
             "Upload sha1: {}\n Cloud Sha1: {}\n Downloaded Sha1: {}\n",
-            upload_file_result.content_sha1,
-            get_file_info.content_sha1,
-            download_file.content_sha1
+            upload_file_result.content_sha1, get_file_info.content_sha1, download_file.content_sha1
         );
     }
 
