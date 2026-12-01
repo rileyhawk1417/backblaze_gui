@@ -53,7 +53,7 @@ impl B2Session {
     pub async fn b2_get_file_info(
         &self,
         file_id: &String,
-    ) -> Result<GetFileInfoResponse, Box<dyn Error>> {
+    ) -> Result<GetFileInfoResponse, HarnessError> {
         {
             let res = self
                 .client
@@ -77,7 +77,7 @@ impl B2Session {
     pub async fn b2_get_upload_url(
         &self,
         bucket_id: String,
-    ) -> Result<GetUploadUrlResponse, Box<dyn Error>> {
+    ) -> Result<GetUploadUrlResponse, HarnessError> {
         let res = self
             .client
             .post(format!(
@@ -99,7 +99,7 @@ impl B2Session {
     pub async fn b2_get_upload_part_url(
         &self,
         file_id: String,
-    ) -> Result<GetUploadPartUrlResponse, Box<dyn Error>> {
+    ) -> Result<GetUploadPartUrlResponse, HarnessError> {
         let res = self
             .client
             .get(format!(
@@ -125,7 +125,7 @@ impl B2Session {
         part_number: u32,
         //NOTE: This is for when you want to partially copy the file
         //file_size_range: u32
-    ) -> Result<CopyPartResponse, Box<dyn Error>> {
+    ) -> Result<CopyPartResponse, HarnessError> {
         let res = self
             .client
             .post(format!(
@@ -154,7 +154,7 @@ impl B2Session {
         file_name: String,
         //NOTE: This is for when you want to partially copy the file
         //file_size_range: u32
-    ) -> Result<CopyFileResponse, Box<dyn Error>> {
+    ) -> Result<CopyFileResponse, HarnessError> {
         let res = self
             .client
             .post(format!(
@@ -179,7 +179,7 @@ impl B2Session {
     pub async fn b2_cancel_large_file(
         &self,
         file_id: String,
-    ) -> Result<CancelLargeFileResponse, Box<dyn Error>> {
+    ) -> Result<CancelLargeFileResponse, HarnessError> {
         let url = format!(
             "{}/b2api/{}/b2_cancel_large_file",
             self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
@@ -209,6 +209,7 @@ impl B2Session {
         //NOTE: Ideal for small files but not ideal for large files, see T008
         let file_bytes = tokio::fs::read(file_path).await?; // one read, whole file                                                                                                                   
         let part_size = 5 * 1024 * 1024 * 1024;
+    ) -> Result<Vec<String>, HarnessError> {
 
         let mut part_sha1s: Vec<String> = Vec::new();
         let mut part_no = 1u32;
@@ -237,7 +238,7 @@ impl B2Session {
         &self,
         file_name: String,
         file_id: String,
-    ) -> Result<DeleteFileVersionResponse, Box<dyn Error>> {
+    ) -> Result<DeleteFileVersionResponse, HarnessError> {
         let res = self
             .client
             .post(format!(
@@ -260,7 +261,7 @@ impl B2Session {
     pub async fn b2_download_file_by_id(
         &self,
         file_id: &String,
-    ) -> Result<DownloadedFile, Box<dyn Error>> {
+    ) -> Result<DownloadedFile, HarnessError> {
         let res = self
             .client
             .get(format!(
@@ -282,7 +283,7 @@ impl B2Session {
         &self,
         file_parts_hashes: Vec<String>,
         file_id: String,
-    ) -> Result<FinishLargeFileUploadResponse, Box<dyn Error>> {
+    ) -> Result<FinishLargeFileUploadResponse, HarnessError> {
         let res = self
             .client
             .post(format!(
@@ -307,7 +308,7 @@ impl B2Session {
         valid_duration: u32,
         bucket_id: String,
         file_name_prefix: String,
-    ) -> Result<GetDownloadAuthorizationResponse, Box<dyn Error>> {
+    ) -> Result<GetDownloadAuthorizationResponse, HarnessError> {
         let res = self
             .client
             .post(format!(
@@ -332,7 +333,7 @@ impl B2Session {
         &self,
         file_name: String,
         bucket_id: String,
-    ) -> Result<HideFileResponse, Box<dyn Error>> {
+    ) -> Result<HideFileResponse, HarnessError> {
         let res = self
             .client
             .post(format!(
@@ -355,7 +356,7 @@ impl B2Session {
     pub async fn b2_list_file_names(
         &self,
         bucket_id: String,
-    ) -> Result<ListFileNamesResponse, Box<dyn Error>> {
+    ) -> Result<ListFileNamesResponse, HarnessError> {
         let res = self
             .client
             .get(format!(
@@ -377,7 +378,7 @@ impl B2Session {
     pub async fn b2_list_file_versions(
         &self,
         bucket_id: String,
-    ) -> Result<ListFileVersionsResponse, Box<dyn Error>> {
+    ) -> Result<ListFileVersionsResponse, HarnessError> {
         let res = self
             .client
             .get(format!(
@@ -399,7 +400,7 @@ impl B2Session {
     pub async fn b2_list_parts(
         &self,
         file_id: String,
-    ) -> Result<ListFilePartsResponse, Box<dyn Error>> {
+    ) -> Result<ListFilePartsResponse, HarnessError> {
         let res = self
             .client
             .get(format!(
@@ -421,7 +422,7 @@ impl B2Session {
     pub async fn b2_list_unfinished_large_files(
         &self,
         bucket_id: String,
-    ) -> Result<ListFilePartsResponse, Box<dyn Error>> {
+    ) -> Result<ListFilePartsResponse, HarnessError> {
         let res = self
             .client
             .get(format!(
@@ -445,7 +446,7 @@ impl B2Session {
         bucket_id: String,
         file_name: String,
         content_type: String,
-    ) -> Result<StartLargeFileResponse, Box<dyn Error>> {
+    ) -> Result<StartLargeFileResponse, HarnessError> {
         let res = self
             .client
             .post(format!(
@@ -471,7 +472,7 @@ impl B2Session {
         file_id: String,
         file_name: String,
         legal_hold: String,
-    ) -> Result<UpdateLegalHoldResponse, Box<dyn Error>> {
+    ) -> Result<UpdateLegalHoldResponse, HarnessError> {
         let res = self
             .client
             .post(format!(
@@ -498,7 +499,7 @@ impl B2Session {
         file_name: String,
         retain_until_timestamp: u64,
         mode: String,
-    ) -> Result<UpdateFileRetentionResponse, Box<dyn Error>> {
+    ) -> Result<UpdateFileRetentionResponse, HarnessError> {
         let file_retention_value = UpdateFileRetentionResponse {
             file_name: file_name,
             file_id: file_id,

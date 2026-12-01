@@ -118,7 +118,7 @@ impl B2Session {
                 self.auth.api_info.storage_api.api_url, BACK_BLAZE_API_VERSION
             ))
             .header(AUTHORIZATION, self.auth.authorization_token.clone())
-            .json(&serde_json::to_string_pretty(&bucket_rules_body).unwrap())
+            .json(&bucket_rules_body)
             .send()
             .await?;
         let res = self.b2_or_err(res).await?;
