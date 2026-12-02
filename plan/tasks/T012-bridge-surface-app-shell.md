@@ -1,6 +1,6 @@
 # T012 — Bridge surface completion + app shell
 
-- **Status:** `slice-1 landed 2026-12-02` — bridge data surface + shell live against the real account (`c13f173`); awaiting gate review. Deferral debt registered: T009 vault and T010/T011 engine arrive in later slices; slice 1 ships the data surface + shell without them.
+- **Status:** `slice-1 landed 2026-12-02` — bridge data surface + shell live against the real account (`7b0f570`); awaiting gate review. Deferral debt registered: T009 vault and T010/T011 engine arrive in later slices; slice 1 ships the data surface + shell without them.
 - **Milestone:** M3 ([index.md](../index.md))
 - **Depends on:** [T003](T003-ffi-spike-android-and-d3-decision.md) done; [T011](T011-durable-checkpoints-resume.md)/[T009](T009-credential-vault.md) deferred to slices by the slice plan below
 
