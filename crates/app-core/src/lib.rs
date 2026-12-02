@@ -11,6 +11,7 @@ pub mod db;
 pub mod engine;
 pub mod engine_surface;
 pub mod transport;
+pub mod vault;
 
 pub use capabilities::AppCapabilities;
 pub use connection::{
@@ -21,6 +22,10 @@ pub use engine_surface::{
     EngineFacadeError, EventCallback, TransferEngine, engine as transfer_engine,
 };
 pub use transport::{Connections, TransportExecutor};
+pub use vault::{
+    FileVault, KeyringVault, NullVault, RestoreError, SecretVault, VaultError, VaultOpen,
+    open_vault, restore_connection, restore_saved_connections, saved_credential,
+};
 
 /// Test-only helpers (cfg'd out of release builds). `auth_shell` decodes a
 /// minimal authorize shape (same pattern as b2-client's mock tests) —

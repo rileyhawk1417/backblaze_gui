@@ -10,10 +10,14 @@ sha1 = "0.11.0"
 hex = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 unicode-normalization = "0.1"
+# T009 vault: OS keyring (Linux Secret Service) + passphrase-encrypted file fallback.
+keyring = { version = "3", features = ["sync-secret-service"] }
+argon2 = "0.5"
+chacha20poly1305 = { version = "0.10", features = ["getrandom"] }
+# File-vault credential map; also drives the test-only auth shell decode.
+serde_json = "1"
 
 [dev-dependencies]
 # #[tokio::test] needs the macros + rt features beyond the lib set.
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
-# test_support::auth_shell decodes a minimal authorize shape (test-only).
-serde_json = "1"
 tempfile = "3"
