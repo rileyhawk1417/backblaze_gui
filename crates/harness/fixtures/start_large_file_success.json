@@ -1,0 +1,37 @@
+{
+  "call": "b2_start_large_file",
+  "captured_at": "2026-12-02T10:04:44Z",
+  "captured_at_unix_ms": 1796205884966,
+  "method": "slice-4 shape probe curl run (RAW bodies)",
+  "note": "RAW start receipt = FULL FileInfo family (14 keys incl fileRetention/legalHold/serverSideEncryption) \u2014 not a reduced receipt. fileInfo echo round-trips the request map.",
+  "response": {
+    "accountId": "(redacted)",
+    "action": "start",
+    "bucketId": "(redacted)",
+    "contentLength": 0,
+    "contentMd5": null,
+    "contentSha1": "none",
+    "contentType": "application/octet-stream",
+    "fileId": "(redacted)",
+    "fileInfo": {
+      "purpose": "t007 slice4 shape probe"
+    },
+    "fileName": "t007 slice4 probe 1796205866595 \u00e9.bin",
+    "fileRetention": {
+      "isClientAuthorizedToRead": true,
+      "value": {
+        "mode": null,
+        "retainUntilTimestamp": null
+      }
+    },
+    "legalHold": {
+      "isClientAuthorizedToRead": true,
+      "value": null
+    },
+    "serverSideEncryption": {
+      "algorithm": "AES256",
+      "mode": "SSE-B2"
+    },
+    "uploadTimestamp": 1796205867161
+  }
+}

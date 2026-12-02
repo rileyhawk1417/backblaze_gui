@@ -1,0 +1,13 @@
+{
+  "call": "b2_cancel_large_file",
+  "captured_at": "2026-12-02T10:04:44Z",
+  "captured_at_unix_ms": 1796205884966,
+  "method": "slice-4 shape probe curl run (RAW bodies)",
+  "note": "RAW cancel receipt is EXACTLY 4 fields {accountId, bucketId, fileId, fileName} \u2014 no uploadTimestamp, no action. Unfinished listing verified empty right after cancel.",
+  "response": {
+    "accountId": "(redacted)",
+    "bucketId": "(redacted)",
+    "fileId": "(redacted)",
+    "fileName": "t007 slice4 probe2 1796205866595.bin"
+  }
+}

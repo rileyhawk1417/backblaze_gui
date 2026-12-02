@@ -42,6 +42,19 @@ bodies, note fields, names of synthetic test files.
   The 6 typed-echo fixtures stay as-is (locked — do not re-record without a
   stated reason); decode-shape tests (T028) test what the struct accepts, live
   gates arbitrate the wire.
+- **Batch 4 (2026-12-02, T007 slice-4 gate) — RAW-value captures, curl
+  probe form:** `start_large_file_success.json`,
+  `get_upload_part_url_success.json`, `upload_part_success.json`,
+  `list_parts_success.json`, `finish_large_file_full_file_info.json`,
+  `list_unfinished_large_files_success.json`, `cancel_large_file_success.json`.
+  One extra redaction fact from this batch: **live v4 `uploadUrl` embeds a
+  `4_z*` path segment** — the location-key redaction (`uploadUrl`/
+  `downloadUrl` → `"(redacted)"`) is mandatory, NOT cosmetic. The part-url
+  fixture's `uploadUrl` was re-banked to `(redacted)` by the capture guard
+  (identifier regex caught the hole before commit). Request-side naming
+  asymmetry captured too: `list_unfinished_large_files` takes `namePrefix`;`
+  b2_list_file_names` takes `prefix` (v4 `bad_request: unknown field` when
+  crossed).
 - **Curl captures**: hand-redact with the same table. JSON edits go through a
   parser (`python3 json` round-trip), never regex.
 - **Naming**: `<call>_<variant>.json` — e.g. `get_upload_url_success.json`,

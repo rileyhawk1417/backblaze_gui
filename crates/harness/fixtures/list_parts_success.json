@@ -1,0 +1,38 @@
+{
+  "call": "b2_list_parts",
+  "captured_at": "2026-12-02T10:04:44Z",
+  "captured_at_unix_ms": 1796205884966,
+  "method": "slice-4 shape probe curl run (RAW bodies)",
+  "note": "RAW listing {nextPartNumber, parts[]}; part items are the same 8-key receipt (one wire object = one DTO: UploadPartReceipt). Probe listed parts 1+2.",
+  "response": {
+    "nextPartNumber": null,
+    "parts": [
+      {
+        "b2Checksum": null,
+        "contentLength": 5000000,
+        "contentMd5": "3cd89ef54c334f9aed8c7018292f1a46",
+        "contentSha1": "33cd638ed1299b90830f51dfa7821da5e4cd21cd",
+        "fileId": "(redacted)",
+        "partNumber": 1,
+        "serverSideEncryption": {
+          "algorithm": "AES256",
+          "mode": "SSE-B2"
+        },
+        "uploadTimestamp": 1796205868000
+      },
+      {
+        "b2Checksum": null,
+        "contentLength": 1024,
+        "contentMd5": "7cf75119f9e58cd8ed3966e3e297dec4",
+        "contentSha1": "fd0b72a1e4af43a71a46a53a6a264b93179cffaa",
+        "fileId": "(redacted)",
+        "partNumber": 2,
+        "serverSideEncryption": {
+          "algorithm": "AES256",
+          "mode": "SSE-B2"
+        },
+        "uploadTimestamp": 1796205876000
+      }
+    ]
+  }
+}

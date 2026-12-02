@@ -1,0 +1,37 @@
+{
+  "call": "b2_finish_large_file",
+  "captured_at": "2026-12-02T10:04:44Z",
+  "captured_at_unix_ms": 1796205884966,
+  "method": "slice-4 shape probe curl run (RAW bodies)",
+  "note": "RAW finish receipt = FULL FileInfo family. Variant capture: the locked finish_large_file_success.json is a note-only/typed echo; this is the RAW body. contentSha1 is the literal 'none' (no server-side assembled hash); contentMd5 null. Verification path = partSha1Array + assembled bytes (live: sha1(p1+p2) == downloaded sha1).",
+  "response": {
+    "accountId": "(redacted)",
+    "action": "upload",
+    "bucketId": "(redacted)",
+    "contentLength": 5001024,
+    "contentMd5": null,
+    "contentSha1": "none",
+    "contentType": "application/octet-stream",
+    "fileId": "(redacted)",
+    "fileInfo": {
+      "purpose": "t007 slice4 shape probe"
+    },
+    "fileName": "t007 slice4 probe 1796205866595 \u00e9.bin",
+    "fileRetention": {
+      "isClientAuthorizedToRead": true,
+      "value": {
+        "mode": null,
+        "retainUntilTimestamp": null
+      }
+    },
+    "legalHold": {
+      "isClientAuthorizedToRead": true,
+      "value": null
+    },
+    "serverSideEncryption": {
+      "algorithm": "AES256",
+      "mode": "SSE-B2"
+    },
+    "uploadTimestamp": 1796205867161
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "call": "b2_get_upload_part_url",
+  "captured_at": "2026-12-02T10:04:44Z",
+  "captured_at_unix_ms": 1796205884966,
+  "method": "slice-4 shape probe curl run (RAW bodies)",
+  "note": "RAW response is EXACTLY 3 fields {fileId, uploadUrl, authorizationToken}. Token is a third-host credential (family of uploadAuthToken, never the session token). LIVE: this uploadPartUrl was reused across BOTH parts of the probe file.",
+  "response": {
+    "authorizationToken": "(redacted)",
+    "fileId": "(redacted)",
+    "uploadUrl": "(redacted)"
+  }
+}

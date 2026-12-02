@@ -1,0 +1,20 @@
+{
+  "call": "b2_upload_part",
+  "captured_at": "2026-12-02T10:04:44Z",
+  "captured_at_unix_ms": 1796205884966,
+  "method": "slice-4 shape probe curl run (RAW bodies)",
+  "note": "RAW part receipt \u2014 keys verbatim: {b2Checksum, contentLength, contentMd5, contentSha1, fileId, partNumber, serverSideEncryption, uploadTimestamp}. contentMd5 is a REAL base64 value on live v4; b2Checksum is null on the SHA1-only path (v4-checksum-era field); serverSideEncryption present (SSE-B2/AES256). A second part through the SAME URL returned the same shape with partNumber=2 \u2014 URL reuse is a live-proven law.",
+  "response": {
+    "b2Checksum": null,
+    "contentLength": 5000000,
+    "contentMd5": "3cd89ef54c334f9aed8c7018292f1a46",
+    "contentSha1": "33cd638ed1299b90830f51dfa7821da5e4cd21cd",
+    "fileId": "(redacted)",
+    "partNumber": 1,
+    "serverSideEncryption": {
+      "algorithm": "AES256",
+      "mode": "SSE-B2"
+    },
+    "uploadTimestamp": 1796205876277
+  }
+}

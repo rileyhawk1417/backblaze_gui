@@ -1,0 +1,41 @@
+{
+  "call": "b2_list_unfinished_large_files",
+  "captured_at": "2026-12-02T10:04:44Z",
+  "captured_at_unix_ms": 1796205884966,
+  "method": "slice-4 shape probe curl run (RAW bodies)",
+  "note": "RAW listing {files: [FileInfo...], nextFileId, nextFileName} \u2014 BOTH pagination keys arrive on live v4 (harness type carried only nextFileId and silently dropped the name key). REQUEST-SIDE note: this family takes namePrefix (b2_list_file_names takes prefix \u2014 captured 2026-12-02 via bad_request unknown-field probe).",
+  "response": {
+    "files": [
+      {
+        "accountId": "(redacted)",
+        "action": "start",
+        "bucketId": "(redacted)",
+        "contentLength": 0,
+        "contentMd5": null,
+        "contentSha1": "none",
+        "contentType": "application/octet-stream",
+        "fileId": "(redacted)",
+        "fileInfo": {},
+        "fileName": "t007 slice4 probe2 1796205866595.bin",
+        "fileRetention": {
+          "isClientAuthorizedToRead": true,
+          "value": {
+            "mode": null,
+            "retainUntilTimestamp": null
+          }
+        },
+        "legalHold": {
+          "isClientAuthorizedToRead": true,
+          "value": null
+        },
+        "serverSideEncryption": {
+          "algorithm": "AES256",
+          "mode": "SSE-B2"
+        },
+        "uploadTimestamp": 1796205882791
+      }
+    ],
+    "nextFileId": null,
+    "nextFileName": null
+  }
+}
