@@ -120,7 +120,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
 1. ~~**Sequencing:** desktop-first vs waiting for Android~~ **RESOLVED 2026-11-23 (user): platform order Linux → Windows → Android.** T001 closes Linux-only; Windows dev-build leg parked at T012 (phase-2 gate, user's VM); Android = last, M5 tasks unchanged in position, T003's Android spike folded into T022 prep. The one Flutter project still targets all three platforms — this order governs build/verification effort only.
 2. ~~**D3 tool choice**~~ **RESOLVED 2026-11-23: FRB v2 locked from desktop spike evidence (T003, on T002 evidence).** Pin law: codegen 2.13.0 == rust crate == pubspec; codegen repo-local. Escape-hatch criteria (build-chain failure, persistent runtime defect, traced size/startup constraint) written into plan_review_01 §D3. Android re-validation is a T022 prep rider; Kotlin→Rust is JNI+`extern "C"` regardless.
-3. **Credential secret model** (single master passphrase vs per-connection) — decided during T009.
+3. ~~**Credential secret model**~~ **RESOLVED 2026-12-02 (user):** keyring primary, per-connection entries, zero prompts; opt-in save at connect, declined = loose (memory-only, no auto-resume); fallback = single master passphrase encrypted file (argon2 + chacha20poly1305 or `age`) with loud degraded event; per-connection passphrases rejected; Android = Keystore-backed with biometric/device-credential gating, decided at T022.
 4. **Thumbnail strategy** (ranged fetch vs full download vs cache keyed by file ID + ETag) — decided in T021.
 5. **Crate extraction** is trigger-based (D1), not a task: fires when the client API is stable across a milestone or T027 (second consumer) starts.
 
