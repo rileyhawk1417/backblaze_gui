@@ -337,4 +337,24 @@ mod tests {
             .into_owned();
         assert_eq!(decoded, name);
     }
+
+    /// Slice-4 live probe (`prefix` vs `namePrefix` asymmetry): crossed keys
+    /// are a 400 `unknown field`. `b2_list_file_names` takes `prefix` — the
+    /// request must serialize that exact key (the `namePrefix` half is pinned
+    /// in tests/fixtures_decode.rs against the public params struct).
+    #[test]
+    fn list_file_names_request_takes_prefix_not_name_prefix() {
+        let req = crate::types::files::ListFileNamesRequest {
+            bucket_id: "b".into(),
+            start_file_name: None,
+            max_file_count: None,
+            prefix: Some("p/".into()),
+        };
+        let json = serde_json::to_value(&req).expect("request serializes");
+        assert_eq!(json["prefix"], "p/");
+        assert!(
+            json.get("namePrefix").is_none(),
+            "crossing to namePrefix is a live 400 unknown-field error"
+        );
+    }
 }

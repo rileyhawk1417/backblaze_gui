@@ -25,6 +25,10 @@ pub struct B2Session {
     key_id: String,
     app_key: String,
     auth: RwLock<AuthAccount>,
+    /// The authorize host. A B2 constant in production; a field only so the
+    /// in-crate mock-server tests can point re-auth at 127.0.0.1 (see
+    /// `error_flows.rs`).
+    realm: String,
 }
 
 impl B2Session {
@@ -36,12 +40,13 @@ impl B2Session {
     /// panic instead of returning `B2Error::B2`. Status is checked first now.
     pub async fn authorize(key_id: &str, app_key: &str) -> Result<Self, B2Error> {
         let client = Client::new();
-        let auth = authorize_on(&client, key_id, app_key).await?;
+        let auth = authorize_on(&client, BACK_BLAZE_API, key_id, app_key).await?;
         Ok(Self {
             client,
             key_id: key_id.to_string(),
             app_key: app_key.to_string(),
             auth: RwLock::new(auth),
+            realm: BACK_BLAZE_API.to_string(),
         })
     }
 
@@ -53,7 +58,17 @@ impl B2Session {
             key_id: key_id.to_string(),
             app_key: app_key.to_string(),
             auth: RwLock::new(auth),
+            realm: BACK_BLAZE_API.to_string(),
         }
+    }
+
+    /// Test-only realm override: points re-auth (and only re-auth) at a local
+    /// mock server. Hidden behind `cfg(test)` — the realm is a B2 constant in
+    /// production, not a knob.
+    #[cfg(test)]
+    pub(crate) fn with_realm(mut self, realm: String) -> Self {
+        self.realm = realm;
+        self
     }
 
     /// Snapshot of the account id.
@@ -123,7 +138,7 @@ impl B2Session {
     /// Refresh the authorize response in place. Keys never change; only this
     /// field is ever written.
     async fn reauthorize(&self) -> Result<(), B2Error> {
-        let fresh = authorize_on(&self.client, &self.key_id, &self.app_key).await?;
+        let fresh = authorize_on(&self.client, &self.realm, &self.key_id, &self.app_key).await?;
         *self.auth.write().await = fresh;
         Ok(())
     }
@@ -143,10 +158,11 @@ impl B2Session {
 /// for in-place refresh (same host, same auth style, same decode).
 async fn authorize_on(
     client: &Client,
+    realm: &str,
     key_id: &str,
     app_key: &str,
 ) -> Result<AuthAccount, B2Error> {
-    let url = format!("{BACK_BLAZE_API}/{BACK_BLAZE_API_VERSION}/b2_authorize_account");
+    let url = format!("{realm}/{BACK_BLAZE_API_VERSION}/b2_authorize_account");
     let res = client
         .get(url)
         // reqwest builds the `Basic <b64>` header itself — the harness did this

@@ -23,5 +23,10 @@ pub mod large_files;
 pub mod session;
 pub mod types;
 
+/// In-crate error-flow suite (mock control laws) — test-only, never a public
+/// surface.
+#[cfg(test)]
+mod error_flows;
+
 pub use error::B2Error;
 pub use session::B2Session;
