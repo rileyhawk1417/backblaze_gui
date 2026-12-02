@@ -55,6 +55,21 @@ bodies, note fields, names of synthetic test files.
   asymmetry captured too: `list_unfinished_large_files` takes `namePrefix`;`
   b2_list_file_names` takes `prefix` (v4 `bad_request: unknown field` when
   crossed).
+- **Batch 5 (2026-12-02, T008 slice-2 gate) — RAW-value captures, self-healing
+  curl probe:** `upload_part_100mb_success.json`,
+  `finish_large_file_105mb_success.json`,
+  `upload_part_checksum_mismatch.error.json`. Captured in ONE live run:
+  105,000,000-byte file, parts 100,000,000 + 5,000,000, end-to-end
+  sha1(download) == sha1(local source); zero-leftover sweeps after
+  delete/cancel. New laws banked: wrong `X-Bz-Content-Sha1` on a part →
+  `400 bad_request "Checksum did not match data received"` (part NOT stored;
+  same partNumber retried immediately with the correct digest succeeds);
+  `b2_cancel_large_file` takes `fileId` only (v4 rejects `fileName`).
+  Request-side mirrors (`calls.<call>.request`) in these fixtures are
+  synthetic summaries (what was sent), not raw request captures — response
+  bodies are RAW. Run guard: identifier regex + credential/bucket-name
+  needle checks executed in-script BEFORE any tmp cleanup (custody), and
+  re-run after commit on the banked files.
 - **Curl captures**: hand-redact with the same table. JSON edits go through a
   parser (`python3 json` round-trip), never regex.
 - **Amendment (2026-12-02, T007 slice-5 gate review):**
