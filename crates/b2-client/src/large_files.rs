@@ -25,10 +25,14 @@ use crate::session::{B2Session, b2_or_err};
 use crate::types::files::FileInfo;
 use crate::types::large_file::{
     CancelLargeFileRequest, CancelLargeFileResponse, FinishLargeFileRequest,
-    GetUploadPartUrlRequest, GetUploadPartUrlResponse, ListPartsRequest, ListPartsResponse,
-    ListUnfinishedFilesParams, ListUnfinishedLargeFilesRequest, ListUnfinishedLargeFilesResponse,
-    StartLargeFileRequest, UploadPartReceipt,
+    GetUploadPartUrlRequest, GetUploadPartUrlResponse, ListPartsParams, ListPartsRequest,
+    ListPartsResponse, ListUnfinishedFilesParams, ListUnfinishedLargeFilesRequest,
+    ListUnfinishedLargeFilesResponse, StartLargeFileRequest, UploadPartReceipt,
 };
+
+/// B2 caps a large file at 10,000 parts (b2_upload_part docs). Plan-level
+/// guard, not a wire contract — the server rejects part #10,001 regardless.
+pub const MAX_PART_COUNT: u32 = 10_000;
 
 impl B2Session {
     /// `b2_start_large_file` — declare a large file; the response is the full
@@ -99,16 +103,49 @@ impl B2Session {
     }
 
     /// `b2_list_parts` — every part uploaded so far for an unfinished large
-    /// file, newest part first. No paging params yet: v0 has no paging caller
-    /// (nextPartNumber is decoded for the T010 engine to use).
-    pub async fn list_parts(&self, file_id: &str) -> Result<ListPartsResponse, B2Error> {
+    /// file, one page (at most 1000 parts). `nextPartNumber` (in the response)
+    /// feeds `start_part_number` on the next call — or just use
+    /// [`B2Session::list_parts_all`], which pages for you and sorts ascending.
+    pub async fn list_parts(
+        &self,
+        file_id: &str,
+        params: &ListPartsParams,
+    ) -> Result<ListPartsResponse, B2Error> {
         self.post_json(
             "b2_list_parts",
             &ListPartsRequest {
                 file_id: file_id.to_string(),
+                params: params.clone(),
             },
         )
         .await
+    }
+
+    /// Every uploaded part, every page, ascending by part number — the shape
+    /// `finish_large_file` wants (`partSha1Array` must be in part order).
+    /// Use this for resume flows; plain [`B2Session::list_parts`] when a
+    /// caller wants to page itself (the T010 engine, likely).
+    ///
+    /// Loop cap: 10 pages × 1000 parts covers the 10,000-part wire cap with
+    /// slack; hitting it means the server pagination is not terminating, so
+    /// it surfaces as `InvalidResponse` instead of a truncated, lying result.
+    pub async fn list_parts_all(&self, file_id: &str) -> Result<Vec<UploadPartReceipt>, B2Error> {
+        let mut params = ListPartsParams::default();
+        let mut all = Vec::new();
+        for _ in 0..10 {
+            let page: ListPartsResponse = self.list_parts(file_id, &params).await?;
+            all.extend(page.parts);
+            match page.next_part_number {
+                Some(next) => params.start_part_number = Some(next),
+                None => {
+                    all.sort_by_key(|p| p.part_number);
+                    return Ok(all);
+                }
+            }
+        }
+        Err(B2Error::InvalidResponse {
+            what: "b2_list_parts pagination did not terminate within the 10,000-part wire cap",
+        })
     }
 
     /// `b2_finish_large_file` — assemble the parts. REQUIRES ≥2 parts (400
@@ -164,6 +201,129 @@ impl B2Session {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Pure policy layer — no HTTP, no session. The T010 engine consumes these.
+// ---------------------------------------------------------------------------
+
+/// One planned segment of a large file: 1-based part number, its offset into
+/// the source stream, and its length in bytes. Filling layout: every part is
+/// exactly `recommended_part_size` except the last, which is the remainder
+/// (any size ≥ 1 — the wire allows a tiny last part, live-proven at T004 with
+/// a 1KB last part).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PartPlan {
+    pub part_number: u32,
+    pub offset: u64,
+    pub len: u64,
+}
+
+/// Planning failures are caller-input errors, not B2 errors — a separate
+/// enum so `B2Error` stays the HTTP/domain taxonomy (one enum, v0, no
+/// explosion at the boundary it doesn't own).
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum LargePlanError {
+    /// The file fits in at most one part: the small-file path (`upload_file`)
+    /// covers it — the large path REQUIRES ≥ 2 parts (live-proven 400).
+    #[error(
+        "content_length {content_length} fits one part (≤ recommended {recommended}); use the small-file path — finish requires ≥2 parts"
+    )]
+    TooSmall {
+        content_length: u64,
+        recommended: u64,
+    },
+    /// `content_length / part_size` would exceed the 10,000-part wire cap.
+    #[error("plan needs {count} parts; the wire caps a large file at {max}")]
+    TooManyParts { count: usize, max: usize },
+    /// Caller passed sizes that can't form a legal plan (middle parts must
+    /// be ≥ the account's absoluteMinimumPartSize).
+    #[error("recommended_part_size {recommended} < absolute_minimum_part_size {minimum}")]
+    RecommendedBelowMinimum { recommended: u64, minimum: u32 },
+    /// Receipts don't form the contiguous 1..=n sequence `finish` requires.
+    #[error(
+        "part receipts are not a contiguous 1..={seen_max} sequence (gap, duplicate, or unordered wire answer)"
+    )]
+    PartSequenceBroken { seen_max: u32 },
+    /// Single-part finish — B2 rejects with 400; caught before the call.
+    #[error(
+        "only {count} part present; finish requires ≥2 — the upload did not progress as planned"
+    )]
+    TooFewParts { count: usize },
+}
+
+/// Split `content_length` into the v0 filling layout: parts of exactly
+/// `recommended_part_size`, last part = remainder, contiguous part numbers
+/// from 1. Pass `absolute_minimum_part_size` / `recommended_part_size`
+/// straight from the session's `AuthAccount`.
+///
+/// T010 note: if the engine ever wants max-parallelism even splits instead
+/// (same count, smaller parts), that's a plan-shape change HERE, not a wire
+/// change — revisit then.
+pub fn plan_large_parts(
+    content_length: u64,
+    minimum_part_size: u32,
+    recommended_part_size: u64,
+) -> Result<Vec<PartPlan>, LargePlanError> {
+    if recommended_part_size < minimum_part_size as u64 {
+        return Err(LargePlanError::RecommendedBelowMinimum {
+            recommended: recommended_part_size,
+            minimum: minimum_part_size,
+        });
+    }
+    if content_length <= recommended_part_size {
+        return Err(LargePlanError::TooSmall {
+            content_length,
+            recommended: recommended_part_size,
+        });
+    }
+    let count = content_length.div_ceil(recommended_part_size);
+    if count > MAX_PART_COUNT as u64 {
+        return Err(LargePlanError::TooManyParts {
+            count: count as usize,
+            max: MAX_PART_COUNT as usize,
+        });
+    }
+    let mut plans = Vec::with_capacity(count as usize);
+    let mut offset = 0;
+    for part_number in 1..=count {
+        let len = recommended_part_size.min(content_length - offset);
+        plans.push(PartPlan {
+            part_number: part_number as u32,
+            offset,
+            len,
+        });
+        offset += len;
+    }
+    Ok(plans)
+}
+
+/// The `partSha1Array` for `finish_large_file`, from whatever receipts you
+/// hold — sorted ascending by part number, then checked for the contiguous
+/// 1..=n sequence with no gaps or duplicates (feed it `list_parts_all`
+/// output, or receipts you collected while uploading; both work). Single-part
+/// finishes are rejected here instead of as a live 400.
+pub fn finish_sha1_array(receipts: &[UploadPartReceipt]) -> Result<Vec<String>, LargePlanError> {
+    if receipts.len() < 2 {
+        return Err(LargePlanError::TooFewParts {
+            count: receipts.len(),
+        });
+    }
+    let mut ordered: Vec<&UploadPartReceipt> = receipts.iter().collect();
+    ordered.sort_by_key(|r| r.part_number);
+    let seen_max = ordered
+        .last()
+        .map(|r| r.part_number)
+        .expect("len ≥ 2 checked above");
+    for (idx, receipt) in ordered.iter().enumerate() {
+        if receipt.part_number != idx as u32 + 1 {
+            return Err(LargePlanError::PartSequenceBroken { seen_max });
+        }
+    }
+    Ok(ordered
+        .into_iter()
+        .map(|r| r.content_sha1.clone())
+        .collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -188,5 +348,143 @@ mod tests {
         assert_eq!(v.get("namePrefix").and_then(|n| n.as_str()), Some("t007"));
         assert!(v.get("startFileId").is_none());
         assert!(v.get("startFileName").is_none());
+    }
+
+    // ----- planning: v0 filling layout -------------------------------
+
+    const MIN: u32 = 5_000_000;
+    const REC: u64 = 100_000_000; // live M1 account values
+
+    #[test]
+    fn plan_rejects_small_files_with_the_small_path_alternative() {
+        for len in [0, 1, REC - 1, REC] {
+            let err = plan_large_parts(len, MIN, REC).expect_err("≤ one part must be TooSmall");
+            assert_eq!(
+                err,
+                LargePlanError::TooSmall {
+                    content_length: len,
+                    recommended: REC
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn plan_boundary_one_byte_over_starts_two_parts() {
+        let plans = plan_large_parts(REC + 1, MIN, REC).expect("rec+1 plans");
+        assert_eq!(plans.len(), 2);
+        assert_eq!(
+            plans[0],
+            PartPlan {
+                part_number: 1,
+                offset: 0,
+                len: REC
+            }
+        );
+        assert_eq!(
+            plans[1],
+            PartPlan {
+                part_number: 2,
+                offset: REC,
+                len: 1
+            }
+        );
+    }
+
+    #[test]
+    fn plan_fill_remainder_layout_and_totals_are_consistent() {
+        let plans = plan_large_parts(REC * 2 + (MIN as u64), MIN, REC).expect("plan");
+        assert_eq!(plans.len(), 3);
+        assert_eq!(plans[2].len, MIN as u64); // remainder rides the last part
+        let total: u64 = plans.iter().map(|p| p.len).sum();
+        assert_eq!(total, REC * 2 + MIN as u64);
+        assert_eq!(
+            plans.last().map(|p| p.part_number),
+            Some(plans.len() as u32)
+        );
+        for pair in plans.windows(2) {
+            assert_eq!(
+                pair[1].offset,
+                pair[0].offset + pair[0].len,
+                "offsets are contiguous"
+            );
+            assert_eq!(pair[1].part_number, pair[0].part_number + 1);
+        }
+    }
+
+    #[test]
+    fn plan_exact_multiple_has_no_undersized_last_part() {
+        let plans = plan_large_parts(REC * 3, MIN, REC).expect("plan");
+        assert_eq!(plans.len(), 3, "div_ceil must not add an empty last part");
+        assert!(plans.iter().all(|p| p.len == REC));
+    }
+
+    #[test]
+    fn plan_rejects_oversized_part_counts() {
+        // min-sized parts over the 10,000 cap: 5MB × 10,001 = too many.
+        let len = 5_000_000_u64 * (MAX_PART_COUNT as u64 + 1);
+        let err = plan_large_parts(len, MIN, MIN as u64)
+            .expect_err("past the wire cap must be TooManyParts");
+        assert_eq!(
+            err,
+            LargePlanError::TooManyParts {
+                count: MAX_PART_COUNT as usize + 1,
+                max: MAX_PART_COUNT as usize
+            }
+        );
+    }
+
+    #[test]
+    fn plan_rejects_recommended_below_minimum() {
+        let err = plan_large_parts(REC * 2, MIN, (MIN as u64) - 1).expect_err("tiny rec");
+        assert_eq!(
+            err,
+            LargePlanError::RecommendedBelowMinimum {
+                recommended: (MIN as u64) - 1,
+                minimum: MIN
+            }
+        );
+    }
+
+    // ----- finish_sha1_array: resume-order policy ---------------------
+
+    fn receipt(n: u32, sha1: &str) -> UploadPartReceipt {
+        serde_json::from_value(serde_json::json!({
+            "fileId": "(redacted)",
+            "partNumber": n,
+            "contentLength": n as u64 * 10,
+            "contentSha1": sha1,
+            "contentMd5": null,
+            "b2Checksum": null,
+            "serverSideEncryption": {"algorithm": "AES256", "mode": "SSE-B2"},
+            "uploadTimestamp": 1
+        }))
+        .expect("synthetic receipt decodes (8-key wire shape)")
+    }
+
+    #[test]
+    fn finish_array_sorts_newest_first_pages_into_part_order() {
+        // list_parts answers arrive newest-first; the helper reorders loudly.
+        let receipts = vec![receipt(2, "bbbb"), receipt(1, "aaaa")];
+        let arr = finish_sha1_array(&receipts).expect("contiguous 1..2");
+        assert_eq!(arr, vec!["aaaa".to_string(), "bbbb".to_string()]);
+    }
+
+    #[test]
+    fn finish_array_rejects_single_part_and_sequence_gaps() {
+        assert_eq!(
+            finish_sha1_array(&[receipt(1, "aaaa")]),
+            Err(LargePlanError::TooFewParts { count: 1 })
+        );
+        let gapped = vec![receipt(1, "aaaa"), receipt(3, "cccc")];
+        assert_eq!(
+            finish_sha1_array(&gapped),
+            Err(LargePlanError::PartSequenceBroken { seen_max: 3 })
+        );
+        let duped = vec![receipt(1, "aaaa"), receipt(1, "aaaa-copy")];
+        assert!(
+            finish_sha1_array(&duped).is_err(),
+            "duplicate part numbers break 1..=n"
+        );
     }
 }

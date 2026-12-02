@@ -49,6 +49,20 @@ pub(crate) struct CancelLargeFileRequest {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ListPartsRequest {
     pub file_id: String,
+    #[serde(flatten)]
+    pub params: ListPartsParams,
+}
+
+/// Paging controls for `b2_list_parts` — one page returns at most 1000
+/// entries (doc); `startPartNumber` takes back the prior page's
+/// `nextPartNumber` verbatim (may not be an existing part number).
+#[derive(Clone, Default, Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ListPartsParams {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_part_number: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_part_count: Option<u32>,
 }
 
 #[derive(Clone, Default, Serialize, Debug)]
@@ -117,8 +131,9 @@ pub struct UploadPartReceipt {
 #[derive(Deserialize, Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ListPartsResponse {
-    /// Only Some when one page didn't cover all parts (v0 has no paging
-    /// caller yet; the transfer engine owns pagination in T010).
+    /// `nextPartNumber` to pass as `startPartNumber` for the next page, or
+    /// None when the page covered every part — `B2Session::list_parts_all`
+    /// walks these for you.
     pub next_part_number: Option<u32>,
     pub parts: Vec<UploadPartReceipt>,
 }

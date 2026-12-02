@@ -10,4 +10,4 @@ pub use files::{
     DeleteFileVersionResponse, FileInfo, FileRetention, FileRetentionValue, GetUploadUrlResponse,
     LegalHoldValue, ListFileNamesResponse, ListFileVersionsResponse, ServerSideEncryptionValue,
 };
-pub use large_file::ListUnfinishedFilesParams;
+pub use large_file::{ListPartsParams, ListUnfinishedFilesParams};

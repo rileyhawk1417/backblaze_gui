@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 
 use b2_client::B2Error;
 use b2_client::B2Session;
-use b2_client::types::large_file::ListUnfinishedFilesParams;
+use b2_client::types::large_file::{ListPartsParams, ListUnfinishedFilesParams};
 use sha1::{Digest, Sha1};
 
 fn make_part(len: usize, salt: u8) -> Vec<u8> {
@@ -112,7 +112,9 @@ async fn main() -> Result<(), B2Error> {
         r2.content_sha1 == s2
     );
 
-    let listed = session.list_parts(&started.file_id).await?;
+    let listed = session
+        .list_parts(&started.file_id, &ListPartsParams::default())
+        .await?;
     println!(
         "list_parts: count={} nextPartNumber-empty={} sizes=({},{})",
         listed.parts.len(),

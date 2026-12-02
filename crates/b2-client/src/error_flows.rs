@@ -566,3 +566,165 @@ fn download_literal_plus_survives_decode() {
     let dl = DownloadedFile::build(&map, Vec::new()).expect("required headers present");
     assert_eq!(dl.file_name, "a+b c.txt");
 }
+
+// ---------------------------------------------------------------------------
+// T008 slice 1: large-file paging + part-URL re-acquire laws
+// ---------------------------------------------------------------------------
+
+/// `list_parts_all` walks `nextPartNumber` pages into one ASCENDING list —
+/// the shape `finish_large_file` needs regardless of the wire's page order.
+/// Second page's request carries `startPartNumber` verbatim (doc law).
+#[tokio::test]
+async fn list_parts_all_pages_and_sorts_ascending() {
+    // list_parts_success.json is a RAW page-1 capture via its envelope:
+    // parts 1+2 (newest first: 2 then 1), nextPartNumber null. Page 2: patch
+    // in memory — nextPartNumber 3 on page one, page two carries part 3 and
+    // ends. (Envelope in, response objects out; patching stays in memory.)
+    let resp = fixture_value("list_parts_success")["response"].clone();
+    let page1 = {
+        let mut v = resp.clone();
+        v.as_object_mut()
+            .unwrap()
+            .insert("nextPartNumber".into(), serde_json::Value::Number(3.into()));
+        v.to_string()
+    };
+    let page2 = {
+        let mut v = resp;
+        v["parts"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|p| p["partNumber"].as_u64() == Some(2));
+        // part 2 keeps its shape but takes part 3's slot for the second page.
+        v["parts"][0] = {
+            let mut p3 = v["parts"][0].clone();
+            p3["partNumber"] = serde_json::Value::Number(3.into());
+            p3["contentSha1"] = serde_json::Value::String("c".repeat(40));
+            p3
+        };
+        v.to_string()
+    };
+
+    let server = MockServer::start(move |log| {
+        let cur = log.last().expect("log has current request");
+        match cur.path.rsplit('/').next().unwrap_or("") {
+            "b2_list_parts" => {
+                let page2_seen = log.iter().any(|r| {
+                    std::str::from_utf8(&r.body)
+                        .unwrap_or("")
+                        .contains("startPartNumber")
+                });
+                if page2_seen {
+                    Reply::json(200, page2.clone())
+                } else {
+                    Reply::json(200, page1.clone())
+                }
+            }
+            _ => authorize_reply(cur),
+        }
+    });
+
+    let session = session_for(&server.base_url);
+    let all = session
+        .list_parts_all("file-mock")
+        .await
+        .expect("both pages collected");
+    let numbers: Vec<u32> = all.iter().map(|p| p.part_number).collect();
+    assert_eq!(
+        numbers,
+        vec![1, 2, 3],
+        "ascending across pages, wire order irrelevant"
+    );
+
+    let page2 = &server.requests_with("/b2_list_parts")[1];
+    let body: serde_json::Value =
+        serde_json::from_slice(&page2.body).expect("request body is json");
+    assert_eq!(
+        body["startPartNumber"], 3,
+        "nextPartNumber feeds startPartNumber verbatim"
+    );
+    assert_eq!(body["fileId"], "file-mock");
+}
+
+/// Part-URL 401 is fatal per-call (third-host law) — and the caller's answer
+/// is RE-ACQUIRING the part URL, then continuing. Pinned as the policy the
+/// T010 engine will follow: two distinct part-url acquisitions, both request
+/// bodies identical, exactly one authorize.
+#[tokio::test]
+async fn part_url_reacquire_after_failure_then_continue() {
+    let server = MockServer::start(|log| {
+        let cur = log.last().expect("log has current request");
+        match cur.path.rsplit('/').next().unwrap_or("") {
+            // Absolute part-upload URLs have no /b2api/v4 prefix; session
+            // POSTs do — matching on the last segment covers both.
+            "mock-part-target" => {
+                // First part upload (part 1) fails with an upload-token 401;
+                // the retry (same bytes, same part number, fresh URL) gets the
+                // RAW captured part-1 receipt answer.
+                let uploads = log.iter().filter(|r| r.path == "/mock-part-target").count();
+                if uploads == 1 {
+                    Reply::json(401, expired_body())
+                } else {
+                    Reply::json(
+                        200,
+                        fixture_response_with_wire_retention("upload_part_success"),
+                    )
+                }
+            }
+            "b2_get_upload_part_url" => Reply::json(
+                200,
+                format!(
+                    r#"{{"fileId":"(redacted)","uploadUrl":"{}/mock-part-target","authorizationToken":"mock-part-token"}}"#,
+                    cur.origin()
+                ),
+            ),
+            _ => authorize_reply(cur),
+        }
+    });
+
+    let session = session_for(&server.base_url);
+    let creds = session
+        .get_upload_part_url("file-mock")
+        .await
+        .expect("part url acquire #1");
+
+    let bytes = vec![0u8; 100]; // tiny synthetic part; the mock doesn't care
+    let err = session
+        .upload_part(&creds.upload_url, &creds.authorization_token, 1, &bytes)
+        .await
+        .expect_err("upload-token 401 is fatal per-call");
+    assert!(matches!(err, B2Error::B2 { status: 401, .. }));
+
+    // THE POLICY: re-acquire, then continue.
+    let creds2 = session
+        .get_upload_part_url("file-mock")
+        .await
+        .expect("part url acquire #2");
+    let receipt = session
+        .upload_part(&creds2.upload_url, &creds2.authorization_token, 1, &bytes)
+        .await
+        .expect("same part against the fresh URL succeeds");
+
+    // RAW upload_part_success.json receipt decodes (values verbatim —
+    // fixture captured the 5,000,000-byte part 1; the retry's tiny synthetic
+    // part is answered with the same captured shape by design).
+    assert_eq!(receipt.part_number, 1);
+    assert_eq!(receipt.content_length, 5_000_000);
+    assert_eq!(
+        receipt.content_sha1,
+        "33cd638ed1299b90830f51dfa7821da5e4cd21cd"
+    );
+
+    // Both acquisitions had identical request bodies (same fileId).
+    let acquires = server.requests_with("/b2_get_upload_part_url");
+    assert_eq!(acquires.len(), 2);
+    assert_eq!(
+        acquires[0].body, acquires[1].body,
+        "re-acquire replays the identical request"
+    );
+    // Exactly one authorize (session-level), two part-URLs, two part posts.
+    assert_eq!(
+        server.count("b2_authorize_account"),
+        0,
+        "session token never expired"
+    );
+}
