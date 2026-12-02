@@ -43,7 +43,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
 | ID | Task | Status | Depends on |
 |---|---|---|---|
-| [T006](tasks/T006-local-db-foundation.md) | Local DB foundation (schema, migrations, no-plaintext rule) | not-started | T001 |
+| [T006](tasks/T006-local-db-foundation.md) | Local DB foundation (schema, migrations, no-plaintext rule) | in-progress (landed 2026-12-02, all gates green — rusqlite 0.37 bundled, 3-step user_version migrations up+down tested, no-secret column-sweep proof; awaiting gate review) | T001 |
 | [T007](tasks/T007-client-auth-session-core-calls.md) | B2 client: auth/session + core object calls (fixture-mocked) | **done** (slices 1–5 landed + gate-reviewed pass 2026-12-02; T028 user-owned decode suite remains open) | T001, T004 |
 | [T008](tasks/T008-client-multipart-large-files.md) | B2 client: multipart large files + checksum policy | **done** (slices 1–2 + live >100MB; gate-reviewed pass 2026-12-02) | T007 |
 | [T009](tasks/T009-credential-vault.md) | Credential vault per D4 | not-started | T006 |
@@ -52,7 +52,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
 | ID | Task | Status | Depends on |
 |---|---|---|---|
-| [T010](tasks/T010-transfer-engine-core.md) | Transfer engine core (jobs, concurrency budgets, events, retry) | in-progress (slices 1–3 done; slice 3 = multipart flow through the engine, resume hooks shaped for T011) | T007, T008 |
+| [T010](tasks/T010-transfer-engine-core.md) | Transfer engine core (jobs, concurrency budgets, events, retry) | in-progress (slices 1–3 done; slice 3 = multipart flow through the engine, resume hooks shaped for T011; slice 4 (history) unblocked by T006 landing) | T007, T008 |
 | [T011](tasks/T011-durable-checkpoints-resume.md) | Durable checkpoints + resume across process death | not-started | T010, T006 |
 
 ### M3 — Phase 3: Flutter integration (desktop)
