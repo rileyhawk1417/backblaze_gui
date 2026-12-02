@@ -78,17 +78,25 @@ Client-side contract: error parsing has NO lookahead — `b2_or_err` grabs the b
 - **Tier constraint (live):** `allPublic` flip → 401 `no_payment_history` — the account cannot make public buckets before payment. Family users on this tier physically cannot create public buckets (product-relevant safety note).
 - `b2_list_buckets` with `bucketTypes: []` → `400 bad_request` (omit the key; the client's Option design is correct). Response = `{buckets: [...], nextBucketId}` — the array wrapper the harness type missed. TODO(t004): create-bucket duplicate-name error fixture.
 
+### b2_start_large_file
+- **✔ live (2026-12-02, T007 slice-4 gate):** response is the FULL FileInfo family (14 keys incl `fileRetention`/`legalHold`/`serverSideEncryption`); `fileInfo` echo round-trips the request map as a normal FileInfo object. Fixture: `start_large_file_success.json` (RAW).
+
 ### b2_upload_part (large files)
-- `partSize` MUST come from `recommendedPartSize` (from auth), never literals. Part receipts: response echo includes `fileId`, `partNumber` (1-based), `contentLength`, `contentSha1`, `contentMd5` (Option) — **harness currently aliases this to the upload-credentials struct and drops the echo**; real DTO lands in T007 (tracked there).
-- Last part may be small; every other part in `[absoluteMinimumPartSize, 5_000_000_000]` decimal.
-- `b2_get_upload_part_url` returns its own token (two-token law) — verified live 2026-11-26.
-- TODO(t004): 400-file-cursor/part-failure fixture (`part_sha1_mismatch`-style).
+- `partSize` MUST come from `recommendedPartSize` (from auth), never literals. Last part may be small; every other part in `[absoluteMinimumPartSize, 5_000_000_000]` decimal.
+- `b2_get_upload_part_url` returns its own token (two-token law) — verified live 2026-11-26. **✔ live (2026-12-02):** v4 response is EXACTLY `{fileId, uploadUrl, authorizationToken}` — 3 fields, and **the `uploadPartUrl` is REUSABLE across parts of the same file** (both probe parts went through one URL; partNumber 1 then 2, 200s each). One part-url acquisition per file is the v0 pattern; per-part re-acquisition is the transfer engine's (T010) policy space.
+- **✔ live (2026-12-02, T007 slice-4 gate, RAW):** part receipt = 8 keys `{b2Checksum, contentLength, contentMd5, contentSha1, fileId, partNumber, serverSideEncryption, uploadTimestamp}` — its OWN DTO (`UploadPartReceipt`), killing the harness alias-drift. `contentMd5` is a REAL base64 value on live v4 (kept Option — nullable family-wide); **`b2Checksum` is null on the SHA1-only path** (v4-checksum-era field, populated when CRC32c policies land); SSE present. `list_parts` items = the same 8-key receipt (one wire object ⇒ one type); listing = `{nextPartNumber, parts: [...]}`. Fixtures: `upload_part_success.json`, `list_parts_success.json`, `get_upload_part_url_success.json` (all RAW).
+- Request-side asymmetry (v4): `b2_list_unfinished_large_files` takes **`namePrefix`** while `b2_list_file_names` takes **`prefix`** — crossed names → 400 `unknown field` (probed 2026-12-02).
+- TODO(t004): part-failure fixture (`part_sha1_mismatch`-style).
 
 ### b2_finish_large_file
 - REQUIRES ≥2 parts (400 `bad_request` otherwise) — discovered live, NOT in extracted doc prose. Last part may be small (verified 1 byte-KB).
 - Response = FULL upload-result `FileInfo` — not a summary. **Assembled large files report `contentSha1: "none"`** — the per-part SHA1 array is the verification path, not the assembled hash. `contentMd5` = real `null` → `Option<String>`.
-- Fixtures: `finish_large_file_success` ✔, `finish_large_file_fewer_than_2_parts.error` ✔ 2026-11-29.
-- TODO(t004): cancel_large_file fixture; start_large_file full shape (harness inferred = FileInfo family; confirm `partCount`/`partSha1Array` echo fields).
+- **✔ live (2026-12-02, T007 slice-4 gate):** end-to-end verification executed — `sha1(part1+part2)` == SHA1 of the assembled downloaded bytes (5,001,024). The "none" receipt means the client owns assembled-hash verification (T008/T010 concern). Fixture: `finish_large_file_full_file_info.json` (RAW variant; the locked `finish_large_file_success.json` typed echo stays).
+
+### b2_cancel_large_file / b2_list_unfinished_large_files
+- **✔ live (2026-12-02, T007 slice-4 gate, RAW):** cancel receipt is EXACTLY 4 fields `{accountId, bucketId, fileId, fileName}` — no `uploadTimestamp`, no `action`. Fixture: `cancel_large_file_success.json`.
+- **✔ live:** unfinished listing = `{files: [FileInfo...], nextFileId, nextFileName}` — **BOTH pagination keys arrive** (the harness type carried only `nextFileId` and silently dropped the name key). Fixture: `list_unfinished_large_files_success.json` (RAW).
+- TODO(t004) from the finish section is CLOSED by this block: cancel + start fixtures captured; `start_large_file` = confirmed full FileInfo family (no `partCount`/`partSha1Array` echo on live v4 receipts).
 
 ## FileInfo — the consolidated shape
 
@@ -105,7 +113,7 @@ One wire object family ⇒ one DTO (`crates/harness/src/types/files.rs`): upload
 ## DTO/serde laws the fixtures taught us
 
 1. Loud > silent: type mismatches that error at decode are *friends*; `Option` fields mis-typed decode to `None` and *lie* (fileRetention bug class). The `fileRetention` wrapper's `isClientAuthorizedToRead` is a REQUIRED `bool` for exactly this reason — a flat wire shape fails decode instead of lying.
-2. One wire object ⇒ one type; aliases allowed for prose only; coincidental overlaps stay separate (see: `UploadPart` alias drift — TODO: real part-receipt DTO in T007).
+2. One wire object ⇒ one type; aliases allowed for prose only; coincidental overlaps stay separate (the `UploadPart` alias drift is CLOSED 2026-12-02: `UploadPartReceipt` is its own DTO, and the credentials DTOs (`GetUploadUrlResponse`/`GetUploadPartUrlResponse`) are separate 3-field structs).
 3. `u64` for anything byte-ish or ms-epoch; `u32` only where the domain can't outgrow it (part counts, minimum parts).
 4. Serialize derives on response DTOs too — fixtures and FFI both need it.
 5. **Fixture custody caveat (learned 2026-11-29):** the current 6 fixtures are **typed echoes** — captured as `serde_json::to_value(decoded_struct)`, not raw bodies. They faithfully mirror what the struct could express and what the live decode DID accept, but they underreport raw wire fields the struct didn't model (e.g. the `get_upload_url` fixture's `"fileId": "(redacted)"` is a struct echo — the real v4 response is exactly `{bucketId, uploadUrl, authorizationToken}`). Future captures (T004 batch 3) must capture the RAW body Value; existing fixtures stay as-is (locked). Decode-shape tests (T028) therefore test what the struct accepts, while live gates arbitrate the wire.
