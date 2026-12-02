@@ -17,7 +17,10 @@ const BACK_BLAZE_API_VERSION: &str = "v4";
 /// Read-lock snapshots are handed out as owned clones so callers never hold
 /// the lock across an await on a network call.
 pub struct B2Session {
-    client: Client,
+    /// Shared HTTP client. `pub(crate)` because sibling call-family modules
+    /// (files/, buckets/, large-file/) build their own third-host requests on
+    /// it — credentials stay inside `session.rs`.
+    pub(crate) client: Client,
     key_id: String,
     app_key: String,
     auth: RwLock<AuthAccount>,
@@ -135,7 +138,7 @@ async fn authorize_on(
 /// Response custody law: `.text()` consumes the response, so on the error
 /// path the body is drained BEFORE anything else; on success the untouched
 /// response is handed back to the caller for `.json()`.
-async fn b2_or_err(res: Response) -> Result<Response, B2Error> {
+pub(crate) async fn b2_or_err(res: Response) -> Result<Response, B2Error> {
     if res.status().is_success() {
         return Ok(res);
     }

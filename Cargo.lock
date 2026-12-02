@@ -103,9 +103,12 @@ dependencies = [
 name = "b2-client"
 version = "0.1.0"
 dependencies = [
+ "hex",
+ "percent-encoding",
  "reqwest",
  "serde",
  "serde_json",
+ "sha1",
  "thiserror",
  "tokio",
 ]

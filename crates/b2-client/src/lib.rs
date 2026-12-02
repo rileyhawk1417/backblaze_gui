@@ -7,9 +7,11 @@
 //!
 //! One `B2Session` holds credentials, the parsed authorize response (behind a
 //! lock — the only mutable state a session has is refreshing itself), and a
-//! shared HTTP client.
+//! shared HTTP client. Call families live in their own modules:
+//! `files` (upload/list/info), more per slice.
 
 pub mod error;
+pub mod files;
 pub mod session;
 pub mod types;
 
