@@ -1,6 +1,7 @@
 # T010 — Transfer engine core (jobs, concurrency budgets, events, retry)
 
 - **Status:** `in-progress` — slice 1 complete; slice 2 complete (real transport, disk payloads, live-verified); **slice 3 complete (multipart flow through the engine, 2026-12-02)**; slice 4 (history) blocked on T006.
+- **Follow-up fix (2026-12-02, commit `c688653`):** live diagnosis showed a small job re-entering via pause+resume or requeue carried its stale full `bytes_done` into the re-run, so the UI read "N of N" while the op re-flew. `claim_queued` now clears `record.bytes_done` **only when `record.large.is_none()`** and publishes a fresh zero `Progress` after the `StateChanged` leg; `attempts` stay monotonic; multipart absorbed part bytes survive (T011 resume hook). Pinned by three new tests in `engine/tests.rs` (`resumed_small_job_claim_resets_bytes_for_the_rerun`, `requeued_download_claim_resets_bytes_for_the_rerun`, `claimed_multipart_job_keeps_absorbed_bytes_across_resume`), 65 lib tests green. Note: intra-op deltas for small single-POST uploads still do not stream to the UI — `transport.rs` never invokes `ProgressReporter` (grep-proven zero `.report(` sites) because b2-client has no streaming upload callback; progress for small ops lands at op boundaries (checkpoints by intent). Streaming intra-op progress is potential slice-4/slater polish if wanted.
 
 ## Slices
 
