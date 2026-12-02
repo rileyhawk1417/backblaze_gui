@@ -9,7 +9,8 @@
 //! lock — the only mutable state a session has is refreshing itself), and a
 //! shared HTTP client. Call families live in their own modules: `files`
 //! (upload/list/info/delete/hide/copy), `downloads` (third-host GET and
-//! download authorization), `buckets` (admin set, capability-gated upstream).
+//! download authorization), `large_files` (start/part/finish/cancel + the
+//! unfinished listing), `buckets` (admin set, capability-gated upstream).
 //!
 //! Slice-3 policies: 401 → replay-once re-auth; 429/503 → bounded
 //! `Retry-After` backoff.
@@ -18,6 +19,7 @@ pub mod buckets;
 pub mod downloads;
 pub mod error;
 pub mod files;
+pub mod large_files;
 pub mod session;
 pub mod types;
 
