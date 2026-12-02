@@ -6,6 +6,7 @@
 import 'api/app_surface.dart';
 import 'api/boundary_lab.dart';
 import 'api/simple.dart';
+import 'api/transfer_surface.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
@@ -28,6 +29,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   get rust_arc_decrement_strong_count_LabResourcePtr => wire
       ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLabResourcePtr;
 
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_TransferEngineHandlePtr => wire
+      ._rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandlePtr;
+
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw);
 
@@ -44,8 +49,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TransferEngineHandle
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    dynamic raw,
+  );
+
+  @protected
   ConnectionHandle
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConnectionHandle(
+    dynamic raw,
+  );
+
+  @protected
+  TransferEngineHandle
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
     dynamic raw,
   );
 
@@ -62,7 +79,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TransferEngineHandle
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    dynamic raw,
+  );
+
+  @protected
   RustStreamSink<ProgressEvent> dco_decode_StreamSink_progress_event_Sse(
+    dynamic raw,
+  );
+
+  @protected
+  RustStreamSink<TransferEventDto> dco_decode_StreamSink_transfer_event_dto_Sse(
     dynamic raw,
   );
 
@@ -83,6 +111,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 dco_decode_box_autoadd_i_64(dynamic raw);
+
+  @protected
+  JobOutcomeDto dco_decode_box_autoadd_job_outcome_dto(dynamic raw);
 
   @protected
   int dco_decode_box_autoadd_u_32(dynamic raw);
@@ -112,7 +143,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileSummaryDto dco_decode_file_summary_dto(dynamic raw);
 
   @protected
+  int dco_decode_i_32(dynamic raw);
+
+  @protected
   PlatformInt64 dco_decode_i_64(dynamic raw);
+
+  @protected
+  JobKindDto dco_decode_job_kind_dto(dynamic raw);
+
+  @protected
+  JobOutcomeDto dco_decode_job_outcome_dto(dynamic raw);
+
+  @protected
+  JobSnapshotDto dco_decode_job_snapshot_dto(dynamic raw);
+
+  @protected
+  JobStateDto dco_decode_job_state_dto(dynamic raw);
 
   @protected
   LabError dco_decode_lab_error(dynamic raw);
@@ -130,6 +176,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<FileSummaryDto> dco_decode_list_file_summary_dto(dynamic raw);
 
   @protected
+  List<JobSnapshotDto> dco_decode_list_job_snapshot_dto(dynamic raw);
+
+  @protected
   ListPage dco_decode_list_page(dynamic raw);
 
   @protected
@@ -145,6 +194,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? dco_decode_opt_box_autoadd_i_64(dynamic raw);
 
   @protected
+  JobOutcomeDto? dco_decode_opt_box_autoadd_job_outcome_dto(dynamic raw);
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw);
 
   @protected
@@ -152,6 +204,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProgressEvent dco_decode_progress_event(dynamic raw);
+
+  @protected
+  TransferEventDto dco_decode_transfer_event_dto(dynamic raw);
 
   @protected
   int dco_decode_u_16(dynamic raw);
@@ -190,8 +245,20 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TransferEngineHandle
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ConnectionHandle
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConnectionHandle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  TransferEngineHandle
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
     SseDeserializer deserializer,
   );
 
@@ -208,7 +275,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  TransferEngineHandle
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   RustStreamSink<ProgressEvent> sse_decode_StreamSink_progress_event_Sse(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  RustStreamSink<TransferEventDto> sse_decode_StreamSink_transfer_event_dto_Sse(
     SseDeserializer deserializer,
   );
 
@@ -233,6 +311,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   PlatformInt64 sse_decode_box_autoadd_i_64(SseDeserializer deserializer);
+
+  @protected
+  JobOutcomeDto sse_decode_box_autoadd_job_outcome_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer);
@@ -264,7 +347,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileSummaryDto sse_decode_file_summary_dto(SseDeserializer deserializer);
 
   @protected
+  int sse_decode_i_32(SseDeserializer deserializer);
+
+  @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer);
+
+  @protected
+  JobKindDto sse_decode_job_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  JobOutcomeDto sse_decode_job_outcome_dto(SseDeserializer deserializer);
+
+  @protected
+  JobSnapshotDto sse_decode_job_snapshot_dto(SseDeserializer deserializer);
+
+  @protected
+  JobStateDto sse_decode_job_state_dto(SseDeserializer deserializer);
 
   @protected
   LabError sse_decode_lab_error(SseDeserializer deserializer);
@@ -284,6 +382,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<JobSnapshotDto> sse_decode_list_job_snapshot_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   ListPage sse_decode_list_page(SseDeserializer deserializer);
 
   @protected
@@ -299,6 +402,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   PlatformInt64? sse_decode_opt_box_autoadd_i_64(SseDeserializer deserializer);
 
   @protected
+  JobOutcomeDto? sse_decode_opt_box_autoadd_job_outcome_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer);
 
   @protected
@@ -306,6 +414,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ProgressEvent sse_decode_progress_event(SseDeserializer deserializer);
+
+  @protected
+  TransferEventDto sse_decode_transfer_event_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -329,9 +440,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BigInt sse_decode_usize(SseDeserializer deserializer);
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer);
-
-  @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
     SseSerializer serializer,
@@ -353,8 +461,22 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    TransferEngineHandle self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConnectionHandle(
     ConnectionHandle self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    TransferEngineHandle self,
     SseSerializer serializer,
   );
 
@@ -373,8 +495,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    TransferEngineHandle self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_progress_event_Sse(
     RustStreamSink<ProgressEvent> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_StreamSink_transfer_event_dto_Sse(
+    RustStreamSink<TransferEventDto> self,
     SseSerializer serializer,
   );
 
@@ -402,6 +537,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_box_autoadd_i_64(
     PlatformInt64 self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_box_autoadd_job_outcome_dto(
+    JobOutcomeDto self,
     SseSerializer serializer,
   );
 
@@ -442,7 +583,25 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_i_32(int self, SseSerializer serializer);
+
+  @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_job_kind_dto(JobKindDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_job_outcome_dto(JobOutcomeDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_job_snapshot_dto(
+    JobSnapshotDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_job_state_dto(JobStateDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_lab_error(LabError self, SseSerializer serializer);
@@ -462,6 +621,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_file_summary_dto(
     List<FileSummaryDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_job_snapshot_dto(
+    List<JobSnapshotDto> self,
     SseSerializer serializer,
   );
 
@@ -487,6 +652,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_opt_box_autoadd_job_outcome_dto(
+    JobOutcomeDto? self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer);
 
   @protected
@@ -494,6 +665,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_progress_event(ProgressEvent self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_transfer_event_dto(
+    TransferEventDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_u_16(int self, SseSerializer serializer);
@@ -518,9 +695,6 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer);
 }
 
 // Section: wire_class
@@ -603,5 +777,39 @@ class RustLibWire implements BaseWire {
       );
   late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLabResource =
       _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLabResourcePtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandlePtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_backblaze_gui_rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle',
+      );
+  late final _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle =
+      _rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandlePtr
+          .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
+
+  void
+  rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    ffi.Pointer<ffi.Void> ptr,
+  ) {
+    return _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+      ptr,
+    );
+  }
+
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandlePtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Pointer<ffi.Void>)>>(
+        'frbgen_backblaze_gui_rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle',
+      );
+  late final _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle =
+      _rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandlePtr
           .asFunction<void Function(ffi.Pointer<ffi.Void>)>();
 }

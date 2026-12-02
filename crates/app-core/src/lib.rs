@@ -8,6 +8,7 @@
 pub mod capabilities;
 pub mod connection;
 pub mod engine;
+pub mod engine_surface;
 pub mod transport;
 
 pub use capabilities::AppCapabilities;
@@ -15,6 +16,9 @@ pub use connection::{
     Connection, ConnectionError, ConnectionProfile, DownloadPayload, FileListing,
 };
 pub use engine::{EngineHandle, JobSpec, PayloadSource, RetryPolicy, TransferOpExecutor};
+pub use engine_surface::{
+    EngineFacadeError, EventCallback, TransferEngine, engine as transfer_engine,
+};
 pub use transport::{Connections, TransportExecutor};
 
 /// Test-only helpers (cfg'd out of release builds). `auth_shell` decodes a

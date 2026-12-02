@@ -6,6 +6,7 @@
 import 'api/app_surface.dart';
 import 'api/boundary_lab.dart';
 import 'api/simple.dart';
+import 'api/transfer_surface.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'frb_generated.dart';
@@ -68,7 +69,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -1968290738;
+  int get rustContentHash => 245673185;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -80,6 +81,11 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
 }
 
 abstract class RustLibApi extends BaseApi {
+  Future<BigInt> crateApiAppSurfaceConnectionHandleAttachToEngine({
+    required ConnectionHandle that,
+    required TransferEngineHandle engine,
+  });
+
   Future<ConnectionHandle> crateApiAppSurfaceConnectionHandleConnect({
     required String keyId,
     required String appKey,
@@ -114,6 +120,65 @@ abstract class RustLibApi extends BaseApi {
     required List<int> data,
   });
 
+  Future<bool> crateApiTransferSurfaceTransferEngineHandleCancelJob({
+    required TransferEngineHandle that,
+    required BigInt jobId,
+  });
+
+  Future<void> crateApiTransferSurfaceTransferEngineHandleDetachConnection({
+    required TransferEngineHandle that,
+    required BigInt engineConnectionId,
+  });
+
+  Future<BigInt> crateApiTransferSurfaceTransferEngineHandleEnqueueDownload({
+    required TransferEngineHandle that,
+    required BigInt engineConnectionId,
+    required String fileId,
+    required String fileName,
+    required String expectedSha1,
+    String? destination,
+  });
+
+  Future<BigInt> crateApiTransferSurfaceTransferEngineHandleEnqueueUploadFile({
+    required TransferEngineHandle that,
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String fileName,
+    required String contentType,
+    required String sourcePath,
+    String? expectedSha1,
+  });
+
+  Future<bool> crateApiTransferSurfaceTransferEngineHandlePauseJob({
+    required TransferEngineHandle that,
+    required BigInt jobId,
+  });
+
+  Future<bool> crateApiTransferSurfaceTransferEngineHandleRequeueJob({
+    required TransferEngineHandle that,
+    required BigInt jobId,
+  });
+
+  Future<bool> crateApiTransferSurfaceTransferEngineHandleResumeJob({
+    required TransferEngineHandle that,
+    required BigInt jobId,
+  });
+
+  Future<JobSnapshotDto> crateApiTransferSurfaceTransferEngineHandleSnapshot({
+    required TransferEngineHandle that,
+    required BigInt jobId,
+  });
+
+  Future<List<JobSnapshotDto>>
+  crateApiTransferSurfaceTransferEngineHandleSnapshots({
+    required TransferEngineHandle that,
+  });
+
+  Stream<TransferEventDto>
+  crateApiTransferSurfaceTransferEngineHandleWatchEngineEvents({
+    required TransferEngineHandle that,
+  });
+
   Future<LabResource> crateApiBoundaryLabCreateLabResource();
 
   BoundaryCaps crateApiBoundaryLabEchoCaps({required BoundaryCaps caps});
@@ -121,6 +186,8 @@ abstract class RustLibApi extends BaseApi {
   Future<String> crateApiBoundaryLabFallibleStep({required bool shouldFail});
 
   AppCapabilitiesDto crateApiAppSurfaceGetAppCapabilities();
+
+  Future<TransferEngineHandle> crateApiTransferSurfaceGetTransferEngine();
 
   String crateApiSimpleGreet({required String name});
 
@@ -153,6 +220,15 @@ abstract class RustLibApi extends BaseApi {
   get rust_arc_decrement_strong_count_LabResource;
 
   CrossPlatformFinalizerArg get rust_arc_decrement_strong_count_LabResourcePtr;
+
+  RustArcIncrementStrongCountFnType
+  get rust_arc_increment_strong_count_TransferEngineHandle;
+
+  RustArcDecrementStrongCountFnType
+  get rust_arc_decrement_strong_count_TransferEngineHandle;
+
+  CrossPlatformFinalizerArg
+  get rust_arc_decrement_strong_count_TransferEngineHandlePtr;
 }
 
 class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
@@ -162,6 +238,48 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     required super.generalizedFrbRustBinding,
     required super.portManager,
   });
+
+  @override
+  Future<BigInt> crateApiAppSurfaceConnectionHandleAttachToEngine({
+    required ConnectionHandle that,
+    required TransferEngineHandle engine,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConnectionHandle(
+            that,
+            serializer,
+          );
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+            engine,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 1,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_64,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiAppSurfaceConnectionHandleAttachToEngineConstMeta,
+        argValues: [that, engine],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiAppSurfaceConnectionHandleAttachToEngineConstMeta =>
+      const TaskConstMeta(
+        debugName: "ConnectionHandle_attach_to_engine",
+        argNames: ["that", "engine"],
+      );
 
   @override
   Future<ConnectionHandle> crateApiAppSurfaceConnectionHandleConnect({
@@ -177,7 +295,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 1,
+            funcId: 2,
             port: port_,
           );
         },
@@ -216,7 +334,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 2,
+            funcId: 3,
             port: port_,
           );
         },
@@ -252,7 +370,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 3,
+            funcId: 4,
             port: port_,
           );
         },
@@ -296,7 +414,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 4,
+            funcId: 5,
             port: port_,
           );
         },
@@ -338,7 +456,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 5,
+            funcId: 6,
             port: port_,
           );
         },
@@ -382,7 +500,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 6,
+            funcId: 7,
             port: port_,
           );
         },
@@ -404,6 +522,457 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<bool> crateApiTransferSurfaceTransferEngineHandleCancelJob({
+    required TransferEngineHandle that,
+    required BigInt jobId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_64(jobId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 8,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta:
+            kCrateApiTransferSurfaceTransferEngineHandleCancelJobConstMeta,
+        argValues: [that, jobId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiTransferSurfaceTransferEngineHandleCancelJobConstMeta =>
+      const TaskConstMeta(
+        debugName: "TransferEngineHandle_cancel_job",
+        argNames: ["that", "jobId"],
+      );
+
+  @override
+  Future<void> crateApiTransferSurfaceTransferEngineHandleDetachConnection({
+    required TransferEngineHandle that,
+    required BigInt engineConnectionId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_64(engineConnectionId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 9,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta:
+            kCrateApiTransferSurfaceTransferEngineHandleDetachConnectionConstMeta,
+        argValues: [that, engineConnectionId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiTransferSurfaceTransferEngineHandleDetachConnectionConstMeta =>
+      const TaskConstMeta(
+        debugName: "TransferEngineHandle_detach_connection",
+        argNames: ["that", "engineConnectionId"],
+      );
+
+  @override
+  Future<BigInt> crateApiTransferSurfaceTransferEngineHandleEnqueueDownload({
+    required TransferEngineHandle that,
+    required BigInt engineConnectionId,
+    required String fileId,
+    required String fileName,
+    required String expectedSha1,
+    String? destination,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_64(engineConnectionId, serializer);
+          sse_encode_String(fileId, serializer);
+          sse_encode_String(fileName, serializer);
+          sse_encode_String(expectedSha1, serializer);
+          sse_encode_opt_String(destination, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 10,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_64,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta:
+            kCrateApiTransferSurfaceTransferEngineHandleEnqueueDownloadConstMeta,
+        argValues: [
+          that,
+          engineConnectionId,
+          fileId,
+          fileName,
+          expectedSha1,
+          destination,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiTransferSurfaceTransferEngineHandleEnqueueDownloadConstMeta =>
+      const TaskConstMeta(
+        debugName: "TransferEngineHandle_enqueue_download",
+        argNames: [
+          "that",
+          "engineConnectionId",
+          "fileId",
+          "fileName",
+          "expectedSha1",
+          "destination",
+        ],
+      );
+
+  @override
+  Future<BigInt> crateApiTransferSurfaceTransferEngineHandleEnqueueUploadFile({
+    required TransferEngineHandle that,
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String fileName,
+    required String contentType,
+    required String sourcePath,
+    String? expectedSha1,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_64(engineConnectionId, serializer);
+          sse_encode_String(bucketId, serializer);
+          sse_encode_String(fileName, serializer);
+          sse_encode_String(contentType, serializer);
+          sse_encode_String(sourcePath, serializer);
+          sse_encode_opt_String(expectedSha1, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 11,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_u_64,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta:
+            kCrateApiTransferSurfaceTransferEngineHandleEnqueueUploadFileConstMeta,
+        argValues: [
+          that,
+          engineConnectionId,
+          bucketId,
+          fileName,
+          contentType,
+          sourcePath,
+          expectedSha1,
+        ],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiTransferSurfaceTransferEngineHandleEnqueueUploadFileConstMeta =>
+      const TaskConstMeta(
+        debugName: "TransferEngineHandle_enqueue_upload_file",
+        argNames: [
+          "that",
+          "engineConnectionId",
+          "bucketId",
+          "fileName",
+          "contentType",
+          "sourcePath",
+          "expectedSha1",
+        ],
+      );
+
+  @override
+  Future<bool> crateApiTransferSurfaceTransferEngineHandlePauseJob({
+    required TransferEngineHandle that,
+    required BigInt jobId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_64(jobId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 12,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta:
+            kCrateApiTransferSurfaceTransferEngineHandlePauseJobConstMeta,
+        argValues: [that, jobId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiTransferSurfaceTransferEngineHandlePauseJobConstMeta =>
+      const TaskConstMeta(
+        debugName: "TransferEngineHandle_pause_job",
+        argNames: ["that", "jobId"],
+      );
+
+  @override
+  Future<bool> crateApiTransferSurfaceTransferEngineHandleRequeueJob({
+    required TransferEngineHandle that,
+    required BigInt jobId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_64(jobId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 13,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta:
+            kCrateApiTransferSurfaceTransferEngineHandleRequeueJobConstMeta,
+        argValues: [that, jobId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiTransferSurfaceTransferEngineHandleRequeueJobConstMeta =>
+      const TaskConstMeta(
+        debugName: "TransferEngineHandle_requeue_job",
+        argNames: ["that", "jobId"],
+      );
+
+  @override
+  Future<bool> crateApiTransferSurfaceTransferEngineHandleResumeJob({
+    required TransferEngineHandle that,
+    required BigInt jobId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_64(jobId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 14,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_bool,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta:
+            kCrateApiTransferSurfaceTransferEngineHandleResumeJobConstMeta,
+        argValues: [that, jobId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiTransferSurfaceTransferEngineHandleResumeJobConstMeta =>
+      const TaskConstMeta(
+        debugName: "TransferEngineHandle_resume_job",
+        argNames: ["that", "jobId"],
+      );
+
+  @override
+  Future<JobSnapshotDto> crateApiTransferSurfaceTransferEngineHandleSnapshot({
+    required TransferEngineHandle that,
+    required BigInt jobId,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+            that,
+            serializer,
+          );
+          sse_encode_u_64(jobId, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 15,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_job_snapshot_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta:
+            kCrateApiTransferSurfaceTransferEngineHandleSnapshotConstMeta,
+        argValues: [that, jobId],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiTransferSurfaceTransferEngineHandleSnapshotConstMeta =>
+      const TaskConstMeta(
+        debugName: "TransferEngineHandle_snapshot",
+        argNames: ["that", "jobId"],
+      );
+
+  @override
+  Future<List<JobSnapshotDto>>
+  crateApiTransferSurfaceTransferEngineHandleSnapshots({
+    required TransferEngineHandle that,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+            that,
+            serializer,
+          );
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 16,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_job_snapshot_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta:
+            kCrateApiTransferSurfaceTransferEngineHandleSnapshotsConstMeta,
+        argValues: [that],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta
+  get kCrateApiTransferSurfaceTransferEngineHandleSnapshotsConstMeta =>
+      const TaskConstMeta(
+        debugName: "TransferEngineHandle_snapshots",
+        argNames: ["that"],
+      );
+
+  @override
+  Stream<TransferEventDto>
+  crateApiTransferSurfaceTransferEngineHandleWatchEngineEvents({
+    required TransferEngineHandle that,
+  }) {
+    final sink = RustStreamSink<TransferEventDto>();
+    unawaited(
+      handler.executeNormal(
+        NormalTask(
+          callFfi: (port_) {
+            final serializer = SseSerializer(generalizedFrbRustBinding);
+            sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+              that,
+              serializer,
+            );
+            sse_encode_StreamSink_transfer_event_dto_Sse(sink, serializer);
+            pdeCallFfi(
+              generalizedFrbRustBinding,
+              serializer,
+              funcId: 17,
+              port: port_,
+            );
+          },
+          codec: SseCodec(
+            decodeSuccessData: sse_decode_unit,
+            decodeErrorData: sse_decode_bridge_error,
+          ),
+          constMeta:
+              kCrateApiTransferSurfaceTransferEngineHandleWatchEngineEventsConstMeta,
+          argValues: [that, sink],
+          apiImpl: this,
+        ),
+      ),
+    );
+    return sink.stream;
+  }
+
+  TaskConstMeta
+  get kCrateApiTransferSurfaceTransferEngineHandleWatchEngineEventsConstMeta =>
+      const TaskConstMeta(
+        debugName: "TransferEngineHandle_watch_engine_events",
+        argNames: ["that", "sink"],
+      );
+
+  @override
   Future<LabResource> crateApiBoundaryLabCreateLabResource() {
     return handler.executeNormal(
       NormalTask(
@@ -412,7 +981,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 7,
+            funcId: 18,
             port: port_,
           );
         },
@@ -438,7 +1007,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_box_autoadd_boundary_caps(caps, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 8)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 19)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_boundary_caps,
@@ -464,7 +1033,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 9,
+            funcId: 20,
             port: port_,
           );
         },
@@ -488,7 +1057,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 10)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 21)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_app_capabilities_dto,
@@ -505,13 +1074,41 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "get_app_capabilities", argNames: []);
 
   @override
+  Future<TransferEngineHandle> crateApiTransferSurfaceGetTransferEngine() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 22,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData:
+              sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTransferSurfaceGetTransferEngineConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTransferSurfaceGetTransferEngineConstMeta =>
+      const TaskConstMeta(debugName: "get_transfer_engine", argNames: []);
+
+  @override
   String crateApiSimpleGreet({required String name}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 11)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 23)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -536,7 +1133,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 12,
+            funcId: 24,
             port: port_,
           );
         },
@@ -563,7 +1160,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 13,
+            funcId: 25,
             port: port_,
           );
         },
@@ -588,7 +1185,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_opt_box_autoadd_i_64(cursor, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 14)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 26)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_page,
@@ -613,7 +1210,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 15,
+            funcId: 27,
             port: port_,
           );
         },
@@ -648,7 +1245,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 16,
+              funcId: 28,
               port: port_,
             );
           },
@@ -687,6 +1284,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   get rust_arc_decrement_strong_count_LabResource => wire
       .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerLabResource;
 
+  RustArcIncrementStrongCountFnType
+  get rust_arc_increment_strong_count_TransferEngineHandle => wire
+      .rust_arc_increment_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle;
+
+  RustArcDecrementStrongCountFnType
+  get rust_arc_decrement_strong_count_TransferEngineHandle => wire
+      .rust_arc_decrement_strong_count_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle;
+
   @protected
   AnyhowException dco_decode_AnyhowException(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -712,12 +1317,30 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TransferEngineHandle
+  dco_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return TransferEngineHandleImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
   ConnectionHandle
   dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConnectionHandle(
     dynamic raw,
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return ConnectionHandleImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
+  TransferEngineHandle
+  dco_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return TransferEngineHandleImpl.frbInternalDcoDecode(raw as List<dynamic>);
   }
 
   @protected
@@ -739,7 +1362,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TransferEngineHandle
+  dco_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return TransferEngineHandleImpl.frbInternalDcoDecode(raw as List<dynamic>);
+  }
+
+  @protected
   RustStreamSink<ProgressEvent> dco_decode_StreamSink_progress_event_Sse(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    throw UnimplementedError();
+  }
+
+  @protected
+  RustStreamSink<TransferEventDto> dco_decode_StreamSink_transfer_event_dto_Sse(
     dynamic raw,
   ) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
@@ -801,6 +1441,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  JobOutcomeDto dco_decode_box_autoadd_job_outcome_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return dco_decode_job_outcome_dto(raw);
+  }
+
+  @protected
   int dco_decode_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -827,6 +1473,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         return BridgeError_Transport(message: dco_decode_String(raw[1]));
       case 2:
         return BridgeError_InvalidResponse(what: dco_decode_String(raw[1]));
+      case 3:
+        return BridgeError_Local(message: dco_decode_String(raw[1]));
       default:
         throw Exception("unreachable");
     }
@@ -902,21 +1550,74 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   FileSummaryDto dco_decode_file_summary_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
     return FileSummaryDto(
       fileId: dco_decode_String(arr[0]),
       fileName: dco_decode_String(arr[1]),
       contentLength: dco_decode_u_64(arr[2]),
       contentType: dco_decode_String(arr[3]),
-      uploadTimestampMs: dco_decode_u_64(arr[4]),
+      contentSha1: dco_decode_String(arr[4]),
+      uploadTimestampMs: dco_decode_u_64(arr[5]),
     );
+  }
+
+  @protected
+  int dco_decode_i_32(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
   }
 
   @protected
   PlatformInt64 dco_decode_i_64(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return dcoDecodeI64(raw);
+  }
+
+  @protected
+  JobKindDto dco_decode_job_kind_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return JobKindDto.values[raw as int];
+  }
+
+  @protected
+  JobOutcomeDto dco_decode_job_outcome_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return JobOutcomeDto_Completed();
+      case 1:
+        return JobOutcomeDto_Cancelled();
+      case 2:
+        return JobOutcomeDto_Failed(message: dco_decode_String(raw[1]));
+      default:
+        throw Exception("unreachable");
+    }
+  }
+
+  @protected
+  JobSnapshotDto dco_decode_job_snapshot_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    return JobSnapshotDto(
+      jobId: dco_decode_u_64(arr[0]),
+      kind: dco_decode_job_kind_dto(arr[1]),
+      connectionId: dco_decode_u_64(arr[2]),
+      name: dco_decode_String(arr[3]),
+      state: dco_decode_job_state_dto(arr[4]),
+      outcome: dco_decode_opt_box_autoadd_job_outcome_dto(arr[5]),
+      bytesTotal: dco_decode_u_64(arr[6]),
+      bytesDone: dco_decode_u_64(arr[7]),
+      attempts: dco_decode_u_32(arr[8]),
+    );
+  }
+
+  @protected
+  JobStateDto dco_decode_job_state_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return JobStateDto.values[raw as int];
   }
 
   @protected
@@ -959,6 +1660,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<JobSnapshotDto> dco_decode_list_job_snapshot_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_job_snapshot_dto).toList();
+  }
+
+  @protected
   ListPage dco_decode_list_page(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
@@ -996,6 +1703,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  JobOutcomeDto? dco_decode_opt_box_autoadd_job_outcome_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw == null ? null : dco_decode_box_autoadd_job_outcome_dto(raw);
+  }
+
+  @protected
   int? dco_decode_opt_box_autoadd_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw == null ? null : dco_decode_box_autoadd_u_32(raw);
@@ -1017,6 +1730,51 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       done: dco_decode_u_32(arr[0]),
       total: dco_decode_u_32(arr[1]),
     );
+  }
+
+  @protected
+  TransferEventDto dco_decode_transfer_event_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    switch (raw[0]) {
+      case 0:
+        return TransferEventDto_Queued(
+          jobId: dco_decode_u_64(raw[1]),
+          connectionId: dco_decode_u_64(raw[2]),
+          name: dco_decode_String(raw[3]),
+          kind: dco_decode_job_kind_dto(raw[4]),
+        );
+      case 1:
+        return TransferEventDto_StateChanged(
+          jobId: dco_decode_u_64(raw[1]),
+          from: dco_decode_job_state_dto(raw[2]),
+          to: dco_decode_job_state_dto(raw[3]),
+        );
+      case 2:
+        return TransferEventDto_Progress(
+          jobId: dco_decode_u_64(raw[1]),
+          bytesDone: dco_decode_u_64(raw[2]),
+          bytesTotal: dco_decode_u_64(raw[3]),
+        );
+      case 3:
+        return TransferEventDto_RetryScheduled(
+          jobId: dco_decode_u_64(raw[1]),
+          attempt: dco_decode_u_32(raw[2]),
+          delayMs: dco_decode_u_64(raw[3]),
+          reason: dco_decode_String(raw[4]),
+        );
+      case 4:
+        return TransferEventDto_Completed(
+          jobId: dco_decode_u_64(raw[1]),
+          outcome: dco_decode_box_autoadd_job_outcome_dto(raw[2]),
+        );
+      case 5:
+        return TransferEventDto_Failed(
+          jobId: dco_decode_u_64(raw[1]),
+          error: dco_decode_String(raw[2]),
+        );
+      default:
+        throw Exception("unreachable");
+    }
   }
 
   @protected
@@ -1101,12 +1859,36 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TransferEngineHandle
+  sse_decode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return TransferEngineHandleImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
   ConnectionHandle
   sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConnectionHandle(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return ConnectionHandleImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
+  TransferEngineHandle
+  sse_decode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return TransferEngineHandleImpl.frbInternalSseDecode(
       sse_decode_usize(deserializer),
       sse_decode_i_32(deserializer),
     );
@@ -1137,7 +1919,27 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  TransferEngineHandle
+  sse_decode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return TransferEngineHandleImpl.frbInternalSseDecode(
+      sse_decode_usize(deserializer),
+      sse_decode_i_32(deserializer),
+    );
+  }
+
+  @protected
   RustStreamSink<ProgressEvent> sse_decode_StreamSink_progress_event_Sse(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    throw UnimplementedError('Unreachable ()');
+  }
+
+  @protected
+  RustStreamSink<TransferEventDto> sse_decode_StreamSink_transfer_event_dto_Sse(
     SseDeserializer deserializer,
   ) {
     // Codec=Sse (Serialization based), see doc to use other codecs
@@ -1208,6 +2010,14 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  JobOutcomeDto sse_decode_box_autoadd_job_outcome_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return (sse_decode_job_outcome_dto(deserializer));
+  }
+
+  @protected
   int sse_decode_box_autoadd_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return (sse_decode_u_32(deserializer));
@@ -1242,6 +2052,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case 2:
         var var_what = sse_decode_String(deserializer);
         return BridgeError_InvalidResponse(what: var_what);
+      case 3:
+        var var_message = sse_decode_String(deserializer);
+        return BridgeError_Local(message: var_message);
       default:
         throw UnimplementedError('');
     }
@@ -1316,20 +2129,85 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_fileName = sse_decode_String(deserializer);
     var var_contentLength = sse_decode_u_64(deserializer);
     var var_contentType = sse_decode_String(deserializer);
+    var var_contentSha1 = sse_decode_String(deserializer);
     var var_uploadTimestampMs = sse_decode_u_64(deserializer);
     return FileSummaryDto(
       fileId: var_fileId,
       fileName: var_fileName,
       contentLength: var_contentLength,
       contentType: var_contentType,
+      contentSha1: var_contentSha1,
       uploadTimestampMs: var_uploadTimestampMs,
     );
+  }
+
+  @protected
+  int sse_decode_i_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getInt32();
   }
 
   @protected
   PlatformInt64 sse_decode_i_64(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getPlatformInt64();
+  }
+
+  @protected
+  JobKindDto sse_decode_job_kind_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return JobKindDto.values[inner];
+  }
+
+  @protected
+  JobOutcomeDto sse_decode_job_outcome_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        return JobOutcomeDto_Completed();
+      case 1:
+        return JobOutcomeDto_Cancelled();
+      case 2:
+        var var_message = sse_decode_String(deserializer);
+        return JobOutcomeDto_Failed(message: var_message);
+      default:
+        throw UnimplementedError('');
+    }
+  }
+
+  @protected
+  JobSnapshotDto sse_decode_job_snapshot_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_jobId = sse_decode_u_64(deserializer);
+    var var_kind = sse_decode_job_kind_dto(deserializer);
+    var var_connectionId = sse_decode_u_64(deserializer);
+    var var_name = sse_decode_String(deserializer);
+    var var_state = sse_decode_job_state_dto(deserializer);
+    var var_outcome = sse_decode_opt_box_autoadd_job_outcome_dto(deserializer);
+    var var_bytesTotal = sse_decode_u_64(deserializer);
+    var var_bytesDone = sse_decode_u_64(deserializer);
+    var var_attempts = sse_decode_u_32(deserializer);
+    return JobSnapshotDto(
+      jobId: var_jobId,
+      kind: var_kind,
+      connectionId: var_connectionId,
+      name: var_name,
+      state: var_state,
+      outcome: var_outcome,
+      bytesTotal: var_bytesTotal,
+      bytesDone: var_bytesDone,
+      attempts: var_attempts,
+    );
+  }
+
+  @protected
+  JobStateDto sse_decode_job_state_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return JobStateDto.values[inner];
   }
 
   @protected
@@ -1402,6 +2280,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<JobSnapshotDto> sse_decode_list_job_snapshot_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <JobSnapshotDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_job_snapshot_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   ListPage sse_decode_list_page(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_entries = sse_decode_list_entry_dto(deserializer);
@@ -1451,6 +2343,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  JobOutcomeDto? sse_decode_opt_box_autoadd_job_outcome_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    if (sse_decode_bool(deserializer)) {
+      return (sse_decode_box_autoadd_job_outcome_dto(deserializer));
+    } else {
+      return null;
+    }
+  }
+
+  @protected
   int? sse_decode_opt_box_autoadd_u_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1478,6 +2383,68 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_done = sse_decode_u_32(deserializer);
     var var_total = sse_decode_u_32(deserializer);
     return ProgressEvent(done: var_done, total: var_total);
+  }
+
+  @protected
+  TransferEventDto sse_decode_transfer_event_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var tag_ = sse_decode_i_32(deserializer);
+    switch (tag_) {
+      case 0:
+        var var_jobId = sse_decode_u_64(deserializer);
+        var var_connectionId = sse_decode_u_64(deserializer);
+        var var_name = sse_decode_String(deserializer);
+        var var_kind = sse_decode_job_kind_dto(deserializer);
+        return TransferEventDto_Queued(
+          jobId: var_jobId,
+          connectionId: var_connectionId,
+          name: var_name,
+          kind: var_kind,
+        );
+      case 1:
+        var var_jobId = sse_decode_u_64(deserializer);
+        var var_from = sse_decode_job_state_dto(deserializer);
+        var var_to = sse_decode_job_state_dto(deserializer);
+        return TransferEventDto_StateChanged(
+          jobId: var_jobId,
+          from: var_from,
+          to: var_to,
+        );
+      case 2:
+        var var_jobId = sse_decode_u_64(deserializer);
+        var var_bytesDone = sse_decode_u_64(deserializer);
+        var var_bytesTotal = sse_decode_u_64(deserializer);
+        return TransferEventDto_Progress(
+          jobId: var_jobId,
+          bytesDone: var_bytesDone,
+          bytesTotal: var_bytesTotal,
+        );
+      case 3:
+        var var_jobId = sse_decode_u_64(deserializer);
+        var var_attempt = sse_decode_u_32(deserializer);
+        var var_delayMs = sse_decode_u_64(deserializer);
+        var var_reason = sse_decode_String(deserializer);
+        return TransferEventDto_RetryScheduled(
+          jobId: var_jobId,
+          attempt: var_attempt,
+          delayMs: var_delayMs,
+          reason: var_reason,
+        );
+      case 4:
+        var var_jobId = sse_decode_u_64(deserializer);
+        var var_outcome = sse_decode_box_autoadd_job_outcome_dto(deserializer);
+        return TransferEventDto_Completed(
+          jobId: var_jobId,
+          outcome: var_outcome,
+        );
+      case 5:
+        var var_jobId = sse_decode_u_64(deserializer);
+        var var_error = sse_decode_String(deserializer);
+        return TransferEventDto_Failed(jobId: var_jobId, error: var_error);
+      default:
+        throw UnimplementedError('');
+    }
   }
 
   @protected
@@ -1531,12 +2498,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
-  int sse_decode_i_32(SseDeserializer deserializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    return deserializer.buffer.getInt32();
-  }
-
-  @protected
   void sse_encode_AnyhowException(
     AnyhowException self,
     SseSerializer serializer,
@@ -1573,6 +2534,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   void
+  sse_encode_Auto_Owned_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    TransferEngineHandle self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as TransferEngineHandleImpl).frbInternalSseEncode(move: true),
+      serializer,
+    );
+  }
+
+  @protected
+  void
   sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerConnectionHandle(
     ConnectionHandle self,
     SseSerializer serializer,
@@ -1580,6 +2554,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_usize(
       (self as ConnectionHandleImpl).frbInternalSseEncode(move: false),
+      serializer,
+    );
+  }
+
+  @protected
+  void
+  sse_encode_Auto_Ref_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    TransferEngineHandle self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as TransferEngineHandleImpl).frbInternalSseEncode(move: false),
       serializer,
     );
   }
@@ -1611,6 +2598,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void
+  sse_encode_RustOpaque_flutter_rust_bridgefor_generatedRustAutoOpaqueInnerTransferEngineHandle(
+    TransferEngineHandle self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_usize(
+      (self as TransferEngineHandleImpl).frbInternalSseEncode(move: null),
+      serializer,
+    );
+  }
+
+  @protected
   void sse_encode_StreamSink_progress_event_Sse(
     RustStreamSink<ProgressEvent> self,
     SseSerializer serializer,
@@ -1620,6 +2620,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       self.setupAndSerialize(
         codec: SseCodec(
           decodeSuccessData: sse_decode_progress_event,
+          decodeErrorData: sse_decode_AnyhowException,
+        ),
+      ),
+      serializer,
+    );
+  }
+
+  @protected
+  void sse_encode_StreamSink_transfer_event_dto_Sse(
+    RustStreamSink<TransferEventDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(
+      self.setupAndSerialize(
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_transfer_event_dto,
           decodeErrorData: sse_decode_AnyhowException,
         ),
       ),
@@ -1681,6 +2698,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_box_autoadd_job_outcome_dto(
+    JobOutcomeDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_job_outcome_dto(self, serializer);
+  }
+
+  @protected
   void sse_encode_box_autoadd_u_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self, serializer);
@@ -1713,6 +2739,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       case BridgeError_InvalidResponse(what: final what):
         sse_encode_i_32(2, serializer);
         sse_encode_String(what, serializer);
+      case BridgeError_Local(message: final message):
+        sse_encode_i_32(3, serializer);
+        sse_encode_String(message, serializer);
     }
   }
 
@@ -1773,13 +2802,66 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.fileName, serializer);
     sse_encode_u_64(self.contentLength, serializer);
     sse_encode_String(self.contentType, serializer);
+    sse_encode_String(self.contentSha1, serializer);
     sse_encode_u_64(self.uploadTimestampMs, serializer);
+  }
+
+  @protected
+  void sse_encode_i_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putInt32(self);
   }
 
   @protected
   void sse_encode_i_64(PlatformInt64 self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putPlatformInt64(self);
+  }
+
+  @protected
+  void sse_encode_job_kind_dto(JobKindDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
+  }
+
+  @protected
+  void sse_encode_job_outcome_dto(
+    JobOutcomeDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case JobOutcomeDto_Completed():
+        sse_encode_i_32(0, serializer);
+      case JobOutcomeDto_Cancelled():
+        sse_encode_i_32(1, serializer);
+      case JobOutcomeDto_Failed(message: final message):
+        sse_encode_i_32(2, serializer);
+        sse_encode_String(message, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_job_snapshot_dto(
+    JobSnapshotDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_64(self.jobId, serializer);
+    sse_encode_job_kind_dto(self.kind, serializer);
+    sse_encode_u_64(self.connectionId, serializer);
+    sse_encode_String(self.name, serializer);
+    sse_encode_job_state_dto(self.state, serializer);
+    sse_encode_opt_box_autoadd_job_outcome_dto(self.outcome, serializer);
+    sse_encode_u_64(self.bytesTotal, serializer);
+    sse_encode_u_64(self.bytesDone, serializer);
+    sse_encode_u_32(self.attempts, serializer);
+  }
+
+  @protected
+  void sse_encode_job_state_dto(JobStateDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
@@ -1843,6 +2925,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_job_snapshot_dto(
+    List<JobSnapshotDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_job_snapshot_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_page(ListPage self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_list_entry_dto(self.entries, serializer);
@@ -1896,6 +2990,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_opt_box_autoadd_job_outcome_dto(
+    JobOutcomeDto? self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    sse_encode_bool(self != null, serializer);
+    if (self != null) {
+      sse_encode_box_autoadd_job_outcome_dto(self, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_opt_box_autoadd_u_32(int? self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
 
@@ -1920,6 +3027,67 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     sse_encode_u_32(self.done, serializer);
     sse_encode_u_32(self.total, serializer);
+  }
+
+  @protected
+  void sse_encode_transfer_event_dto(
+    TransferEventDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    switch (self) {
+      case TransferEventDto_Queued(
+        jobId: final jobId,
+        connectionId: final connectionId,
+        name: final name,
+        kind: final kind,
+      ):
+        sse_encode_i_32(0, serializer);
+        sse_encode_u_64(jobId, serializer);
+        sse_encode_u_64(connectionId, serializer);
+        sse_encode_String(name, serializer);
+        sse_encode_job_kind_dto(kind, serializer);
+      case TransferEventDto_StateChanged(
+        jobId: final jobId,
+        from: final from,
+        to: final to,
+      ):
+        sse_encode_i_32(1, serializer);
+        sse_encode_u_64(jobId, serializer);
+        sse_encode_job_state_dto(from, serializer);
+        sse_encode_job_state_dto(to, serializer);
+      case TransferEventDto_Progress(
+        jobId: final jobId,
+        bytesDone: final bytesDone,
+        bytesTotal: final bytesTotal,
+      ):
+        sse_encode_i_32(2, serializer);
+        sse_encode_u_64(jobId, serializer);
+        sse_encode_u_64(bytesDone, serializer);
+        sse_encode_u_64(bytesTotal, serializer);
+      case TransferEventDto_RetryScheduled(
+        jobId: final jobId,
+        attempt: final attempt,
+        delayMs: final delayMs,
+        reason: final reason,
+      ):
+        sse_encode_i_32(3, serializer);
+        sse_encode_u_64(jobId, serializer);
+        sse_encode_u_32(attempt, serializer);
+        sse_encode_u_64(delayMs, serializer);
+        sse_encode_String(reason, serializer);
+      case TransferEventDto_Completed(
+        jobId: final jobId,
+        outcome: final outcome,
+      ):
+        sse_encode_i_32(4, serializer);
+        sse_encode_u_64(jobId, serializer);
+        sse_encode_box_autoadd_job_outcome_dto(outcome, serializer);
+      case TransferEventDto_Failed(jobId: final jobId, error: final error):
+        sse_encode_i_32(5, serializer);
+        sse_encode_u_64(jobId, serializer);
+        sse_encode_String(error, serializer);
+    }
   }
 
   @protected
@@ -1968,12 +3136,6 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putBigUint64(self);
   }
-
-  @protected
-  void sse_encode_i_32(int self, SseSerializer serializer) {
-    // Codec=Sse (Serialization based), see doc to use other codecs
-    serializer.buffer.putInt32(self);
-  }
 }
 
 @sealed
@@ -1998,6 +3160,15 @@ class ConnectionHandleImpl extends RustOpaque implements ConnectionHandle {
         .api
         .rust_arc_decrement_strong_count_ConnectionHandlePtr,
   );
+
+  /// Ride one live session for both worlds: the shell's synchronous data
+  /// calls AND engine transfers (re-auth lands once, for both). Returns
+  /// the engine connection id for enqueue calls (u64 → Dart BigInt).
+  Future<BigInt> attachToEngine({required TransferEngineHandle engine}) =>
+      RustLib.instance.api.crateApiAppSurfaceConnectionHandleAttachToEngine(
+        that: this,
+        engine: engine,
+      );
 
   Future<DownloadDto> downloadBytes({required String fileId}) =>
       RustLib.instance.api.crateApiAppSurfaceConnectionHandleDownloadBytes(
@@ -2061,4 +3232,126 @@ class LabResourceImpl extends RustOpaque implements LabResource {
     rustArcDecrementStrongCountPtr:
         RustLib.instance.api.rust_arc_decrement_strong_count_LabResourcePtr,
   );
+}
+
+@sealed
+class TransferEngineHandleImpl extends RustOpaque
+    implements TransferEngineHandle {
+  // Not to be used by end users
+  TransferEngineHandleImpl.frbInternalDcoDecode(List<dynamic> wire)
+    : super.frbInternalDcoDecode(wire, _kStaticData);
+
+  // Not to be used by end users
+  TransferEngineHandleImpl.frbInternalSseDecode(
+    BigInt ptr,
+    int externalSizeOnNative,
+  ) : super.frbInternalSseDecode(ptr, externalSizeOnNative, _kStaticData);
+
+  static final _kStaticData = RustArcStaticData(
+    rustArcIncrementStrongCount: RustLib
+        .instance
+        .api
+        .rust_arc_increment_strong_count_TransferEngineHandle,
+    rustArcDecrementStrongCount: RustLib
+        .instance
+        .api
+        .rust_arc_decrement_strong_count_TransferEngineHandle,
+    rustArcDecrementStrongCountPtr: RustLib
+        .instance
+        .api
+        .rust_arc_decrement_strong_count_TransferEngineHandlePtr,
+  );
+
+  Future<bool> cancelJob({required BigInt jobId}) =>
+      RustLib.instance.api.crateApiTransferSurfaceTransferEngineHandleCancelJob(
+        that: this,
+        jobId: jobId,
+      );
+
+  /// Drop an engine connection registration (operator action — in-flight
+  /// jobs on it fail loud; see app-core docs).
+  Future<void> detachConnection({required BigInt engineConnectionId}) => RustLib
+      .instance
+      .api
+      .crateApiTransferSurfaceTransferEngineHandleDetachConnection(
+        that: this,
+        engineConnectionId: engineConnectionId,
+      );
+
+  /// Enqueue a download. `expected_sha1` comes from the listing (the
+  /// `contentSha1` carried on every file summary); `destination: None`
+  /// keeps the bytes in the receipt (memory), `Some(path)` persists after
+  /// integrity.
+  Future<BigInt> enqueueDownload({
+    required BigInt engineConnectionId,
+    required String fileId,
+    required String fileName,
+    required String expectedSha1,
+    String? destination,
+  }) => RustLib.instance.api
+      .crateApiTransferSurfaceTransferEngineHandleEnqueueDownload(
+        that: this,
+        engineConnectionId: engineConnectionId,
+        fileId: fileId,
+        fileName: fileName,
+        expectedSha1: expectedSha1,
+        destination: destination,
+      );
+
+  /// Enqueue a file upload. Planning happens app-core-side (D1: the
+  /// bridge never imports b2-client): files above the account's
+  /// recommended part size get a multipart slice plan automatically.
+  Future<BigInt> enqueueUploadFile({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String fileName,
+    required String contentType,
+    required String sourcePath,
+    String? expectedSha1,
+  }) => RustLib.instance.api
+      .crateApiTransferSurfaceTransferEngineHandleEnqueueUploadFile(
+        that: this,
+        engineConnectionId: engineConnectionId,
+        bucketId: bucketId,
+        fileName: fileName,
+        contentType: contentType,
+        sourcePath: sourcePath,
+        expectedSha1: expectedSha1,
+      );
+
+  Future<bool> pauseJob({required BigInt jobId}) =>
+      RustLib.instance.api.crateApiTransferSurfaceTransferEngineHandlePauseJob(
+        that: this,
+        jobId: jobId,
+      );
+
+  /// Re-queue a failed job (explicit operator action).
+  Future<bool> requeueJob({required BigInt jobId}) => RustLib.instance.api
+      .crateApiTransferSurfaceTransferEngineHandleRequeueJob(
+        that: this,
+        jobId: jobId,
+      );
+
+  Future<bool> resumeJob({required BigInt jobId}) =>
+      RustLib.instance.api.crateApiTransferSurfaceTransferEngineHandleResumeJob(
+        that: this,
+        jobId: jobId,
+      );
+
+  Future<JobSnapshotDto> snapshot({required BigInt jobId}) =>
+      RustLib.instance.api.crateApiTransferSurfaceTransferEngineHandleSnapshot(
+        that: this,
+        jobId: jobId,
+      );
+
+  /// Snapshot-on-attach for callers that want just the list (the stream
+  /// variant below carries it too, as the first return value).
+  Future<List<JobSnapshotDto>> snapshots() => RustLib.instance.api
+      .crateApiTransferSurfaceTransferEngineHandleSnapshots(that: this);
+
+  /// The live event stream (T002 sink-param shape). Dart detaches by
+  /// cancelling the stream subscription — the forwarding task exits
+  /// quietly and the engine never notices (attach/detach law).
+  Stream<TransferEventDto> watchEngineEvents() => RustLib.instance.api
+      .crateApiTransferSurfaceTransferEngineHandleWatchEngineEvents(that: this);
 }

@@ -10,10 +10,16 @@ void main() {
     expect(find.text('Connection — backblaze_gui'), findsOneWidget);
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.text('Storage'), findsOneWidget);
+    expect(find.text('Transfers'), findsOneWidget);
     expect(find.text('Diagnostics'), findsOneWidget);
     expect(find.text('Connect to Backblaze B2'), findsOneWidget);
 
-    // rail navigation swaps pages
+    // rail navigation swaps pages — Transfers guards on a live connection
+    await tester.tap(find.text('Transfers').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Transfers — backblaze_gui'), findsOneWidget);
+    expect(find.text('Connect first — the engine rides the live session.'), findsOneWidget);
+
     await tester.tap(find.text('Diagnostics').last);
     await tester.pumpAndSettle();
     expect(find.text('Diagnostics — backblaze_gui'), findsOneWidget);
@@ -58,6 +64,10 @@ void main() {
     expect(
       AppState.describeError(BridgeError.invalidResponse(what: 'missing x-bz header')),
       'Malformed B2 response (missing x-bz header) — this is a bug, please report it',
+    );
+    expect(
+      AppState.describeError(BridgeError.local(message: 'part planning failed: too many parts')),
+      'Local error: part planning failed: too many parts',
     );
   });
 }

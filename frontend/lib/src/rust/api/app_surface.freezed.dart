@@ -55,13 +55,14 @@ extension BridgeErrorPatterns on BridgeError {
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( BridgeError_B2 value)?  b2,TResult Function( BridgeError_Transport value)?  transport,TResult Function( BridgeError_InvalidResponse value)?  invalidResponse,required TResult orElse(),}){
+@optionalTypeArgs TResult maybeMap<TResult extends Object?>({TResult Function( BridgeError_B2 value)?  b2,TResult Function( BridgeError_Transport value)?  transport,TResult Function( BridgeError_InvalidResponse value)?  invalidResponse,TResult Function( BridgeError_Local value)?  local,required TResult orElse(),}){
 final _that = this;
 switch (_that) {
 case BridgeError_B2() when b2 != null:
 return b2(_that);case BridgeError_Transport() when transport != null:
 return transport(_that);case BridgeError_InvalidResponse() when invalidResponse != null:
-return invalidResponse(_that);case _:
+return invalidResponse(_that);case BridgeError_Local() when local != null:
+return local(_that);case _:
   return orElse();
 
 }
@@ -79,13 +80,14 @@ return invalidResponse(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( BridgeError_B2 value)  b2,required TResult Function( BridgeError_Transport value)  transport,required TResult Function( BridgeError_InvalidResponse value)  invalidResponse,}){
+@optionalTypeArgs TResult map<TResult extends Object?>({required TResult Function( BridgeError_B2 value)  b2,required TResult Function( BridgeError_Transport value)  transport,required TResult Function( BridgeError_InvalidResponse value)  invalidResponse,required TResult Function( BridgeError_Local value)  local,}){
 final _that = this;
 switch (_that) {
 case BridgeError_B2():
 return b2(_that);case BridgeError_Transport():
 return transport(_that);case BridgeError_InvalidResponse():
-return invalidResponse(_that);}
+return invalidResponse(_that);case BridgeError_Local():
+return local(_that);}
 }
 /// A variant of `map` that fallback to returning `null`.
 ///
@@ -99,13 +101,14 @@ return invalidResponse(_that);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( BridgeError_B2 value)?  b2,TResult? Function( BridgeError_Transport value)?  transport,TResult? Function( BridgeError_InvalidResponse value)?  invalidResponse,}){
+@optionalTypeArgs TResult? mapOrNull<TResult extends Object?>({TResult? Function( BridgeError_B2 value)?  b2,TResult? Function( BridgeError_Transport value)?  transport,TResult? Function( BridgeError_InvalidResponse value)?  invalidResponse,TResult? Function( BridgeError_Local value)?  local,}){
 final _that = this;
 switch (_that) {
 case BridgeError_B2() when b2 != null:
 return b2(_that);case BridgeError_Transport() when transport != null:
 return transport(_that);case BridgeError_InvalidResponse() when invalidResponse != null:
-return invalidResponse(_that);case _:
+return invalidResponse(_that);case BridgeError_Local() when local != null:
+return local(_that);case _:
   return null;
 
 }
@@ -122,12 +125,13 @@ return invalidResponse(_that);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( int status,  String code,  String message,  BigInt? retryAfter)?  b2,TResult Function( String message)?  transport,TResult Function( String what)?  invalidResponse,required TResult orElse(),}) {final _that = this;
+@optionalTypeArgs TResult maybeWhen<TResult extends Object?>({TResult Function( int status,  String code,  String message,  BigInt? retryAfter)?  b2,TResult Function( String message)?  transport,TResult Function( String what)?  invalidResponse,TResult Function( String message)?  local,required TResult orElse(),}) {final _that = this;
 switch (_that) {
 case BridgeError_B2() when b2 != null:
 return b2(_that.status,_that.code,_that.message,_that.retryAfter);case BridgeError_Transport() when transport != null:
 return transport(_that.message);case BridgeError_InvalidResponse() when invalidResponse != null:
-return invalidResponse(_that.what);case _:
+return invalidResponse(_that.what);case BridgeError_Local() when local != null:
+return local(_that.message);case _:
   return orElse();
 
 }
@@ -145,12 +149,13 @@ return invalidResponse(_that.what);case _:
 /// }
 /// ```
 
-@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( int status,  String code,  String message,  BigInt? retryAfter)  b2,required TResult Function( String message)  transport,required TResult Function( String what)  invalidResponse,}) {final _that = this;
+@optionalTypeArgs TResult when<TResult extends Object?>({required TResult Function( int status,  String code,  String message,  BigInt? retryAfter)  b2,required TResult Function( String message)  transport,required TResult Function( String what)  invalidResponse,required TResult Function( String message)  local,}) {final _that = this;
 switch (_that) {
 case BridgeError_B2():
 return b2(_that.status,_that.code,_that.message,_that.retryAfter);case BridgeError_Transport():
 return transport(_that.message);case BridgeError_InvalidResponse():
-return invalidResponse(_that.what);}
+return invalidResponse(_that.what);case BridgeError_Local():
+return local(_that.message);}
 }
 /// A variant of `when` that fallback to returning `null`
 ///
@@ -164,12 +169,13 @@ return invalidResponse(_that.what);}
 /// }
 /// ```
 
-@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( int status,  String code,  String message,  BigInt? retryAfter)?  b2,TResult? Function( String message)?  transport,TResult? Function( String what)?  invalidResponse,}) {final _that = this;
+@optionalTypeArgs TResult? whenOrNull<TResult extends Object?>({TResult? Function( int status,  String code,  String message,  BigInt? retryAfter)?  b2,TResult? Function( String message)?  transport,TResult? Function( String what)?  invalidResponse,TResult? Function( String message)?  local,}) {final _that = this;
 switch (_that) {
 case BridgeError_B2() when b2 != null:
 return b2(_that.status,_that.code,_that.message,_that.retryAfter);case BridgeError_Transport() when transport != null:
 return transport(_that.message);case BridgeError_InvalidResponse() when invalidResponse != null:
-return invalidResponse(_that.what);case _:
+return invalidResponse(_that.what);case BridgeError_Local() when local != null:
+return local(_that.message);case _:
   return null;
 
 }
@@ -374,6 +380,72 @@ class _$BridgeError_InvalidResponseCopyWithImpl<$Res>
 @pragma('vm:prefer-inline') $Res call({Object? what = null,}) {
   return _then(BridgeError_InvalidResponse(
 what: null == what ? _self.what : what // ignore: cast_nullable_to_non_nullable
+as String,
+  ));
+}
+
+
+}
+
+/// @nodoc
+
+
+class BridgeError_Local extends BridgeError {
+  const BridgeError_Local({required this.message}): super._();
+  
+
+ final  String message;
+
+/// Create a copy of BridgeError
+/// with the given fields replaced by the non-null parameter values.
+@JsonKey(includeFromJson: false, includeToJson: false)
+@pragma('vm:prefer-inline')
+$BridgeError_LocalCopyWith<BridgeError_Local> get copyWith => _$BridgeError_LocalCopyWithImpl<BridgeError_Local>(this, _$identity);
+
+
+
+@override
+bool operator ==(Object other) {
+  return identical(this, other) || (other.runtimeType == runtimeType&&other is BridgeError_Local&&(identical(other.message, message) || other.message == message));
+}
+
+
+@override
+int get hashCode => Object.hash(runtimeType,message);
+
+@override
+String toString() {
+  return 'BridgeError.local(message: $message)';
+}
+
+
+}
+
+/// @nodoc
+abstract mixin class $BridgeError_LocalCopyWith<$Res> implements $BridgeErrorCopyWith<$Res> {
+  factory $BridgeError_LocalCopyWith(BridgeError_Local value, $Res Function(BridgeError_Local) _then) = _$BridgeError_LocalCopyWithImpl;
+@useResult
+$Res call({
+ String message
+});
+
+
+
+
+}
+/// @nodoc
+class _$BridgeError_LocalCopyWithImpl<$Res>
+    implements $BridgeError_LocalCopyWith<$Res> {
+  _$BridgeError_LocalCopyWithImpl(this._self, this._then);
+
+  final BridgeError_Local _self;
+  final $Res Function(BridgeError_Local) _then;
+
+/// Create a copy of BridgeError
+/// with the given fields replaced by the non-null parameter values.
+@pragma('vm:prefer-inline') $Res call({Object? message = null,}) {
+  return _then(BridgeError_Local(
+message: null == message ? _self.message : message // ignore: cast_nullable_to_non_nullable
 as String,
   ));
 }

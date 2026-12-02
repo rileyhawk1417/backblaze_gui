@@ -6,6 +6,7 @@
 import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
+import 'transfer_surface.dart';
 part 'app_surface.freezed.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
@@ -17,6 +18,11 @@ AppCapabilitiesDto getAppCapabilities() =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ConnectionHandle>>
 abstract class ConnectionHandle implements RustOpaqueInterface {
+  /// Ride one live session for both worlds: the shell's synchronous data
+  /// calls AND engine transfers (re-auth lands once, for both). Returns
+  /// the engine connection id for enqueue calls (u64 → Dart BigInt).
+  Future<BigInt> attachToEngine({required TransferEngineHandle engine});
+
   /// `b2_authorize_account` + session establishment. Dev creds arrive as
   /// arguments (env-var prefill at the Dart side); the T009 vault replaces
   /// this handoff later.
@@ -108,6 +114,12 @@ sealed class BridgeError with _$BridgeError implements FrbException {
   /// Wire contract violation (b2-client law: fails loud, never guesses).
   const factory BridgeError.invalidResponse({required String what}) =
       BridgeError_InvalidResponse;
+
+  /// Local, pre-wire failure — caller input or disk (unknown engine
+  /// connection, missing source file, part-plan rejection). No server was
+  /// involved; retrying does not apply.
+  const factory BridgeError.local({required String message}) =
+      BridgeError_Local;
 }
 
 /// Buckets as the sidebar/list needs them. Deliberately NOT the full
@@ -221,6 +233,9 @@ class FileSummaryDto {
   final String fileName;
   final BigInt contentLength;
   final String contentType;
+
+  /// Listing-provided digest — engine downloads verify against it (T004).
+  final String contentSha1;
   final BigInt uploadTimestampMs;
 
   const FileSummaryDto({
@@ -228,6 +243,7 @@ class FileSummaryDto {
     required this.fileName,
     required this.contentLength,
     required this.contentType,
+    required this.contentSha1,
     required this.uploadTimestampMs,
   });
 
@@ -237,6 +253,7 @@ class FileSummaryDto {
       fileName.hashCode ^
       contentLength.hashCode ^
       contentType.hashCode ^
+      contentSha1.hashCode ^
       uploadTimestampMs.hashCode;
 
   @override
@@ -248,6 +265,7 @@ class FileSummaryDto {
           fileName == other.fileName &&
           contentLength == other.contentLength &&
           contentType == other.contentType &&
+          contentSha1 == other.contentSha1 &&
           uploadTimestampMs == other.uploadTimestampMs;
 }
 

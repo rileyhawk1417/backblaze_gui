@@ -57,6 +57,10 @@ pub enum BridgeError {
     Transport { message: String },
     /// Wire contract violation (b2-client law: fails loud, never guesses).
     InvalidResponse { what: String },
+    /// Local, pre-wire failure — caller input or disk (unknown engine
+    /// connection, missing source file, part-plan rejection). No server was
+    /// involved; retrying does not apply.
+    Local { message: String },
 }
 
 impl From<ConnectionError> for BridgeError {
@@ -81,10 +85,11 @@ impl From<ConnectionError> for BridgeError {
 
 /// Opaque Rust-side live connection. Dart holds the handle; fields stay
 /// private (D2/T002 crossing 6: lifecycle is explicit, dispose triggers Rust
-/// drop).
+/// drop). `inner` is `pub(crate)` so sibling bridge api modules (engine
+/// surface) can reach the session-accessor chain without importing anything.
 #[flutter_rust_bridge::frb(opaque)]
 pub struct ConnectionHandle {
-    inner: Connection,
+    pub(crate) inner: Connection,
 }
 
 impl ConnectionHandle {
@@ -141,6 +146,7 @@ impl ConnectionHandle {
                     file_name: f.file_name,
                     content_length: f.content_length,
                     content_type: f.content_type,
+                    content_sha1: f.content_sha1,
                     upload_timestamp_ms: f.upload_timestamp,
                 })
                 .collect(),
@@ -208,6 +214,8 @@ pub struct FileSummaryDto {
     pub file_name: String,
     pub content_length: u64,
     pub content_type: String,
+    /// Listing-provided digest — engine downloads verify against it (T004).
+    pub content_sha1: String,
     pub upload_timestamp_ms: u64,
 }
 

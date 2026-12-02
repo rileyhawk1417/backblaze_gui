@@ -1,0 +1,476 @@
+//! T012 slice 2 — the engine surface over the boundary.
+//!
+//! The engine lives in app-core (D2: hostable with no UI alive); Dart is a
+//! CLIENT here: it attaches connections, enqueues transfers, watches the
+//! event stream, and re-fetches snapshots for truth-on-attach. Everything
+//! crossing the boundary is a bridge-owned DTO (law 1); `u64` stays `u64`
+//! → Dart `BigInt` (law 2); stream shape is the T002-proven sink-param form.
+//!
+//! Job ids and engine connection ids are `u64` → `BigInt` on the Dart side —
+//! the numbers law applies to identifiers just as much as sizes.
+
+use app_core::engine::{JobKind, JobOutcome, JobSnapshot, JobState, TransferEvent};
+use app_core::engine_surface::{EngineFacadeError, TransferEngine, engine as engine_singleton};
+use std::sync::Arc;
+
+use crate::frb_generated::StreamSink;
+
+use super::app_surface::BridgeError;
+use super::app_surface::ConnectionHandle;
+
+/// The process' ONE engine handle. Dart calls this once and holds the
+/// opaque object; every method forwards into the shared engine.
+#[flutter_rust_bridge::frb(opaque)]
+pub struct TransferEngineHandle {
+    inner: Arc<TransferEngine>,
+}
+
+pub fn get_transfer_engine() -> TransferEngineHandle {
+    TransferEngineHandle {
+        inner: Arc::clone(engine_singleton()),
+    }
+}
+
+impl TransferEngineHandle {
+    /// Snapshot-on-attach for callers that want just the list (the stream
+    /// variant below carries it too, as the first return value).
+    pub fn snapshots(&self) -> Result<Vec<JobSnapshotDto>, BridgeError> {
+        Ok(self
+            .inner
+            .snapshots()
+            .into_iter()
+            .map(JobSnapshotDto::from)
+            .collect())
+    }
+
+    pub fn snapshot(&self, job_id: u64) -> Result<JobSnapshotDto, BridgeError> {
+        self.inner
+            .snapshot(job_id)
+            .map(JobSnapshotDto::from)
+            .ok_or(BridgeError::Local {
+                message: format!("no job with id {job_id}"),
+            })
+    }
+
+    /// Enqueue a file upload. Planning happens app-core-side (D1: the
+    /// bridge never imports b2-client): files above the account's
+    /// recommended part size get a multipart slice plan automatically.
+    pub fn enqueue_upload_file(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        file_name: String,
+        content_type: String,
+        source_path: String,
+        expected_sha1: Option<String>,
+    ) -> Result<u64, BridgeError> {
+        Ok(self.inner.enqueue_upload_file(
+            engine_connection_id,
+            bucket_id,
+            file_name,
+            content_type,
+            source_path,
+            expected_sha1,
+        )?)
+    }
+
+    /// Enqueue a download. `expected_sha1` comes from the listing (the
+    /// `contentSha1` carried on every file summary); `destination: None`
+    /// keeps the bytes in the receipt (memory), `Some(path)` persists after
+    /// integrity.
+    pub fn enqueue_download(
+        &self,
+        engine_connection_id: u64,
+        file_id: String,
+        file_name: String,
+        expected_sha1: String,
+        destination: Option<String>,
+    ) -> Result<u64, BridgeError> {
+        Ok(self.inner.enqueue_download(
+            engine_connection_id,
+            file_id,
+            file_name,
+            expected_sha1,
+            destination.map(std::path::PathBuf::from),
+        )?)
+    }
+
+    pub fn pause_job(&self, job_id: u64) -> Result<bool, BridgeError> {
+        Ok(self.inner.pause(job_id))
+    }
+
+    pub fn resume_job(&self, job_id: u64) -> Result<bool, BridgeError> {
+        Ok(self.inner.resume(job_id))
+    }
+
+    pub fn cancel_job(&self, job_id: u64) -> Result<bool, BridgeError> {
+        Ok(self.inner.cancel(job_id))
+    }
+
+    /// Re-queue a failed job (explicit operator action).
+    pub fn requeue_job(&self, job_id: u64) -> Result<bool, BridgeError> {
+        Ok(self.inner.requeue(job_id))
+    }
+
+    /// Drop an engine connection registration (operator action — in-flight
+    /// jobs on it fail loud; see app-core docs).
+    pub fn detach_connection(&self, engine_connection_id: u64) -> Result<(), BridgeError> {
+        let _ = self.inner.detach_session(engine_connection_id);
+        Ok(())
+    }
+
+    /// The live event stream (T002 sink-param shape). Dart detaches by
+    /// cancelling the stream subscription — the forwarding task exits
+    /// quietly and the engine never notices (attach/detach law).
+    pub fn watch_engine_events(
+        &self,
+        sink: StreamSink<TransferEventDto>,
+    ) -> Result<(), BridgeError> {
+        // The runtime that runs the engine also runs the forwarding loop —
+        // app-core owns it; this call just hands over the subscriber.
+        app_core::engine_surface::watch_events(
+            &self.inner,
+            Box::new(move |event| sink.add(TransferEventDto::from(event.clone())).is_ok()),
+        );
+        Ok(())
+    }
+}
+
+impl ConnectionHandle {
+    /// Ride one live session for both worlds: the shell's synchronous data
+    /// calls AND engine transfers (re-auth lands once, for both). Returns
+    /// the engine connection id for enqueue calls (u64 → Dart BigInt).
+    pub fn attach_to_engine(&self, engine: &TransferEngineHandle) -> Result<u64, BridgeError> {
+        Ok(engine.inner.attach_session(self.inner.session()))
+    }
+}
+
+// --- DTO layer (law 1: mirrors, never re-exports) ---
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobKindDto {
+    Upload,
+    Download,
+}
+
+impl From<JobKind> for JobKindDto {
+    fn from(kind: JobKind) -> Self {
+        match kind {
+            JobKind::Upload => JobKindDto::Upload,
+            JobKind::Download => JobKindDto::Download,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobStateDto {
+    Queued,
+    Running,
+    Pausing,
+    Paused,
+    Cancelling,
+    Done,
+    Failed,
+}
+
+impl From<JobState> for JobStateDto {
+    fn from(state: JobState) -> Self {
+        match state {
+            JobState::Queued => JobStateDto::Queued,
+            JobState::Running => JobStateDto::Running,
+            JobState::Pausing => JobStateDto::Pausing,
+            JobState::Paused => JobStateDto::Paused,
+            JobState::Cancelling => JobStateDto::Cancelling,
+            JobState::Done => JobStateDto::Done,
+            JobState::Failed => JobStateDto::Failed,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobOutcomeDto {
+    Completed,
+    Cancelled,
+    Failed { message: String },
+}
+
+impl From<JobOutcome> for JobOutcomeDto {
+    fn from(outcome: JobOutcome) -> Self {
+        match outcome {
+            JobOutcome::Completed => JobOutcomeDto::Completed,
+            JobOutcome::Cancelled => JobOutcomeDto::Cancelled,
+            JobOutcome::Failed(message) => JobOutcomeDto::Failed { message },
+        }
+    }
+}
+
+/// The attach-time truth: every job the engine knows, in its current state.
+#[derive(Debug, Clone)]
+pub struct JobSnapshotDto {
+    pub job_id: u64,
+    pub kind: JobKindDto,
+    pub connection_id: u64,
+    pub name: String,
+    pub state: JobStateDto,
+    pub outcome: Option<JobOutcomeDto>,
+    pub bytes_total: u64,
+    pub bytes_done: u64,
+    pub attempts: u32,
+}
+
+impl From<JobSnapshot> for JobSnapshotDto {
+    fn from(s: JobSnapshot) -> Self {
+        Self {
+            job_id: s.id,
+            kind: s.kind.into(),
+            connection_id: s.connection_id,
+            name: s.name,
+            state: s.state.into(),
+            outcome: s.outcome.map(JobOutcomeDto::from),
+            bytes_total: s.bytes_total,
+            bytes_done: s.bytes_done,
+            attempts: s.attempts,
+        }
+    }
+}
+
+/// The event stream mirror — one variant per engine event, exact numbers
+/// preserved (`u64` → Dart `BigInt`).
+#[derive(Debug, Clone)]
+pub enum TransferEventDto {
+    Queued {
+        job_id: u64,
+        connection_id: u64,
+        name: String,
+        kind: JobKindDto,
+    },
+    StateChanged {
+        job_id: u64,
+        from: JobStateDto,
+        to: JobStateDto,
+    },
+    Progress {
+        job_id: u64,
+        bytes_done: u64,
+        bytes_total: u64,
+    },
+    RetryScheduled {
+        job_id: u64,
+        attempt: u32,
+        delay_ms: u64,
+        reason: String,
+    },
+    Completed {
+        job_id: u64,
+        outcome: JobOutcomeDto,
+    },
+    Failed {
+        job_id: u64,
+        error: String,
+    },
+}
+
+impl From<TransferEvent> for TransferEventDto {
+    fn from(event: TransferEvent) -> Self {
+        match event {
+            TransferEvent::Queued {
+                job_id,
+                connection_id,
+                name,
+                kind,
+            } => TransferEventDto::Queued {
+                job_id,
+                connection_id,
+                name,
+                kind: kind.into(),
+            },
+            TransferEvent::StateChanged { job_id, from, to } => TransferEventDto::StateChanged {
+                job_id,
+                from: from.into(),
+                to: to.into(),
+            },
+            TransferEvent::Progress {
+                job_id,
+                bytes_done,
+                bytes_total,
+            } => TransferEventDto::Progress {
+                job_id,
+                bytes_done,
+                bytes_total,
+            },
+            TransferEvent::RetryScheduled {
+                job_id,
+                attempt,
+                delay_ms,
+                reason,
+            } => TransferEventDto::RetryScheduled {
+                job_id,
+                attempt,
+                delay_ms,
+                reason,
+            },
+            TransferEvent::Completed { job_id, outcome } => TransferEventDto::Completed {
+                job_id,
+                outcome: outcome.into(),
+            },
+            TransferEvent::Failed { job_id, error } => TransferEventDto::Failed { job_id, error },
+        }
+    }
+}
+
+// --- taxonomy extension: enqueue errors are LOCAL, no server involved ---
+
+impl From<EngineFacadeError> for BridgeError {
+    fn from(err: EngineFacadeError) -> Self {
+        match err {
+            EngineFacadeError::UnknownConnection { connection_id } => BridgeError::Local {
+                message: format!("connection {connection_id} is not attached to the engine"),
+            },
+            EngineFacadeError::Io { what } => BridgeError::Local {
+                message: format!("local file error: {what}"),
+            },
+            EngineFacadeError::Plan { what } => BridgeError::Local {
+                message: format!("part planning failed: {what}"),
+            },
+        }
+    }
+}
+
+// --- tests ---
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use app_core::engine::{JobKind, JobOutcome, JobSnapshot, JobState, TransferEvent};
+
+    fn snap() -> JobSnapshot {
+        JobSnapshot {
+            id: 7,
+            kind: JobKind::Upload,
+            connection_id: 2,
+            name: "big.tar".into(),
+            state: JobState::Running,
+            outcome: None,
+            bytes_total: 123_456_789,
+            bytes_done: 42,
+            attempts: 1,
+        }
+    }
+
+    #[test]
+    fn snapshot_dtos_mirror_core_field_for_field() {
+        let dto = JobSnapshotDto::from(snap());
+        assert_eq!(dto.job_id, 7);
+        assert_eq!(dto.kind, JobKindDto::Upload);
+        assert_eq!(dto.connection_id, 2);
+        assert_eq!(dto.name, "big.tar");
+        assert_eq!(dto.state, JobStateDto::Running);
+        assert_eq!(dto.outcome, None);
+        assert_eq!(dto.bytes_total, 123_456_789);
+        assert_eq!(dto.bytes_done, 42);
+        assert_eq!(dto.attempts, 1);
+    }
+
+    #[test]
+    fn outcome_and_state_variants_map_1_to_1() {
+        let mut s = snap();
+        s.outcome = Some(JobOutcome::Failed("disk went away".into()));
+        match JobSnapshotDto::from(s).outcome {
+            Some(JobOutcomeDto::Failed { message }) => {
+                assert_eq!(message, "disk went away");
+            }
+            other => panic!("expected Failed outcome, got {other:?}"),
+        }
+        for (core, dto) in [
+            (JobState::Queued, JobStateDto::Queued),
+            (JobState::Running, JobStateDto::Running),
+            (JobState::Pausing, JobStateDto::Pausing),
+            (JobState::Paused, JobStateDto::Paused),
+            (JobState::Cancelling, JobStateDto::Cancelling),
+            (JobState::Done, JobStateDto::Done),
+            (JobState::Failed, JobStateDto::Failed),
+        ] {
+            assert_eq!(JobStateDto::from(core), dto);
+        }
+    }
+
+    #[test]
+    fn event_variants_map_1_to_1() {
+        let queued = TransferEventDto::from(TransferEvent::Queued {
+            job_id: 3,
+            connection_id: 4,
+            name: "n".into(),
+            kind: JobKind::Download,
+        });
+        match queued {
+            TransferEventDto::Queued {
+                job_id,
+                connection_id,
+                name,
+                kind,
+            } => {
+                assert_eq!((job_id, connection_id, name), (3, 4, "n".to_string()));
+                assert_eq!(kind, JobKindDto::Download);
+            }
+            other => panic!("got {other:?}"),
+        }
+        match TransferEventDto::from(TransferEvent::Progress {
+            job_id: 1,
+            bytes_done: 9,
+            bytes_total: 10,
+        }) {
+            TransferEventDto::Progress {
+                job_id,
+                bytes_done,
+                bytes_total,
+            } => assert_eq!((job_id, bytes_done, bytes_total), (1, 9, 10)),
+            other => panic!("got {other:?}"),
+        }
+        match TransferEventDto::from(TransferEvent::RetryScheduled {
+            job_id: 1,
+            attempt: 2,
+            delay_ms: 500,
+            reason: "503".into(),
+        }) {
+            TransferEventDto::RetryScheduled {
+                attempt, delay_ms, ..
+            } => {
+                assert_eq!((attempt, delay_ms), (2, 500))
+            }
+            other => panic!("got {other:?}"),
+        }
+        match TransferEventDto::from(TransferEvent::Completed {
+            job_id: 5,
+            outcome: JobOutcome::Cancelled,
+        }) {
+            TransferEventDto::Completed { job_id, outcome } => {
+                assert_eq!(job_id, 5);
+                assert_eq!(outcome, JobOutcomeDto::Cancelled);
+            }
+            other => panic!("got {other:?}"),
+        }
+        match TransferEventDto::from(TransferEvent::Failed {
+            job_id: 5,
+            error: "boom".into(),
+        }) {
+            TransferEventDto::Failed { job_id, error } => {
+                assert_eq!((job_id, error), (5, "boom".to_string()))
+            }
+            other => panic!("got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn facade_errors_become_local_taxonomy() {
+        let e = BridgeError::from(EngineFacadeError::UnknownConnection { connection_id: 5 });
+        assert!(matches!(e, BridgeError::Local { .. }));
+        let e = BridgeError::from(EngineFacadeError::Io {
+            what: "no such file".into(),
+        });
+        assert!(matches!(e, BridgeError::Local { .. }));
+        let e = BridgeError::from(EngineFacadeError::Plan {
+            what: "too many parts".into(),
+        });
+        assert!(matches!(e, BridgeError::Local { .. }));
+    }
+}
