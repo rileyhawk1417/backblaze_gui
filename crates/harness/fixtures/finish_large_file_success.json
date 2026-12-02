@@ -1,8 +1,8 @@
 {
   "captured_at": "2026-11-29T16:34:42.280250",
-  "bucket": "warehouse",
+  "bucket": "(redacted)",
   "method": "live curl against production B2 (doc-contract verification)",
-  "note": "b2_finish_large_file sample-response panel in docs displays null placeholder; LIVE call returns full upload-result object. Discoveries: (1) >=2 parts required, last part may be small (1KB ok) - see *.error.json; (2) contentSha1 is literal 'none' for assembled large files (per-part SHA1 is the verification path); (3) contentMd5 can be null; (4) fileRetention/legalHold are the NESTED {isClientAuthorizedToRead, value} shape; (5) uploadTimestamp is ms-epoch u64; (6) SSE-B2/AES256 applied by default with no request headers.",
+  "note": "b2_finish_large_file sample-response panel in docs displays null placeholder; LIVE call returns full upload-result object. Discoveries: (1) >=2 parts required, last part may be small (1KB ok) - see *.error.json; (2) contentSha1 is literal 'none' for assembled large files (per-part SHA1 is the verification path); (3) contentMd5 can be null; (4) fileRetention/legalHold are the NESTED {isClientAuthorizedToRead, value} shape; (5) uploadTimestamp is ms-epoch u64; (6) SSE-B2/AES256 applied by default with no request headers. [AMENDED 2026-12-02 (T007 slice-5 gate): envelope 'bucket' label scrubbed to '(redacted)' \u2014 capture predates the hardened identifier guard; body values untouched.]",
   "calls": {
     "b2_finish_large_file": {
       "request": {

@@ -57,5 +57,11 @@ bodies, note fields, names of synthetic test files.
   crossed).
 - **Curl captures**: hand-redact with the same table. JSON edits go through a
   parser (`python3 json` round-trip), never regex.
+- **Amendment (2026-12-02, T007 slice-5 gate review):**
+  `finish_large_file_success.json` envelope `bucket` label scrubbed to
+  `"(redacted)"` — the capture predated the hardened identifier guard and
+  shipped a partially-redacted label. Amended deliberately with this stated
+  reason under the custody law; body values (sha1s, sizes, receipt fields)
+  untouched. No other fixture contains the label (grepped all 16).
 - **Naming**: `<call>_<variant>.json` — e.g. `get_upload_url_success.json`,
   `finish_large_file_fewer_than_2_parts.error.json`.
