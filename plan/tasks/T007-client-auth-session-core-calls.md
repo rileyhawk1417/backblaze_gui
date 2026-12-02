@@ -45,7 +45,15 @@
   - **Live facts (RAW-probed 2026-12-02):** uploadPartUrl is REUSABLE across parts (both parts through ONE URL, partNumber 1+2, 200s); part `contentMd5` = real base64 value; `b2Checksum` = null on SHA1-only path (v4-checksum-era field); part SSE present; start receipt = full FileInfo family; finish `contentSha1`="none" + **assembled end-to-end verify sha1(p1+p2)==downloaded (5,001,024 bytes)**; unfinished listing carries BOTH next keys; cancel receipt = 4 fields. Request-side naming asymmetry: unfinished listings take `namePrefix`, `b2_list_file_names` takes `prefix` (crossed → 400 unknown-field, probed).
   - Smoke: `examples/slice4_smoke.rs` — self-cleaning (leftover cancel+delete) two-part finished flow + cancel flow; asserts URL reuse, part sha1s, list_parts sizes, assembled download sha1, listing 1→0 across cancel. 24 tests green · clippy 0 · fmt clean · live PASS (+ a second full curl-probe pass) · zero leftovers (finished + unfinished sweep both verified 0) · zero identifiers committed.
   - Fixtures: batch-4 RAW captures (7 files, banked under the atomic capture+bank discipline) — README amended (uploadUrl-embeds-fileId redaction fact + prefix/namePrefix asymmetry).
-- [ ] **Slice 5 — fixture-mocked tests (with T028):** decode fixtures through `B2Session::from_auth` seam; token-expiry-mid-flow + upload-URL re-acquire scenarios.
+- [x] **Slice 5 (LANDED 2026-12-02) — error-flow + fixture-decode suites (mock-only, no live creds):**
+  - **Test-only realm seam** (`session.rs`): `realm` field defaults to the B2 constant; `#[cfg(test)] with_realm(...)` — the mock can host authorize, so re-auth is provable offline. No public API change.
+  - **`src/error_flows.rs` (in-crate, std-only mock HTTP server ~90 lines):** 401 `expired_auth_token` → re-auth → **byte-identical replay** (recorded bodies compared); second 401 propagates after exactly one re-auth; 429 + `Retry-After: 1` honored (elapsed ≥ 1s, authorize count 0); 429 cap = 4 attempts / 3 sleeps then surfaces the error (parsed `Retry-After` rides it); **upload-token 401 does NOT reauth** (third-host law — caller re-acquires the upload URL, T010); upload success through the real HTTP stack answered with the RAW captured `upload_file_success` body (third-host header contract asserted from recorded requests: `x-bz-content-sha1` == payload sha1, auth == upload token); download QUERY-flavor decode laws pinned against the RAW `download_headers_plus_encoding` header capture + the literal-`%2B` flip side.
+  - **`tests/fixtures_decode.rs` (public-surface decode of ALL 16 fixtures):** redacted identifiers decode as `"(redacted)"`; sha1s/sizes/ms-timestamps verbatim; **the six M2 TYPED ECHOES' flat `fileRetention` decode LOUDLY-FAIL** (required-bool law) — RAW wire form from the batch-4 start capture decodes cleanly (fixtures untouched; in-memory patch only); hide trio-None law; part receipt own-DTO + single-part/list-parts/small-last-part; part-URL 3 fields; cancel 4 fields; unfinished both next keys; DL-AUTH 3 fields; error fixture = `{status,code,message}` envelope; finish M2 receipt nests under `calls.*.response` and decodes; `prefix`/`namePrefix` asymmetry wired correctly (both halves).
+  - **Gate: 33 lib + 15 integration = 48 tests green · clippy 0 · fmt clean · `cargo tree` unchanged (8 deps) · no live run needed (mock-only slice; live contract facts unchanged).**
+  - **Findings for the gate (no action taken — fixtures are locked):**
+    1. `finish_large_file_success.json` envelope carries `"bucket": "warehouse"` — a partially-redacted bucket label pre-dating the hardened identifier guard (captured 2026-11-29, before the batch-3 RAW custody law). The full bucket name never appears; whether to scrub the label to `"(redacted)"` is the user's call (amend-with-reason vs leave-as-typed-echo-artifact).
+    2. The typed-echo `fileRetention` shape is now TEST-ENFORCED (loud-fail assertion) — decoding mis-shaped wire data cannot silently slip through the client again.
+  - **T028 stays user-owned:** this suite is the agent-half (decoded through the same `from_auth` seam); the author-blind suite against the 17 banked fixtures remains the user's task.
 
 ## Goal
 
@@ -62,10 +70,10 @@ The `b2-client` crate: working auth/session state machine and the core call set,
 
 ## Done-conditions
 
-- [ ] All listed calls implemented and integration-tested against recorded fixtures (incl. token-expiry-mid-flow, 429, upload-URL re-acquire)
-- [ ] Token refresh loop verified by fixture (401 → re-auth → replay original request)
-- [ ] Error taxonomy v0 enum exists with stable codes
-- [ ] `cargo tree` confirms the crate stays dependency-clean
-- [ ] Upload URL / auth-token reuse policy settled (URLs live ~24h; cache across a batch vs re-acquire per-op) — carried from harness TODO note, 2026-11-29
-- [ ] Upload-part receipt decoded as its OWN DTO (`fileId`/`partNumber`/`contentLength`/`contentSha1`) — harness aliased it to the upload-credentials struct (`UploadPart`), so part-echo fields are silently dropped by serde (2026-11-29 note)
+- [x] All listed calls implemented and integration-tested against recorded fixtures (incl. token-expiry-mid-flow, 429, upload-URL re-acquire) — slices 1–4 landed the set; slice-5 mock suite proves the flows (401-replay byte-identical, 429 Retry-After + cap, upload-token-401 third-host law). Live contract facts unchanged (mock-only slice).
+- [x] Token refresh loop verified by fixture (401 → re-auth → replay original request) — slice-5 mock test asserts byte-identical replay bodies + exactly one authorize.
+- [x] Error taxonomy v0 enum exists with stable codes — `B2Error::B2{status,code,message,retry_after}` / `Http` / `InvalidResponse`; flows assert the codes surface intact.
+- [x] `cargo tree` confirms the crate stays dependency-clean — 8 deps (reqwest json-only, serde, serde_json, thiserror, sha1, hex, percent-encoding, tokio sync/time), re-verified 2026-12-02 slice 5.
+- [x] Upload URL / auth-token reuse policy settled — **v0 = acquire-per-op**: every `upload_file` caller obtains a fresh upload URL (`upload_file` takes `&GetUploadUrlResponse`, the URL is not cached in the session); the slice-4 live probe proved a *part* URL is reusable within one file upload, so caching is viable — the *decision* to cache per-batch belongs to the T010 transfer engine, not the thin client.
+- [x] Upload-part receipt decoded as its OWN DTO (`fileId`/`partNumber`/`contentLength`/`contentSha1`) — slice-4 `UploadPartReceipt` (8 keys); slice-5 decode test pins the fixture to the DTO.
 
