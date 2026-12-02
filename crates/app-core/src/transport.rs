@@ -143,15 +143,81 @@ impl TransferOpExecutor for TransportExecutor {
                         payload: Arc::new(downloaded.bytes),
                     })
                 }
-                TransferOp::CancelUpload { connection_id, .. } => {
-                    // b2_cancel_large_file is the slice-3 wire call. Small
-                    // uploads have no server-side cancel; the engine never
-                    // issues this op for them (cancel-before-op is a
-                    // checkpoint decision). Fail loud if it ever arrives.
-                    let _ = executor.session(connection_id)?;
-                    Err(ConnectionError::InvalidResponse {
-                        what: "CancelUpload is not wired for small uploads (b2_cancel_large_file lands with slice-3 multipart)".into(),
+                TransferOp::StartLargeFile {
+                    connection_id,
+                    bucket_id,
+                    file_name,
+                    content_type,
+                } => {
+                    let session = executor.session(connection_id)?;
+                    let info = session
+                        .start_large_file(&bucket_id, &file_name, &content_type, None)
+                        .await
+                        .map_err(ConnectionError::from)?;
+                    Ok(OpReceipt::LargeFileStarted {
+                        file_id: info.file_id,
                     })
+                }
+                TransferOp::UploadPart {
+                    connection_id,
+                    file_id,
+                    part_number,
+                    payload,
+                } => {
+                    let session = executor.session(connection_id)?;
+                    // Part URL per attempt, per the T008 law: part URLs are
+                    // third-host calls — never reauthed, never rate-retried;
+                    // the answer to a failed part call is re-ACQUIRING the
+                    // part URL. Fresh URL per op is the simplest correct
+                    // realization (one URL is reusable for all parts of one
+                    // file — caching that in the executor is slice-4 polish).
+                    let part = session
+                        .get_upload_part_url(&file_id)
+                        .await
+                        .map_err(ConnectionError::from)?;
+                    let receipt = session
+                        .upload_part(
+                            &part.upload_url,
+                            &part.authorization_token,
+                            part_number,
+                            b2_bytes(payload).as_slice(),
+                        )
+                        .await
+                        .map_err(ConnectionError::from)?;
+                    Ok(OpReceipt::PartUploaded {
+                        part_number: receipt.part_number,
+                        sha1: receipt.content_sha1,
+                        bytes: receipt.content_length,
+                    })
+                }
+                TransferOp::FinishLargeFile {
+                    connection_id,
+                    file_id,
+                    part_sha1s,
+                } => {
+                    let session = executor.session(connection_id)?;
+                    let info = session
+                        .finish_large_file(&file_id, &part_sha1s)
+                        .await
+                        .map_err(ConnectionError::from)?;
+                    Ok(OpReceipt::LargeFileFinished {
+                        file_id: info.file_id,
+                        total_bytes: info.content_length,
+                    })
+                }
+                TransferOp::CancelUpload {
+                    connection_id,
+                    file_id,
+                } => {
+                    // b2_cancel_large_file (v4: file_id only — live-verified
+                    // during T008). Issued by the engine's cancel cleanup for
+                    // half-built multipart transfers.
+                    let session = executor.session(connection_id)?;
+                    session
+                        .cancel_large_file(&file_id)
+                        .await
+                        .map_err(ConnectionError::from)?;
+                    Ok(OpReceipt::Cancelled { acknowledged: true })
                 }
             }
         })

@@ -14,11 +14,13 @@
 //!   double-retries those.
 
 use std::collections::HashMap;
+use std::io::SeekFrom;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use sha1::{Digest, Sha1};
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::sync::Notify;
 
 use crate::ConnectionError;
@@ -56,7 +58,34 @@ struct JobRecord {
     outcome: Option<JobOutcome>,
     bytes_done: u64,
     /// Total execute() calls for this job (original attempt + replays).
+    /// Cleanup ops (best-effort server-side cancel for large jobs) are NOT
+    /// attempts — they are not transfer work.
     attempts: u32,
+    /// Multipart progress (`UploadLarge` only): the started file id, the
+    /// completed part receipts (part number + server-acknowledged sha1, in
+    /// plan order), and the finish flag. Absorbed BEFORE the post-Ok
+    /// checkpoint so pause/resume keeps completed parts (T011 hook).
+    large: Option<LargeJobProgress>,
+    /// A task owns this job's lifecycle — either the run_job task (pump
+    /// claim) or a settle-cancelled cleanup task (cancelling a paused job).
+    /// Cancelled jobs with `owned == false` (paused-then-cancelled) are
+    /// claimed by the pump, which spawns the cleanup (large jobs get a
+    /// best-effort server-side `b2_cancel_large_file`) — nothing else would
+    /// ever settle them (slice-3 law). The flag is also the claim marker:
+    /// one claim, one cleanup.
+    owned: bool,
+}
+
+/// Multipart progress for one `UploadLarge` job.
+#[derive(Debug, Clone, Default)]
+struct LargeJobProgress {
+    /// Set once `b2_start_large_file` is absorbed (the wire object exists).
+    file_id: Option<String>,
+    /// (part_number, server-acknowledged sha1) in plan order — strictly
+    /// appended, out-of-order receipts are integrity violations.
+    completed: Vec<(u32, String)>,
+    /// Set once the finish receipt is absorbed — the job is done wire-side.
+    finished: bool,
 }
 
 impl<E: TransferOpExecutor + 'static> EngineHandle<E> {
@@ -99,11 +128,14 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
             jobs.insert(
                 id,
                 JobRecord {
+                    large: matches!(spec, JobSpec::UploadLarge { .. })
+                        .then(LargeJobProgress::default),
                     spec,
                     state: JobState::Queued,
                     outcome: None,
                     bytes_done: 0,
                     attempts: 0,
+                    owned: false,
                 },
             );
         }
@@ -160,6 +192,12 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
     ///
     /// Queued jobs settle inline (see `pause`): zero executor calls is the
     /// guarantee the cancel-before-start test pins.
+    ///
+    /// Cancelled jobs WITH a live task settle from that task's next
+    /// checkpoint. Cancelled jobs without one (paused-then-cancelled) are
+    /// claimed by the pump, which spawns the cleanup task (large jobs get
+    /// a best-effort server-side `b2_cancel_large_file`) — hence the pump
+    /// wake-up below.
     pub fn cancel(&self, job_id: JobId) -> bool {
         if self
             .stop_queued_job(job_id, Some(JobOutcome::Cancelled))
@@ -167,7 +205,13 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
         {
             return true;
         }
-        self.request_state(job_id, JobState::Cancelling).is_some()
+        if self.request_state(job_id, JobState::Cancelling).is_some() {
+            // The pump must hear about task-less cancelling jobs; for a
+            // live task the wake-up is at worst one harmless spin.
+            self.inner.pump.notify_one();
+            return true;
+        }
+        false
     }
 
     /// Re-queue a failed job (manual by design in slice 1 — auto-requeue
@@ -299,11 +343,16 @@ fn snapshot(record: &JobRecord, id: JobId) -> JobSnapshot {
 // ---------------------------------------------------------------- pump
 
 /// Queue pump: claims every `Queued` job (flips to `Running`, publishes the
-/// transition) and spawns its task; sleeps on notify between waves.
+/// transition) and spawns its task; claims every task-less `Cancelling` job
+/// (paused-then-cancelled) and spawns its cleanup task. Sleeps on notify
+/// between waves.
 async fn pump_loop<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>) {
     loop {
         for job_id in claim_queued(&inner) {
             tokio::spawn(run_job(inner.clone(), job_id));
+        }
+        for job_id in claim_taskless_cancellations(&inner) {
+            tokio::spawn(settle_cancelled_with_cleanup(inner.clone(), job_id));
         }
         inner.pump.notified().await;
     }
@@ -322,6 +371,7 @@ fn claim_queued<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>) -> Vec<JobId
             .get_mut(&id)
             .expect("engine: record existed a line ago");
         record.state = JobState::Running;
+        record.owned = true;
         inner.events.publish(Arc::new(TransferEvent::StateChanged {
             job_id: id,
             from: JobState::Queued,
@@ -329,6 +379,34 @@ fn claim_queued<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>) -> Vec<JobId
         }));
         claimed.push(id);
     }
+    claimed
+}
+
+/// Claim `Cancelling` jobs whose lifecycle task is gone (paused-then-
+/// cancelled — `owned` was cleared when the job settled Paused). Jobs with
+/// a live task are NOT claimed: that task handles the settle at its next
+/// checkpoint, and a duplicate cleanup would race it (harmless thanks to
+/// idempotent settlement, but wasteful and confusing in op traces).
+fn claim_taskless_cancellations<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>) -> Vec<JobId> {
+    let mut claimed = Vec::new();
+    {
+        let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+        let ids: Vec<JobId> = jobs
+            .iter()
+            .filter(|(_, r)| r.state == JobState::Cancelling && !r.owned)
+            .map(|(id, _)| *id)
+            .collect();
+        for id in ids {
+            // The cleanup owns the settle now — claimed exactly once.
+            let record = jobs
+                .get_mut(&id)
+                .expect("engine: record existed a line ago");
+            record.owned = true;
+            claimed.push(id);
+        }
+    }
+    // No state flip: the settle transition (Cancelling → Done) belongs to
+    // the cleanup, and `finish_cancelled` is idempotent if a racer shows up.
     claimed
 }
 
@@ -360,6 +438,9 @@ fn checkpoint<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: JobId)
                 .get_mut(&job_id)
                 .expect("engine: Pausing record existed");
             record.state = JobState::Paused;
+            // The task is about to return — the job becomes task-less;
+            // a later cancel gets claimed by the pump (cleanup path).
+            record.owned = false;
             self_publish(inner, job_id, JobState::Pausing, JobState::Paused);
             Gate::SettledPaused
         }
@@ -388,7 +469,7 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
         Gate::Proceed => {}
         Gate::SettledPaused => return,
         Gate::SettleCancelled => {
-            finish_cancelled(&inner, job_id);
+            settle_cancelled_with_cleanup(inner.clone(), job_id).await;
             return;
         }
         Gate::Quit => return,
@@ -411,18 +492,29 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
             Gate::Proceed => {}
             Gate::SettledPaused => return,
             Gate::SettleCancelled => {
-                finish_cancelled(&inner, job_id);
+                settle_cancelled_with_cleanup(inner.clone(), job_id).await;
                 return;
             }
             Gate::Quit => return,
         }
 
-        let (op, prepared_sha1) = match load_op(&spec).await {
-            Ok(op) => op,
+        let large_now = large_progress_of(&inner, job_id);
+        // A `None` load means the job's op stream is exhausted — every op
+        // ran and was absorbed (multipart: the finish receipt is in). For
+        // one-shot specs this is unreachable (they always stage exactly one
+        // op; completion settles below instead).
+        let (op, prepared_sha1) = match load_op(&spec, large_now.as_ref()).await {
+            Ok(Some(next)) => next,
+            Ok(None) => {
+                record_progress(&inner, job_id, spec.bytes_total());
+                settle_completed(&inner, job_id);
+                return;
+            }
             Err(err) => {
                 // Prep failures (unreadable source) never reach the wire —
-                // no attempt is counted: attempts == executor calls.
-                settle_failed(&inner, job_id, error_text(&err));
+                // no attempt is counted: attempts == executor calls for
+                // transfer ops.
+                settle_failed_with_cleanup(inner.clone(), job_id, error_text(&err)).await;
                 return;
             }
         };
@@ -440,31 +532,24 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
         let result = executor.execute(op, reporter).await;
         match result {
             Ok(receipt) => {
-                // Post-Ok gate is evaluated ONCE: cancel wins over pause,
-                // pause settles Paused and DISCARDS the receipt (resume
-                // re-issues the op — the documented small-upload law — so
-                // verifying a receipt that is thrown away buys nothing).
-                // Cancel still lands before pause when both are pending.
-                match checkpoint(&inner, job_id) {
-                    Gate::SettleCancelled => {
-                        // The transfer may exist on B2 (best-effort cancel
-                        // per plan §9 — slice-3 multipart gets the
-                        // server-sided b2_cancel_large_file). Settle
-                        // Cancelled either way.
-                        finish_cancelled(&inner, job_id);
-                        return;
-                    }
-                    Gate::SettledPaused => return,
-                    Gate::Quit => return,
-                    Gate::Proceed => {}
-                }
+                // 1) Verify BEFORE anything is absorbed — unverifiable
+                //    receipts never enter job state (T004 law).
                 if let Err(failure) = verify_integrity(&spec, &receipt, prepared_sha1.as_deref()) {
-                    settle_failed(&inner, job_id, failure);
+                    settle_failed_with_cleanup(inner.clone(), job_id, failure).await;
                     return;
                 }
-                // Persist AFTER integrity passes — corrupt bytes never reach
-                // the destination. A failed write fails loud (local storage
-                // is not a wire problem and is not retried).
+                // 2) Absorb the receipt into job state (multipart: file id,
+                //    part digests, finish flag) + publish progress. Absorbed
+                //    work survives pause/resume: a resumed multipart job
+                //    continues at the NEXT part (T011 hook), never re-rolls
+                //    completed parts.
+                if let Err(failure) = absorb_receipt(&inner, job_id, &spec, &receipt) {
+                    settle_failed_with_cleanup(inner.clone(), job_id, failure).await;
+                    return;
+                }
+                // 3) Persist AFTER integrity passes — corrupt bytes never
+                //    reach the destination. A failed write fails loud (local
+                //    storage is not a wire problem and is not retried).
                 if let (
                     JobSpec::Download {
                         destination: Some(path),
@@ -474,16 +559,42 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                 ) = (&spec, &receipt)
                     && let Err(e) = tokio::fs::write(path, payload.as_slice()).await
                 {
-                    settle_failed(
-                        &inner,
+                    settle_failed_with_cleanup(
+                        inner.clone(),
                         job_id,
                         format!("persisting download to {path:?}: {e}"),
-                    );
+                    )
+                    .await;
                     return;
                 }
-                record_progress(&inner, job_id, receipt.bytes_done());
-                settle_completed(&inner, job_id);
-                return;
+                // 4) Post-Ok checkpoint, evaluated ONCE: cancel wins over
+                //    pause, pause settles Paused and returns — the resumed
+                //    (or requeued) task re-stages `load_op` and lands on the
+                //    NEXT op (absorbed receipts are kept). The small-op law
+                //    "resume re-issues the op" still holds: nothing was
+                //    settled-Completed yet, so the resume re-runs the last
+                //    op (small jobs re-upload/re-fetch; multipart jobs DO
+                //    NOT re-run absorbed parts — absorbed state wins).
+                match checkpoint(&inner, job_id) {
+                    Gate::SettleCancelled => {
+                        // The transfer may exist on B2 — large jobs clean up
+                        // server-side (best-effort b2_cancel_large_file,
+                        // plan §9); small uploads cannot be cancelled by any
+                        // wire primitive, so settle regardless.
+                        settle_cancelled_with_cleanup(inner.clone(), job_id).await;
+                        return;
+                    }
+                    Gate::SettledPaused => return,
+                    Gate::Quit => return,
+                    Gate::Proceed => {}
+                }
+                // 5) One-shot specs (small upload, download) are complete
+                //    right here; multipart jobs loop until `load_op` says
+                //    the stream is exhausted (every part + finish absorbed).
+                if !matches!(spec, JobSpec::UploadLarge { .. }) {
+                    settle_completed(&inner, job_id);
+                    return;
+                }
             }
             Err(err) => {
                 let attempts = {
@@ -506,7 +617,7 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                         // attempt stays un-retried (state law wins).
                     }
                     None => {
-                        settle_failed(&inner, job_id, error_text(&err));
+                        settle_failed_with_cleanup(inner.clone(), job_id, error_text(&err)).await;
                         return;
                     }
                 }
@@ -515,16 +626,28 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
     }
 }
 
-/// Prep an op from a spec. Disk IO happens HERE — the engine's job (b2-client
-/// never touches the filesystem): file-backed uploads are read at attempt
-/// time so retries send the file as it exists NOW. Errors are non-retryable
-/// app-side facts (missing/unreadable file) dressed as `InvalidResponse`,
-/// which the retry taxonomy maps to fail-loud-after-this-attempt.
+/// Prep an op from a spec + multipart progress. Disk IO happens HERE — the
+/// engine's job (b2-client never touches the filesystem):
+///
+/// - file-backed uploads are read at attempt time so retries send the file
+///   as it exists NOW; part slices are read at offset; the FINISH prep
+///   re-reads the whole source and digests it (mutation law: per-part
+///   digests cannot catch drift between part reads).
+/// - Errors are non-retryable app-side facts (missing/unreadable file)
+///   dressed as `InvalidResponse`, which the retry taxonomy maps to
+///   fail-loud-after-this-attempt.
 ///
 /// For uploads the SECOND value is the sha1 of the prepared payload — the
 /// integrity baseline for the bytes actually handed over. `expected_sha1`
 /// (spec-level) wins when present; this is the fallback for file sources.
-async fn load_op(spec: &JobSpec) -> Result<(TransferOp, Option<String>), ConnectionError> {
+///
+/// Returns `Ok(None)` when the op stream is exhausted — multipart job, all
+/// parts uploaded AND the finish receipt absorbed. One-shot specs always
+/// stage exactly one op (their completion is settled by the caller).
+async fn load_op(
+    spec: &JobSpec,
+    large: Option<&LargeJobProgress>,
+) -> Result<Option<(TransferOp, Option<String>)>, ConnectionError> {
     match spec {
         JobSpec::Upload {
             connection_id,
@@ -534,19 +657,9 @@ async fn load_op(spec: &JobSpec) -> Result<(TransferOp, Option<String>), Connect
             source,
             ..
         } => {
-            let payload = match source {
-                PayloadSource::Memory(bytes) => Arc::clone(bytes),
-                PayloadSource::File(path) => {
-                    let bytes = tokio::fs::read(path).await.map_err(|e| {
-                        ConnectionError::InvalidResponse {
-                            what: format!("reading upload source {path:?}: {e}"),
-                        }
-                    })?;
-                    Arc::new(bytes)
-                }
-            };
+            let payload = read_source(source).await?;
             let prepared_sha1 = sha1_hex(&payload);
-            Ok((
+            Ok(Some((
                 TransferOp::UploadSmall {
                     connection_id: *connection_id,
                     bucket_id: bucket_id.clone(),
@@ -555,22 +668,326 @@ async fn load_op(spec: &JobSpec) -> Result<(TransferOp, Option<String>), Connect
                     payload,
                 },
                 Some(prepared_sha1),
-            ))
+            )))
+        }
+        JobSpec::UploadLarge {
+            connection_id,
+            bucket_id,
+            file_name,
+            content_type,
+            source,
+            plan,
+            expected_sha1: _, // consulted by verify_integrity, not the loader
+        } => {
+            let large = large.ok_or_else(|| ConnectionError::InvalidResponse {
+                what: "multipart job has no progress record (enqueue bug)".into(),
+            })?;
+            // Stage 1 — the unfinished file does not exist yet.
+            let Some(file_id) = &large.file_id else {
+                return Ok(Some((
+                    TransferOp::StartLargeFile {
+                        connection_id: *connection_id,
+                        bucket_id: bucket_id.clone(),
+                        file_name: file_name.clone(),
+                        content_type: content_type.clone(),
+                    },
+                    None,
+                )));
+            };
+            if large.finished {
+                // Stage 4 — the finish receipt is absorbed: stream exhausted.
+                return Ok(None);
+            }
+            // Stage 2 — first part not yet absorbed. Strictly in plan order;
+            // skipped numbers are integrity violations, not skips.
+            match plan
+                .iter()
+                .find(|s| !large.completed.iter().any(|(n, _)| *n == s.number))
+            {
+                Some(slice) => {
+                    let payload = read_source_slice(source, slice.offset, slice.len).await?;
+                    let prepared_sha1 = sha1_hex(&payload);
+                    Ok(Some((
+                        TransferOp::UploadPart {
+                            connection_id: *connection_id,
+                            file_id: file_id.clone(),
+                            part_number: slice.number,
+                            payload,
+                        },
+                        Some(prepared_sha1),
+                    )))
+                }
+                None => {
+                    // Stage 3 — every part is absorbed: assemble. The sha1
+                    // array is the absorbed (server-acknowledged) digests in
+                    // plan order; the prepared digest is a WHOLE-FILE re-read
+                    // (mutation law — parts read at different times could
+                    // otherwise assemble a file that never existed on disk).
+                    if large.completed.len() != plan.len() {
+                        return Err(ConnectionError::InvalidResponse {
+                            what: "multipart completed parts != plan length (state bug)".into(),
+                        });
+                    }
+                    let part_sha1s: Vec<String> = large
+                        .completed
+                        .iter()
+                        .map(|(_, sha1)| sha1.clone())
+                        .collect();
+                    let whole = read_source(source).await?;
+                    let whole_sha1 = sha1_hex(&whole);
+                    Ok(Some((
+                        TransferOp::FinishLargeFile {
+                            connection_id: *connection_id,
+                            file_id: file_id.clone(),
+                            part_sha1s,
+                        },
+                        Some(whole_sha1),
+                    )))
+                }
+            }
         }
         JobSpec::Download {
             connection_id,
             file_id,
             file_name,
             ..
-        } => Ok((
+        } => Ok(Some((
             TransferOp::DownloadFile {
                 connection_id: *connection_id,
                 file_id: file_id.clone(),
                 file_name: file_name.clone(),
             },
             None,
-        )),
+        ))),
     }
+}
+
+/// Read the whole source (bytes or file). Small-upload prep only.
+async fn read_source(source: &PayloadSource) -> Result<Arc<Vec<u8>>, ConnectionError> {
+    match source {
+        PayloadSource::Memory(bytes) => Ok(Arc::clone(bytes)),
+        PayloadSource::File(path) => {
+            let bytes =
+                tokio::fs::read(path)
+                    .await
+                    .map_err(|e| ConnectionError::InvalidResponse {
+                        what: format!("reading upload source {path:?}: {e}"),
+                    })?;
+            Ok(Arc::new(bytes))
+        }
+    }
+}
+
+/// Read exactly one planned slice of the source, at attempt time.
+async fn read_source_slice(
+    source: &PayloadSource,
+    offset: u64,
+    len: u64,
+) -> Result<Arc<Vec<u8>>, ConnectionError> {
+    match source {
+        PayloadSource::Memory(bytes) => {
+            let start = usize::try_from(offset).map_err(|e| ConnectionError::InvalidResponse {
+                what: format!("part offset {offset} out of range: {e}"),
+            })?;
+            let end = start
+                .checked_add(len as usize)
+                .filter(|&end| end <= bytes.len())
+                .ok_or_else(|| ConnectionError::InvalidResponse {
+                    what: format!(
+                        "part slice [{offset}..] len {len} runs past the memory payload ({} B)",
+                        bytes.len()
+                    ),
+                })?;
+            Ok(Arc::new(bytes[start..end].to_vec()))
+        }
+        PayloadSource::File(path) => {
+            let mut file = tokio::fs::File::open(path).await.map_err(|e| {
+                ConnectionError::InvalidResponse {
+                    what: format!("opening upload source {path:?}: {e}"),
+                }
+            })?;
+            file.seek(SeekFrom::Start(offset)).await.map_err(|e| {
+                ConnectionError::InvalidResponse {
+                    what: format!("seeking upload source {path:?} to {offset}: {e}"),
+                }
+            })?;
+            let mut buf = vec![0u8; len as usize];
+            file.read_exact(&mut buf)
+                .await
+                .map_err(|e| ConnectionError::InvalidResponse {
+                    what: format!("reading {len} B part slice at {offset} from {path:?}: {e}"),
+                })?;
+            Ok(Arc::new(buf))
+        }
+    }
+}
+
+/// Snapshot a job's multipart progress (None for non-multipart jobs).
+fn large_progress_of<E: TransferOpExecutor>(
+    inner: &Arc<EngineInner<E>>,
+    job_id: JobId,
+) -> Option<LargeJobProgress> {
+    let jobs = inner.jobs.lock().expect("engine: jobs lock");
+    jobs.get(&job_id)?.large.as_ref().cloned()
+}
+
+/// Absorb a verified receipt into job state. Returns Err on structural
+/// mismatches (receipt for the wrong op shape, unknown file id) — those are
+/// executor-contract bugs and fail loud, never retry.
+///
+/// Multipart absorption is the T011 resume hook: absorbed parts survive
+/// pause/resume (the record lives in jobs map, not the task scope), so a
+/// resumed job continues at the NEXT part and never re-rolls completed
+/// work. Progress events publish only on byte delta (parts without bytes —
+/// Start — are silent; the finish carries the plan total).
+fn absorb_receipt<E: TransferOpExecutor>(
+    inner: &Arc<EngineInner<E>>,
+    job_id: JobId,
+    spec: &JobSpec,
+    receipt: &OpReceipt,
+) -> Result<(), String> {
+    let bytes_new = match receipt {
+        OpReceipt::Uploaded { .. } | OpReceipt::Downloaded { .. } => receipt.bytes_done(),
+        OpReceipt::LargeFileStarted { file_id } => {
+            let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+            let record = jobs
+                .get_mut(&job_id)
+                .ok_or_else(|| "job record vanished".to_string())?;
+            let large = record
+                .large
+                .as_mut()
+                .ok_or_else(|| "LargeFileStarted receipt for non-multipart job".to_string())?;
+            if large.file_id.is_some() {
+                return Err("executor started the large file twice (contract bug)".to_string());
+            }
+            large.file_id = Some(file_id.clone());
+            0
+        }
+        OpReceipt::PartUploaded {
+            part_number,
+            sha1,
+            bytes,
+        } => {
+            let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+            let record = jobs
+                .get_mut(&job_id)
+                .ok_or_else(|| "job record vanished".to_string())?;
+            let large = record
+                .large
+                .as_mut()
+                .ok_or_else(|| "PartUploaded receipt for non-multipart job".to_string())?;
+            if large.finished {
+                return Err("part receipt after finish was absorbed (contract bug)".to_string());
+            }
+            if large.completed.iter().any(|(n, _)| n == part_number) {
+                return Err(format!(
+                    "executor uploaded part {part_number} twice (contract bug)"
+                ));
+            }
+            large.completed.push((*part_number, sha1.clone()));
+            // Progress ACCUMULATES for multipart (each part adds its bytes;
+            // small-op law sets absolute values — different receipt shape,
+            // different rule). The reporter callback is not involved here:
+            // engine-side absorb is authoritative for part boundaries.
+            let bytes_total = record.spec.bytes_total();
+            record.bytes_done += bytes;
+            inner.events.publish(Arc::new(TransferEvent::Progress {
+                job_id,
+                bytes_done: record.bytes_done,
+                bytes_total,
+            }));
+            0
+        }
+        OpReceipt::LargeFileFinished {
+            file_id,
+            total_bytes,
+        } => {
+            let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+            let record = jobs
+                .get_mut(&job_id)
+                .ok_or_else(|| "job record vanished".to_string())?;
+            let large = record
+                .large
+                .as_mut()
+                .ok_or_else(|| "LargeFileFinished receipt for non-multipart job".to_string())?;
+            let expected_file_id = large.file_id.as_ref().ok_or_else(|| {
+                "finish receipt before the file was started (contract bug)".to_string()
+            })?;
+            if file_id != expected_file_id {
+                return Err(format!(
+                    "finish receipt file id {file_id} != started file id {expected_file_id}"
+                ));
+            }
+            let planned = spec.bytes_total();
+            if *total_bytes != planned {
+                return Err(format!("finished size {total_bytes} != planned {planned}"));
+            }
+            large.finished = true;
+            if record.bytes_done != planned {
+                record.bytes_done = planned;
+                inner.events.publish(Arc::new(TransferEvent::Progress {
+                    job_id,
+                    bytes_done: planned,
+                    bytes_total: planned,
+                }));
+            }
+            0
+        }
+        OpReceipt::Cancelled { .. } => return Err(
+            "Cancelled receipt cannot be absorbed (cleanup-only receipt got into a transfer loop)"
+                .to_string(),
+        ),
+    };
+    if bytes_new > 0 {
+        record_progress(inner, job_id, bytes_new);
+    }
+    Ok(())
+}
+
+/// Settle a Cancelled job, after cleaning up any half-built server-side
+/// transfer. Both the record check and the transition are idempotent: this
+/// can run from a job task's checkpoint OR from a spawned cleanup (and an
+/// already-missing record is a settled race — ignore it).
+async fn settle_cancelled_with_cleanup<E: TransferOpExecutor + 'static>(
+    inner: Arc<EngineInner<E>>,
+    job_id: JobId,
+) {
+    // (connection_id, half-built server-side transfer id). `None` file id:
+    // nothing to cancel on B2. Small uploads are a single POST — either
+    // complete or absent; no cancel primitive exists, nothing owed.
+    let (conn, large_file_id) = {
+        let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+        let Some(record) = jobs.get_mut(&job_id) else {
+            return; // settled by the racer — idempotent no-op
+        };
+        // Half-built server-side transfer: started, unfinished. Small
+        // uploads are a single POST — either complete or absent, no cancel
+        // primitive, nothing owed.
+        let half = record
+            .large
+            .as_ref()
+            .filter(|l| l.file_id.is_some() && !l.finished)
+            .and_then(|l| l.file_id.clone());
+        (record.spec.connection_id(), half)
+    };
+    if let Some(file_id) = large_file_id {
+        // Best-effort per plan §9: a failed cancel does NOT flip the job's
+        // outcome (cancelled is what the user asked for). The orphan stays
+        // visible server-side via list_unfinished_large_files (sweep hook).
+        // Silently — failure text lives in the executor error, the job
+        // settles Cancelled either way.
+        let _ = inner
+            .executor
+            .execute(
+                TransferOp::CancelUpload {
+                    connection_id: conn,
+                    file_id,
+                },
+                ProgressReporter::new(Arc::new(|_| {})),
+            )
+            .await;
+    }
+    finish_cancelled(&inner, job_id);
 }
 
 fn progress_reporter<E: TransferOpExecutor>(
@@ -624,14 +1041,15 @@ fn finish_cancelled<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: 
     let outcome = JobOutcome::Cancelled;
     {
         let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
-        let record = jobs
-            .get_mut(&job_id)
-            .expect("engine: cancelling record exists");
-        assert!(
-            record.state == JobState::Cancelling,
-            "engine: finish_cancelled on state {:?} for job {job_id}",
-            record.state
-        );
+        let record = jobs.get_mut(&job_id);
+        let Some(record) = record else {
+            return; // settled + reaped by the racer
+        };
+        if record.state != JobState::Cancelling {
+            // Another path already settled (or reaped) it — early return
+            // keeps settlement idempotent across cleanup-vs-task races.
+            return;
+        }
         record.state = JobState::Done;
         record.outcome = Some(outcome.clone());
     }
@@ -641,13 +1059,26 @@ fn finish_cancelled<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: 
         .publish(Arc::new(TransferEvent::Completed { job_id, outcome }));
 }
 
-fn settle_failed<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: JobId, error: String) {
+/// Sync core of failure settlement. Returns `false` when the job was
+/// concurrently CANCELLED — in that case the cancel path owns the settle
+/// (Cancelling → Failed is illegal; the cancel-cleanup finishes the job
+/// Cancelled and the failure detail loses the race, by design: the user's
+/// explicit cancel wins).
+fn finish_failed<E: TransferOpExecutor>(
+    inner: &Arc<EngineInner<E>>,
+    job_id: JobId,
+    error: String,
+) -> bool {
     let outcome = JobOutcome::Failed(error.clone());
     {
         let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
-        let record = jobs
-            .get_mut(&job_id)
-            .expect("engine: failing record exists");
+        let Some(record) = jobs.get_mut(&job_id) else {
+            return true; // reaped by the racer — nothing to publish
+        };
+        if record.state == JobState::Cancelling {
+            // Cancel-vs-fail race: cancel wins; caller must settle it.
+            return false;
+        }
         let from = record.state;
         assert!(
             from.can_transition_to(JobState::Failed),
@@ -660,6 +1091,51 @@ fn settle_failed<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: Job
     inner
         .events
         .publish(Arc::new(TransferEvent::Failed { job_id, error }));
+    true
+}
+
+/// Settle a failed job, after cleaning up any half-built server-side
+/// transfer (a multipart job can fail with parts already on B2 — an
+/// unfinished large file must never be silently orphaned by a failure).
+async fn settle_failed_with_cleanup<E: TransferOpExecutor + 'static>(
+    inner: Arc<EngineInner<E>>,
+    job_id: JobId,
+    error: String,
+) {
+    let (conn, large_file_id) = {
+        let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+        let Some(record) = jobs.get_mut(&job_id) else {
+            return;
+        };
+        let half = record
+            .large
+            .as_ref()
+            .filter(|l| l.file_id.is_some() && !l.finished)
+            .and_then(|l| l.file_id.clone());
+        (record.spec.connection_id(), half)
+    };
+    if !finish_failed(&inner, job_id, error) {
+        // Cancel-vs-fail race: cancel wins and its cleanup path owns both
+        // the settle and the best-effort server-side cancel.
+        settle_cancelled_with_cleanup(inner, job_id).await;
+        return;
+    }
+    // Failure won the settle: best-effort cancel of any half-built
+    // server-side transfer so failures never orphan unfinished large
+    // files (a missed cancel is swept via list_unfinished_large_files,
+    // T011 plan).
+    if let Some(file_id) = large_file_id {
+        let _ = inner
+            .executor
+            .execute(
+                TransferOp::CancelUpload {
+                    connection_id: conn,
+                    file_id,
+                },
+                ProgressReporter::new(Arc::new(|_| {})),
+            )
+            .await;
+    }
 }
 
 fn record_progress<E: TransferOpExecutor>(
@@ -750,8 +1226,64 @@ fn verify_integrity(
             }
             Ok(())
         }
+        (
+            JobSpec::UploadLarge {
+                expected_sha1: _, // per-part law uses only prepared vs receipt
+                file_name,
+                ..
+            },
+            OpReceipt::PartUploaded {
+                part_number,
+                sha1: receipt_sha1,
+                ..
+            },
+        ) => {
+            // Per-part law: prepared digest (the engine's own digest of the
+            // slice bytes it handed to the executor) must equal the digest
+            // the server acknowledged for that part number.
+            let Some(prepared) = prepared_sha1 else {
+                return Err(format!(
+                    "integrity: large upload part {part_number} of {file_name} has no prepared digest"
+                ));
+            };
+            if receipt_sha1 != prepared {
+                return Err(format!(
+                    "integrity: large upload part {part_number} of {file_name} receipt sha1 {receipt_sha1} != prepared {prepared}"
+                ));
+            }
+            Ok(())
+        }
+        (JobSpec::UploadLarge { .. }, OpReceipt::LargeFileStarted { .. }) => Ok(()),
+        (
+            JobSpec::UploadLarge {
+                expected_sha1,
+                file_name,
+                ..
+            },
+            OpReceipt::LargeFileFinished { .. },
+        ) => {
+            // Whole-file mutation law: multipart receipts carry no whole-file
+            // digest, so the engine re-digested the source at finish-prep
+            // time (`prepared_sha1`). When the spec declares expected_sha1,
+            // the assembled file must equal it — a file mutated between part
+            // reads NEVER finishes silently.
+            let Some(prepared) = prepared_sha1 else {
+                return Err(format!(
+                    "integrity: large upload finish of {file_name} has no whole-file digest"
+                ));
+            };
+            if let Some(expected) = expected_sha1
+                && prepared != *expected
+            {
+                return Err(format!(
+                    "integrity: large upload {file_name} assembled sha1 {prepared} != expected {expected}"
+                ));
+            }
+            Ok(())
+        }
         (JobSpec::Upload { .. }, OpReceipt::Cancelled { .. })
-        | (JobSpec::Download { .. }, OpReceipt::Cancelled { .. }) => Err(format!(
+        | (JobSpec::Download { .. }, OpReceipt::Cancelled { .. })
+        | (JobSpec::UploadLarge { .. }, OpReceipt::Cancelled { .. }) => Err(format!(
             "integrity: transport returned {receipt:?} for a {:?} job — wire-contract violation",
             spec.kind()
         )),

@@ -1,6 +1,6 @@
 # T010 — Transfer engine core (jobs, concurrency budgets, events, retry)
 
-- **Status:** `in-progress` — slice 1 complete; **slice 2 complete (real transport, disk payloads, live-verified), 2026-12-02**; slice 3 (multipart) next.
+- **Status:** `in-progress` — slice 1 complete; slice 2 complete (real transport, disk payloads, live-verified); **slice 3 complete (multipart flow through the engine, 2026-12-02)**; slice 4 (history) blocked on T006.
 
 ## Slices
 
@@ -35,6 +35,19 @@
 - **Milestone:** M2 ([index.md](../index.md))
 - **Depends on:** [T007](T007-client-auth-session-core-calls.md), [T008](T008-client-multipart-large-files.md) — engine drives the client; multipart state feeds resume
 
+**Completed slice 3 — multipart upload flow through the engine — 2026-12-02:**
+- **Engine-agnostic part planning:** `PartSlice{number, offset, len}` + `JobSpec::UploadLarge{…, plan: Arc<[PartSlice]>, expected_sha1}` — the plan arrives EXTERNALLY built (D1: engine never imports b2-client; the caller composes it from `b2_client::plan_large_parts`). Tests use a local minimal planner mirroring the caller's shape.
+- **`load_op` is the multipart op-stream driver** (`Ok(None)` = stream exhausted): Stage 1 `StartLargeFile` → Stage 2 `UploadPart` (first unabsorbed slice) → Stage 3 `FinishLargeFile` (whole-source re-read as the prepared digest) → Stage 4 done. Slice reads: memory `copy_from_slice` (bounds-checked) / file `seek`+`read_exact` at offset — disk IO stays engine-side (b2-client law).
+- **Absorbed multipart state** (`LargeJobProgress` in the jobs map, NOT task scope — the T011 resume hook): minted `file_id`, per-part `(number, acked_sha1)` digests, `finished` flag. Absorbed parts survive pause/cancel; resume continues at the FIRST UNABSORBED part — no re-roll of completed work (pinned by tests).
+- **`absorb_receipt`** validates: `LargeFileStarted` sets file_id (double-start = error); `PartUploaded` pushes digest + accumulates progress INLINE (multipart progress ACCUMULATES `+=`; small ops SET absolute — different receipt shape, different rule); `LargeFileFinished` validates file_id + `total_bytes == plan total`; `Cancelled` receipts are never absorbable for upload flows.
+- **Integrity arms extended** (`verify_integrity(spec, receipt, prepared)`): `PartUploaded` — engine-digested slice bytes vs server-acked part sha1 (T004 per-part law); `LargeFileFinished` — prepared whole-source digest vs `expected_sha1` (mutation law: file rewritten between part reads assembles a file that never existed → **fails loud at finish**, tested with a mid-flow disk rewrite); `LargeFileStarted` verifies Ok; `Cancelled` fails loud.
+- **Cancel/cleanup settlement generalized:** `owned` flag replaces `live_task` ("a task owns the lifecycle — run_job OR cleanup") and doubles as the pump's claim-once marker. `cancel()` wakes the pump; `claim_taskless_cancellations` claims cancelling jobs with no task and spawns `settle_cancelled_with_cleanup` — best-effort silent `CancelUpload` of the half-built unfinished file, then idempotent `finish_cancelled` (early-return on settled/missing record; cleanup-vs-task races settle exactly once).
+- **Cancel-vs-failure race handled BY LAW:** `Cancelling → Failed` is illegal, so `finish_failed` returns `false` on a concurrent cancel and the caller delegates to the cancel path (user's explicit cancel wins; the failure detail loses the race silently). `settle_failed_with_cleanup` never orphans a half-built multipart upload: failures AFTER a start issue the same best-effort `CancelUpload` (tested: missing part source, integrity drift).
+- **TransportExecutor real multipart arms:** `StartLargeFile` → `session.start_large_file`; `UploadPart` → `get_upload_part_url` PER ATTEMPT (T008 re-acquire law — no reauth/rate-retry on the third-host URL; a failed part re-acquires) + `session.upload_part`; `FinishLargeFile` → `finish_large_file` with the acked digest array; `CancelUpload` → `cancel_large_file` (v4 fileId-only). Multipart planning is OUTSIDE the engine; part-URL caching across parts is slice-4 polish.
+- **Test-infra law discovered — the old gate recycled:** the `Fake`'s `Semaphore::new(0)` gate gave a released permit BACK to the pool on each op completion, so a sequential multipart flow passed `release(1)` forever (all 4 ops completed; found by the pause test). Replaced with a **non-recycling `watch`-based turnstile**: op N (in started order) passes when `released > N`; `release(n)` lets exactly the next n started ops through. Slice-1 concurrent tests unaffected (upfront releases still cover every op). Two old tests updated for the strict semantics (resume re-run owns its own index).
+- **8 new tests** (43 lib total green): full op-stream order `start→parts→finish` + digest array + attempts accounting; per-part retry retries THE SAME PART (`part:1` twice, later parts unaffected, ack = successful attempt's digest); pause between parts → resume at next part (no re-roll); cancel mid-flow → exactly one server-side cancel of the minted id, never finishes; **cancel wins over part failure** (race determinized with `release(1)` + `yield_now`); failures never orphan the half-built file; source mutation caught at finish; missing disk source fails before any part op + cleanup cancel.
+- **Gates**: `cargo test -p app-core` 43 green; clippy `--all-targets` 0 warnings; fmt clean; workspace build green; b2-client 43+18 untouched-green.
+
 ## Goal
 
 The "critical component" (plan §9): a concurrent transfer engine in `app-core` that runs **without any UI** — core-as-a-service per D2 — exposing job control and a progress/event stream.
@@ -55,6 +68,6 @@ The "critical component" (plan §9): a concurrent transfer engine in `app-core` 
 - [x] Pause/cancel/retry behaviors verified by tests; Retry-After respected (fixture-based) — `pause_while_op_running_then_resume_completes`, `cancel_before_start_runs_zero_ops`, `cancel_while_op_running_settles_cancelled_after_checkpoint`, `pause_before_start_never_runs_an_op`, `retry_honors_retry_after_then_succeeds` (429 + Retry-After header), `retry_exhaustion_fails_after_max_attempts`, `fatal_400_fails_loud_after_single_attempt`, `exponential_backoff_is_monotone_then_capped` — green
 - [x] Integrity check fails loudly on a corrupted transfer (forced test) — `integrity_mismatch_fails_loud`, `integrity_upload_mismatch_fails_loud` — green. Slice-1 remaining: [T011 resume needs engine hook-ups] + slices 2–4.
 - [x] (slice 2) Real-transport executor over `B2Session`, disk payloads, live integrity — `transport.rs` + 4 disk-law tests + transport `register_unregister_resolve`; live: `examples/transport_live.rs` disk→B2→disk sha1-exact
-- [ ] (slice 3) Multipart flow + per-part checkpoints + `b2_cancel_large_file`
+- [x] (slice 3) Multipart flow + per-part checkpoints + `b2_cancel_large_file` — **2026-12-02**; see slice-3 block below
 - [ ] (slice 4) History → T006 DB
 

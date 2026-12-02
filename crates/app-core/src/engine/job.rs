@@ -8,6 +8,8 @@
 
 pub type JobId = u64;
 
+use std::sync::Arc;
+
 /// Engine-local handle for one stored connection. The engine never queries
 /// credentials — it drives ops; the executor (slice 2) resolves the session.
 pub type ConnectionId = u64;
@@ -42,8 +44,26 @@ impl PayloadSource {
     }
 }
 
+/// One planned part of a large upload: `number` is the b2 part number
+/// (1-based), `offset`/`len` carve the source file. Slices are contiguous
+/// and strictly ordered — the engine uploads them in plan order and refuses
+/// out-of-order part receipts (integrity law).
+///
+/// The plan lives in app-core (engine never imports b2-client): callers
+/// build it with `b2_client::large_files::plan_large_parts` using the
+/// session's `absoluteMinimumPartSize`/`recommendedPartSize` snapshot.
+#[derive(Debug, Clone)]
+pub struct PartSlice {
+    pub number: u32,
+    pub offset: u64,
+    pub len: u64,
+}
+
 /// What a job does. Slice 2: uploads from memory or disk; downloads land in
 /// memory and optionally persist to disk after integrity verification.
+/// Slice 3: `UploadLarge` drives the multipart flow — one op per part, a
+/// checkpoint between every part, and the started file's receipt kept in
+/// job state so resume continues at the next part (T011 hook).
 #[derive(Debug, Clone)]
 pub enum JobSpec {
     Upload {
@@ -54,6 +74,22 @@ pub enum JobSpec {
         source: PayloadSource,
         /// Server-acknowledged sha1 must equal sha1(payload) — engine-side
         /// integrity law (T004 verdict): verify on completion, fail loud.
+        expected_sha1: Option<String>,
+    },
+    UploadLarge {
+        connection_id: ConnectionId,
+        bucket_id: String,
+        file_name: String,
+        content_type: String,
+        source: PayloadSource,
+        /// The part plan (≥2 non-empty slices, contiguous, ascending).
+        plan: Arc<[PartSlice]>,
+        /// Whole-file sha1 as of submit time. The engine re-reads+digests
+        /// the source at finish-prep and fails loud on drift: per-part
+        /// digests cannot catch a file mutated BETWEEN part reads (parts
+        /// re-read per attempt). Large-file server receipts carry no
+        /// whole-file digest (`contentSha1 == "none"`) — this is the
+        /// caller-side baseline that closes that hole.
         expected_sha1: Option<String>,
     },
     Download {
@@ -71,28 +107,33 @@ pub enum JobSpec {
 impl JobSpec {
     pub fn kind(&self) -> JobKind {
         match self {
-            JobSpec::Upload { .. } => JobKind::Upload,
+            JobSpec::Upload { .. } | JobSpec::UploadLarge { .. } => JobKind::Upload,
             JobSpec::Download { .. } => JobKind::Download,
         }
     }
 
     pub fn connection_id(&self) -> ConnectionId {
         match self {
-            JobSpec::Upload { connection_id, .. } | JobSpec::Download { connection_id, .. } => {
-                *connection_id
-            }
+            JobSpec::Upload { connection_id, .. }
+            | JobSpec::UploadLarge { connection_id, .. }
+            | JobSpec::Download { connection_id, .. } => *connection_id,
         }
     }
 
     pub fn name(&self) -> &str {
         match self {
-            JobSpec::Upload { file_name, .. } | JobSpec::Download { file_name, .. } => file_name,
+            JobSpec::Upload { file_name, .. }
+            | JobSpec::UploadLarge { file_name, .. }
+            | JobSpec::Download { file_name, .. } => file_name,
         }
     }
 
     pub fn bytes_total(&self) -> u64 {
         match self {
             JobSpec::Upload { source, .. } => source.approx_bytes(),
+            // The plan's last slice end is the exact total — planned parts
+            // sum to the content length by construction.
+            JobSpec::UploadLarge { plan, .. } => plan.last().map(|s| s.offset + s.len).unwrap_or(0),
             JobSpec::Download { .. } => 0, // unknown until the receipt reports
         }
     }
@@ -179,6 +220,14 @@ pub struct JobSnapshot {
     pub bytes_total: u64,
     pub bytes_done: u64,
     pub attempts: u32,
+}
+
+impl JobSnapshot {
+    /// True when the job settled as Failed with `needle` in the error text —
+    /// the loud-failure assertion helper for callers (tests bridge-side too).
+    pub fn has_failed_with(&self, needle: &str) -> bool {
+        matches!(&self.outcome, Some(JobOutcome::Failed(err)) if err.contains(needle))
+    }
 }
 
 #[cfg(test)]

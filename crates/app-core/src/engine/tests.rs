@@ -10,13 +10,13 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use sha1::{Digest, Sha1};
-use tokio::sync::Semaphore;
+use tokio::sync::watch;
 
 use crate::ConnectionError;
 use crate::engine::{BudgetConfig, Budgets};
 use crate::engine::{
-    EngineHandle, JobSpec, OpFuture, OpReceipt, PayloadSource, ProgressReporter, RetryPolicy,
-    TransferEvent, TransferOp, TransferOpExecutor,
+    EngineHandle, JobSpec, OpFuture, OpReceipt, PartSlice, PayloadSource, ProgressReporter,
+    RetryPolicy, TransferEvent, TransferOp, TransferOpExecutor,
 };
 
 const DOWNLOAD_BODY: &[u8] = b"engine-fake-download-body";
@@ -58,26 +58,46 @@ struct Fake {
 /// Per-call plan: `Some(err)` → the op fails with that error; exhausted
 /// list → success. Success receipts are built from the op (sha1 correct).
 struct FakeShared {
-    gate: Semaphore,
+    /// Turnstile: op with started-index N parks until `released > N`.
+    /// Unlike a semaphore this does NOT recycle permits — one `release(n)`
+    /// lets exactly the next n started ops through, which is what the
+    /// sequential multipart flow needs (a semaphore's returned permit would
+    /// let later parts pass for free).
+    released: (watch::Sender<u32>, watch::Receiver<u32>),
+    entered: AtomicU64,
     /// Payloads the fake was handed, in arrival order — disk-source tests
     /// assert the engine reads and sends the file's bytes.
     payloads: Mutex<Vec<Arc<Vec<u8>>>>,
+    /// Per-part-number byte totals handed over, last write wins (finish
+    /// receipt's size; a retried part replaces its earlier entry instead of
+    /// accumulating double).
+    part_bytes: Mutex<Vec<(u32, u64)>>,
+    /// Finished sha1 arrays per b2_finish_large_file, in arrival order.
+    finish_arrays: Mutex<Vec<Vec<String>>>,
+    /// Start-large-file ids minted, in arrival order (fake 4_z ids).
+    minted_ids: Mutex<Vec<String>>,
     plans: Mutex<Vec<ConnectionError>>,
     started: Mutex<Vec<(u64, String)>>,
     calls: AtomicU32,
     running: AtomicU64,
+    next_id: AtomicU64,
 }
 
 impl Fake {
     fn new(plans: Vec<ConnectionError>) -> Fake {
         Fake {
             shared: Arc::new(FakeShared {
-                gate: Semaphore::new(0),
+                released: watch::channel(0),
+                entered: AtomicU64::new(0),
                 payloads: Mutex::new(Vec::new()),
+                part_bytes: Mutex::new(Vec::new()),
+                finish_arrays: Mutex::new(Vec::new()),
+                minted_ids: Mutex::new(Vec::new()),
                 plans: Mutex::new(plans),
                 started: Mutex::new(Vec::new()),
                 calls: AtomicU32::new(0),
                 running: AtomicU64::new(0),
+                next_id: AtomicU64::new(1),
             }),
         }
     }
@@ -101,9 +121,42 @@ impl Fake {
             .collect()
     }
 
-    /// Let exactly `n` currently-running ops finish.
+    /// Op tags in arrival order — the op-stream trace (start/part/finish/
+    /// cancel sequence) is the observable for multipart ordering laws.
+    fn started_tags(&self) -> Vec<String> {
+        self.shared
+            .started
+            .lock()
+            .expect("fake: started lock")
+            .iter()
+            .map(|(_, t)| t.clone())
+            .collect()
+    }
+
+    /// Finished finish_large_file sha1 arrays, in arrival order.
+    fn finish_arrays(&self) -> Vec<Vec<String>> {
+        self.shared
+            .finish_arrays
+            .lock()
+            .expect("fake: finish arrays lock")
+            .clone()
+    }
+
+    /// Let exactly `n` more started ops through the turnstile.
     fn release(&self, n: usize) {
-        self.shared.gate.add_permits(n);
+        let current = *self.shared.released.1.borrow();
+        let _ = self.shared.released.0.send(current + n as u32);
+    }
+
+    /// Stage ONE failure for the next op that pops the plan. LIFO: pushing
+    /// mid-flow while an op is parked at the gate targets precisely the op
+    /// that runs next (constructor plans keep working for identical lists).
+    fn stage_failure(&self, err: ConnectionError) {
+        self.shared
+            .plans
+            .lock()
+            .expect("fake: plans lock")
+            .push(err);
     }
 
     /// Poll-wait until exactly `n` ops run concurrently. Only real
@@ -140,6 +193,8 @@ impl Fake {
 impl TransferOpExecutor for Fake {
     fn execute(&self, op: TransferOp, _progress: ProgressReporter) -> OpFuture {
         let shared = Arc::clone(&self.shared);
+        // Each op gets its own turnstile receiver (changed() needs &mut).
+        let mut released = shared.released.1.clone();
         Box::pin(async move {
             let (connection, tag) = match &op {
                 TransferOp::UploadSmall {
@@ -163,9 +218,57 @@ impl TransferOpExecutor for Fake {
                     file_name,
                     ..
                 } => (*connection_id, format!("download:{file_name}")),
-                TransferOp::CancelUpload { connection_id, .. } => {
-                    (*connection_id, "cancel".to_string())
+                TransferOp::StartLargeFile {
+                    connection_id,
+                    file_name,
+                    ..
+                } => {
+                    let id = format!("4_zfake{}", shared.next_id.fetch_add(1, Ordering::SeqCst));
+                    shared.minted_ids.lock().expect("fake: minted ids").push(id);
+                    (*connection_id, format!("start:{file_name}"))
                 }
+                TransferOp::UploadPart {
+                    connection_id,
+                    part_number,
+                    payload,
+                    ..
+                } => {
+                    shared
+                        .payloads
+                        .lock()
+                        .expect("fake: payloads")
+                        .push(Arc::clone(payload));
+                    {
+                        let mut parts = shared.part_bytes.lock().expect("fake: part bytes");
+                        match parts.iter_mut().find(|(n, _)| *n == *part_number) {
+                            Some(entry) => entry.1 = payload.len() as u64,
+                            None => parts.push((*part_number, payload.len() as u64)),
+                        }
+                    }
+                    (
+                        *connection_id,
+                        format!("part:{part_number}:{}", payload.len()),
+                    )
+                }
+                TransferOp::FinishLargeFile {
+                    connection_id,
+                    file_id,
+                    part_sha1s,
+                } => {
+                    shared
+                        .finish_arrays
+                        .lock()
+                        .expect("fake: finish arrays")
+                        .push(part_sha1s.clone());
+                    (
+                        *connection_id,
+                        format!("finish:{file_id}:{}", part_sha1s.len()),
+                    )
+                }
+                TransferOp::CancelUpload {
+                    connection_id,
+                    file_id,
+                } => (*connection_id, format!("cancel:{file_id}")),
             };
             shared
                 .started
@@ -174,7 +277,15 @@ impl TransferOpExecutor for Fake {
                 .push((connection, tag));
             shared.calls.fetch_add(1, Ordering::SeqCst);
             shared.running.fetch_add(1, Ordering::SeqCst);
-            let _permit = shared.gate.acquire().await.expect("fake: gate open");
+            // Turnstile wait: op N (in started order) passes when released
+            // exceeds N — non-recycling, deterministic release semantics.
+            let my_index = shared.entered.fetch_add(1, Ordering::SeqCst) as u32;
+            while *released.borrow() <= my_index {
+                released
+                    .changed()
+                    .await
+                    .expect("fake: released channel closed");
+            }
             let plan = shared.plans.lock().expect("fake: plans").pop();
             let receipt = match &op {
                 TransferOp::UploadSmall {
@@ -188,6 +299,38 @@ impl TransferOpExecutor for Fake {
                     payload: Arc::new(DOWNLOAD_BODY.to_vec()),
                     sha1: sha1_hex(DOWNLOAD_BODY),
                 }),
+                TransferOp::StartLargeFile { .. } => {
+                    let file_id = shared
+                        .minted_ids
+                        .lock()
+                        .expect("fake: minted ids")
+                        .last()
+                        .cloned()
+                        .expect("fake: start mints an id");
+                    Ok(OpReceipt::LargeFileStarted { file_id })
+                }
+                TransferOp::UploadPart {
+                    part_number,
+                    payload,
+                    ..
+                } => Ok(OpReceipt::PartUploaded {
+                    part_number: *part_number,
+                    sha1: sha1_hex(payload),
+                    bytes: payload.len() as u64,
+                }),
+                TransferOp::FinishLargeFile { file_id, .. } => {
+                    let total = shared
+                        .part_bytes
+                        .lock()
+                        .expect("fake: part bytes")
+                        .iter()
+                        .map(|(_, bytes)| bytes)
+                        .sum();
+                    Ok(OpReceipt::LargeFileFinished {
+                        file_id: file_id.clone(),
+                        total_bytes: total,
+                    })
+                }
                 TransferOp::CancelUpload { .. } => Ok(OpReceipt::Cancelled { acknowledged: true }),
             };
             shared.running.fetch_sub(1, Ordering::SeqCst);
@@ -554,8 +697,10 @@ async fn pause_while_op_running_then_resume_completes() {
     assert!(fake.wait_running(1, Duration::from_secs(3)).await);
     assert!(engine.pause(id), "pause during an op is accepted");
 
-    // Checkpoint settles Paused once the in-flight op finishes.
-    fake.release(1);
+    // Checkpoint settles Paused once the in-flight op finishes. Two slots:
+    // the in-flight op and the resume re-run (each gets its own turnstile
+    // index — no recycling).
+    fake.release(2);
     wait_state(
         &engine,
         id,
@@ -565,9 +710,9 @@ async fn pause_while_op_running_then_resume_completes() {
     .await;
 
     assert!(engine.resume(id), "resume a paused job");
-    // The permit capacity persisted after the first op dropped its
-    // semaphore permit, so the re-run can complete between polls — prove
-    // progress by started-count, not the exact running snapshot.
+    fake.release(1); // re-run op owns its own turnstile index (non-recycling)
+    // The turnstile does not recycle: the re-run op owns its own index and
+    // needs its own released slot — prove progress by started-count.
     assert!(
         fake.wait_started(2, Duration::from_secs(3)).await,
         "resume re-runs the op"
@@ -796,7 +941,7 @@ async fn upload_from_disk_source_sends_the_files_bytes() {
         bucket_id: "bucket".into(),
         file_name: "from-disk.bin".into(),
         content_type: "application/octet-stream".into(),
-        source: PayloadSource::File(path.clone()),
+        source: PayloadSource::File(path.to_path_buf()),
         expected_sha1: Some(sha1_hex(content)),
     };
     let id = engine.enqueue(spec);
@@ -914,6 +1059,503 @@ async fn download_disk_write_failure_fails_loud_never_retried() {
         snap.outcome
     );
     assert_eq!(snap.attempts, 1, "the op DID run — wire succeeded");
+
+    std::fs::remove_dir_all(&dir).expect("tmp cleaned");
+}
+
+// --------------------------------------------------------- multipart flow
+
+/// Minimal test-side planner (engine-agnostic — mirrors what the caller
+/// builds from b2_client::plan_large_parts; D1 keeps b2-client out of the
+/// engine, so the tests keep it out of the specs too).
+fn part_plan(payload: &[u8], max_part: u64) -> std::sync::Arc<[PartSlice]> {
+    let total = payload.len() as u64;
+    let mut slices = Vec::new();
+    let mut offset = 0u64;
+    let mut number = 1u32;
+    while offset < total {
+        let len = (total - offset).min(max_part);
+        slices.push(PartSlice {
+            number,
+            offset,
+            len,
+        });
+        offset += len;
+        number += 1;
+    }
+    slices.into()
+}
+
+fn upload_large_spec(
+    connection: u64,
+    name: &str,
+    payload: &[u8],
+    max_part: u64,
+    expected_sha1: Option<String>,
+) -> JobSpec {
+    JobSpec::UploadLarge {
+        connection_id: connection,
+        bucket_id: "bucket".into(),
+        file_name: name.into(),
+        content_type: "application/octet-stream".into(),
+        source: PayloadSource::Memory(Arc::new(payload.to_vec())),
+        plan: part_plan(payload, max_part),
+        expected_sha1,
+    }
+}
+
+fn upload_large_spec_file(
+    connection: u64,
+    name: &str,
+    path: &std::path::Path,
+    total: u64,
+    max_part: u64,
+    expected_sha1: String,
+) -> JobSpec {
+    let plan: Vec<PartSlice> = {
+        let mut slices = Vec::new();
+        let mut offset = 0u64;
+        let mut number = 1u32;
+        while offset < total {
+            let len = (total - offset).min(max_part);
+            slices.push(PartSlice {
+                number,
+                offset,
+                len,
+            });
+            offset += len;
+            number += 1;
+        }
+        slices
+    };
+    JobSpec::UploadLarge {
+        connection_id: connection,
+        bucket_id: "bucket".into(),
+        file_name: name.into(),
+        content_type: "application/octet-stream".into(),
+        source: PayloadSource::File(path.to_path_buf()),
+        plan: plan.into(),
+        expected_sha1: Some(expected_sha1),
+    }
+}
+
+#[tokio::test]
+async fn large_file_upload_drives_start_parts_finish_in_order() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(8, 8), no_retry(), 256);
+
+    let payload = vec![7u8; 1_000_000];
+    let part1 = sha1_hex(&payload[..500_000]);
+    let part2 = sha1_hex(&payload[500_000..]);
+    let spec = upload_large_spec(1, "big.bin", &payload, 500_000, Some(sha1_hex(&payload)));
+
+    let (_, mut rx) = engine.subscribe();
+    fake.release(4); // start + 2 parts + finish, one permit each
+    let id = engine.enqueue(spec);
+    let snap = engine.settled(id).await;
+
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+    assert_eq!(
+        fake.started_tags(),
+        vec![
+            "start:big.bin".to_string(),
+            "part:1:500000".to_string(),
+            "part:2:500000".to_string(),
+            "finish:4_zfake1:2".to_string(),
+        ],
+        "strict op stream: start → parts in plan order → finish"
+    );
+    assert_eq!(
+        fake.finish_arrays(),
+        vec![vec![part1, part2]],
+        "finish carries the server-acknowledged digests in plan order"
+    );
+    assert_eq!(snap.bytes_done, 1_000_000);
+    assert_eq!(snap.bytes_total, 1_000_000);
+    assert_eq!(snap.attempts, 4, "one attempt per op");
+
+    let events = drain(&mut rx);
+    assert!(
+        count_retry_scheduled(&events).is_empty(),
+        "the happy path never schedules a retry"
+    );
+    let progresses: Vec<(u64, u64)> = events
+        .iter()
+        .filter_map(|e| match &**e {
+            TransferEvent::Progress {
+                bytes_done,
+                bytes_total,
+                ..
+            } => Some((*bytes_done, *bytes_total)),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        progresses.contains(&(1_000_000, 1_000_000)),
+        "final progress reaches the plan total: {progresses:?}"
+    );
+}
+
+#[tokio::test]
+async fn large_file_part_failure_retries_the_same_part() {
+    let fake = Fake::new(vec![]);
+    let policy = RetryPolicy {
+        base_delay: Duration::from_millis(5),
+        max_attempts: 3,
+        ..RetryPolicy::default()
+    };
+    let engine = EngineHandle::start(fake.clone(), test_budgets(8, 8), policy, 256);
+
+    let payload = vec![9u8; 800_000];
+    let spec = upload_large_spec(1, "retry.bin", &payload, 400_000, Some(sha1_hex(&payload)));
+
+    let (_, mut rx) = engine.subscribe();
+    let id = engine.enqueue(spec);
+    // determinism (current-thread): the engine parks inside start's gate;
+    // stage a failure to be consumed by the NEXT popped op (part 1).
+    let snap = wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Running,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(snap.state, crate::engine::JobState::Running);
+    fake.release(1); // start runs and absorbs; engine parks in part-1's gate
+    tokio::task::yield_now().await;
+    // consumed by the parked part-1 on release
+    fake.stage_failure(b2(500, "internal_error", None));
+    fake.release(4); // part1 fails → part1 replay → part2 → finish
+
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(
+        fake.started_tags(),
+        vec![
+            "start:retry.bin".to_string(),
+            "part:1:400000".to_string(),
+            "part:1:400000".to_string(),
+            "part:2:400000".to_string(),
+            "finish:4_zfake1:2".to_string(),
+        ],
+        "the failed part retries AS THE SAME PART; later parts unaffected"
+    );
+    assert_eq!(
+        snap.attempts, 5,
+        "start(1) + part1(2) + replay(3) + part2(4) + finish(5)"
+    );
+    assert_eq!(
+        fake.finish_arrays(),
+        vec![vec![
+            sha1_hex(&payload[..400_000]),
+            sha1_hex(&payload[400_000..])
+        ]],
+        "the acked digest comes from the retry that succeeded"
+    );
+    assert_eq!(count_retry_scheduled(&drain(&mut rx)).len(), 1);
+}
+
+#[tokio::test]
+async fn large_file_pause_between_parts_resumes_at_the_next_part() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(8, 8), no_retry(), 256);
+
+    let payload = vec![0x42u8; 1_000_000];
+    let spec = upload_large_spec(
+        1,
+        "resumable.bin",
+        &payload,
+        500_000,
+        Some(sha1_hex(&payload)),
+    );
+
+    let id = engine.enqueue(spec);
+    let snap = wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Running,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(snap.state, crate::engine::JobState::Running);
+    // start absorbs; the engine parks inside part-1's gate
+    fake.release(1);
+    tokio::task::yield_now().await;
+    assert!(engine.pause(id), "pause accepted while running");
+    // part-1 executes on release, is absorbed, and the post-Ok checkpoint
+    // settles Paused — part-2 is never staged.
+    fake.release(3);
+    let snap = wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Paused,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(
+        snap.bytes_done, 500_000,
+        "paused exactly after part 1 was absorbed"
+    );
+    assert_eq!(
+        fake.started_tags(),
+        vec![
+            "start:resumable.bin".to_string(),
+            "part:1:500000".to_string(),
+        ],
+        "paused flow: no part beyond the absorbed one was staged"
+    );
+    assert!(engine.resume(id), "resume from Paused");
+
+    // Resume re-stages load_op: continues at the FIRST UNABSORBED part.
+    fake.release(2);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+    assert_eq!(snap.bytes_done, 1_000_000);
+
+    let tags = fake.started_tags();
+    assert_eq!(
+        tags,
+        vec![
+            "start:resumable.bin".to_string(),
+            "part:1:500000".to_string(),
+            "part:2:500000".to_string(),
+            "finish:4_zfake1:2".to_string(),
+        ],
+        "the resumed job continues at the next part — NO absorbed part re-rolled"
+    );
+    assert_eq!(
+        fake.finish_arrays(),
+        vec![vec![
+            sha1_hex(&payload[..500_000]),
+            sha1_hex(&payload[500_000..])
+        ]],
+        "assembled from the part digests, not re-reads"
+    );
+}
+
+#[tokio::test]
+async fn large_file_cancel_mid_flow_cleans_up_server_side() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(8, 8), no_retry(), 256);
+
+    let payload = vec![1u8; 800_000];
+    let spec = upload_large_spec(
+        1,
+        "cancelme.bin",
+        &payload,
+        400_000,
+        Some(sha1_hex(&payload)),
+    );
+
+    let id = engine.enqueue(spec);
+    let snap = wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Running,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(snap.state, crate::engine::JobState::Running);
+    // start absorbs; the engine parks inside part-1's gate
+    fake.release(1);
+    tokio::task::yield_now().await;
+    assert!(engine.cancel(id), "cancel accepted while running");
+    // part-1 executes and is absorbed; the post-Ok checkpoint settles
+    // Cancelled, and the cleanup issues the server-side cancel.
+    fake.release(3);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Cancelled));
+
+    let tags = fake.started_tags();
+    let cancel_tags: Vec<&String> = tags.iter().filter(|t| t.starts_with("cancel:")).collect();
+    assert_eq!(
+        cancel_tags.len(),
+        1,
+        "exactly one server-side cancel of the unfinished file: {tags:?}"
+    );
+    assert!(
+        cancel_tags[0].starts_with("cancel:4_zfake"),
+        "cancel targets the minted unfinished file id: {tags:?}"
+    );
+    assert!(
+        !tags.iter().any(|t| t.starts_with("finish:")),
+        "a cancelled multipart upload never finishes: {tags:?}"
+    );
+}
+
+#[tokio::test]
+async fn large_file_cancel_wins_over_part_failure() {
+    // cancel-vs-fail race: the cancel request lands while a part is parked;
+    // the part then FAILS (staged plan) — Cancelling → Failed is illegal,
+    // so the cancel path owns the settle and the job ends Cancelled.
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(8, 8), no_retry(), 256);
+
+    let payload = vec![2u8; 800_000];
+    let spec = upload_large_spec(1, "race.bin", &payload, 400_000, Some(sha1_hex(&payload)));
+
+    let (_, mut rx) = engine.subscribe();
+    let id = engine.enqueue(spec);
+    let snap = wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Running,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(snap.state, crate::engine::JobState::Running);
+    // start absorbs; the engine parks inside part-1's gate
+    fake.release(1);
+    tokio::task::yield_now().await;
+    assert!(engine.cancel(id));
+    // consumed by the parked part-1 on release: the part FAILS while the
+    // record is Cancelling.
+    fake.stage_failure(b2(500, "internal_error", None));
+    fake.release(3);
+
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Cancelled));
+    assert!(
+        !drain(&mut rx)
+            .iter()
+            .any(|e| matches!(&**e, TransferEvent::Failed { .. })),
+        "the cancelled job does not publish Failed (cancel won the race)"
+    );
+    let tags = fake.started_tags();
+    assert_eq!(
+        tags.iter().filter(|t| t.starts_with("cancel:")).count(),
+        1,
+        "server-side cancel still issued despite the failed part: {tags:?}"
+    );
+}
+
+#[tokio::test]
+async fn large_file_failures_never_orphan_the_half_built_server_file() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(8, 8), no_retry(), 256);
+
+    let payload = vec![3u8; 400_000];
+    // expected digest disagrees with the real content → the finish-time
+    // whole-file check fails loud AFTER parts are on B2.
+    let spec = upload_large_spec(
+        1,
+        "orphan.bin",
+        &payload,
+        400_000,
+        Some(sha1_hex(b"deliberately-wrong-content")),
+    );
+
+    let id = engine.enqueue(spec);
+    fake.release(3); // start + part + finish attempt
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Failed);
+    assert!(snap.has_failed_with("assembled sha1"));
+
+    let tags = fake.started_tags();
+    assert_eq!(
+        tags.iter().filter(|t| t.starts_with("cancel:")).count(),
+        1,
+        "the half-built unfinished file is cancelled best-effort on failure: {tags:?}"
+    );
+}
+
+#[tokio::test]
+async fn large_file_source_mutation_is_caught_at_finish() {
+    // Mutation law: parts are read at attempt-time; a file rewritten between
+    // part reads assembles a file that never existed. Per-part digests stay
+    // green (each part matches ITS bytes) — the WHOLE-FILE re-read at finish
+    // is what catches the drift against the spec's expected_sha1.
+    let dir = tmp_dir("t010-slice3-mutation");
+    let path = dir.join("mutating.bin");
+    let original = vec![0xAAu8; 800_000];
+    std::fs::write(&path, &original).expect("write source");
+
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(8, 8), no_retry(), 256);
+
+    let spec = upload_large_spec_file(
+        1,
+        "mutating.bin",
+        &path,
+        800_000,
+        400_000,
+        sha1_hex(&original),
+    );
+
+    let id = engine.enqueue(spec);
+    let _ = wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Running,
+        Duration::from_secs(3),
+    )
+    .await;
+    // Rewrite BEFORE the engine resumes (current-thread determinism): every
+    // part read (and the whole-file re-read) sees the MUTATED bytes, while
+    // expected_sha1 stays the original digest.
+    let mutated = vec![0xBBu8; 800_000];
+    assert_ne!(sha1_hex(&original), sha1_hex(&mutated));
+    std::fs::write(&path, &mutated).expect("mutate source");
+    fake.release(4); // start + 2 parts + finish
+
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Failed);
+    assert!(
+        snap.has_failed_with("assembled sha1"),
+        "finish-time whole-file digest catches the drift: {:?}",
+        snap.outcome
+    );
+
+    let tags = fake.started_tags();
+    assert!(
+        tags.iter().any(|t| t.starts_with("cancel:")),
+        "failed-after-parts cleans up the server-side transfer: {tags:?}"
+    );
+    std::fs::remove_dir_all(&dir).expect("tmp cleaned");
+}
+
+#[tokio::test]
+async fn large_file_missing_disk_source_fails_before_parts() {
+    let dir = tmp_dir("t010-slice3-missing");
+    let path = dir.join("ghost.bin"); // never written
+
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(8, 8), no_retry(), 256);
+
+    let spec = upload_large_spec_file(
+        1,
+        "ghost.bin",
+        &path,
+        400_000,
+        400_000,
+        sha1_hex(b"irrelevant"),
+    );
+
+    let (_, mut rx) = engine.subscribe();
+    fake.release(2); // start + the cleanup cancel of the minted file
+    let id = engine.enqueue(spec);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Failed);
+    assert!(snap.has_failed_with("upload source"));
+
+    assert_eq!(
+        fake.calls(),
+        2,
+        "start + the failure-cleanup cancel; part prep failed before any part op"
+    );
+    assert!(
+        count_retry_scheduled(&drain(&mut rx)).is_empty(),
+        "prep failures are not retried"
+    );
+    let tags = fake.started_tags();
+    assert_eq!(
+        tags,
+        vec!["start:ghost.bin".to_string(), "cancel:4_zfake1".to_string()],
+        "the started unfinished file is cleaned up on the prep failure"
+    );
 
     std::fs::remove_dir_all(&dir).expect("tmp cleaned");
 }

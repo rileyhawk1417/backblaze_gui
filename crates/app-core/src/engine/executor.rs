@@ -36,7 +36,33 @@ pub enum TransferOp {
         file_id: String,
         file_name: String,
     },
-    /// Multipart cancel — op shape exists now, wired by slice 3.
+    /// `b2_start_large_file` — opens an unfinished large file. The receipt's
+    /// `file_id` keys every later part/finish/cancel op of this job.
+    StartLargeFile {
+        connection_id: ConnectionId,
+        bucket_id: String,
+        file_name: String,
+        content_type: String,
+    },
+    /// `b2_upload_part` — one planned slice to the file's part URL. The
+    /// payload is the slice bytes (engine prepped them from the source);
+    /// the executor resolves a part URL itself (per-attempt acquire: no
+    /// cached token can go stale — the T008 re-acquire law played safe).
+    UploadPart {
+        connection_id: ConnectionId,
+        file_id: String,
+        part_number: u32,
+        payload: Arc<Vec<u8>>,
+    },
+    /// `b2_finish_large_file` — assemble the parts in upload order (the
+    /// sha1 array is engine-assembled from absorbed part receipts).
+    FinishLargeFile {
+        connection_id: ConnectionId,
+        file_id: String,
+        part_sha1s: Vec<String>,
+    },
+    /// Multipart cancel — aborts an unfinished large file server-side;
+    /// drop its parts. Issued by the engine's cancel/cleanup path only.
     CancelUpload {
         connection_id: ConnectionId,
         file_id: String,
@@ -57,6 +83,24 @@ pub enum OpReceipt {
         payload: Arc<Vec<u8>>,
         sha1: String,
     },
+    /// The unfinished large file exists server-side; carry its id.
+    LargeFileStarted {
+        file_id: String,
+    },
+    /// One part landed. `sha1` is the server-acknowledged part digest —
+    /// verified against the engine-digested slice (T004 law, per part).
+    PartUploaded {
+        part_number: u32,
+        sha1: String,
+        bytes: u64,
+    },
+    /// The large file is assembled. Large-file receipts carry no whole-file
+    /// digest (`contentSha1 == "none"`); `total_bytes` is the only size the
+    /// server echoes — the engine verifies it against the plan.
+    LargeFileFinished {
+        file_id: String,
+        total_bytes: u64,
+    },
     Cancelled {
         /// true when the server acknowledged the cancel; false = "nothing to
         /// cancel" (file already gone) — both settle the job as
@@ -71,7 +115,10 @@ impl OpReceipt {
         match self {
             OpReceipt::Uploaded { bytes, .. } => *bytes,
             OpReceipt::Downloaded { payload, .. } => payload.len() as u64,
-            OpReceipt::Cancelled { .. } => 0,
+            OpReceipt::PartUploaded { bytes, .. } => *bytes,
+            OpReceipt::LargeFileStarted { .. }
+            | OpReceipt::LargeFileFinished { .. }
+            | OpReceipt::Cancelled { .. } => 0,
         }
     }
 }
@@ -84,6 +131,20 @@ impl std::fmt::Display for OpReceipt {
             }
             OpReceipt::Downloaded { payload, .. } => {
                 write!(f, "downloaded ({} B)", payload.len())
+            }
+            OpReceipt::LargeFileStarted { file_id } => {
+                write!(f, "started large file {file_id}")
+            }
+            OpReceipt::PartUploaded {
+                part_number, bytes, ..
+            } => {
+                write!(f, "uploaded part {part_number} ({bytes} B)")
+            }
+            OpReceipt::LargeFileFinished {
+                file_id,
+                total_bytes,
+            } => {
+                write!(f, "finished large file {file_id} ({total_bytes} B)")
             }
             OpReceipt::Cancelled { acknowledged } => {
                 write!(f, "cancelled (acknowledged={acknowledged})")
