@@ -52,7 +52,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
 | ID | Task | Status | Depends on |
 |---|---|---|---|
-| [T010](tasks/T010-transfer-engine-core.md) | Transfer engine core (jobs, concurrency budgets, events, retry) | in-progress (slices 1–3 done; slice 3 = multipart flow through the engine, resume hooks shaped for T011; claim-time byte-reset fix `c688653` so pause/requeue re-runs report from zero; part-local streaming progress fix `2aeddd4` — multipart uploads now report intra-part folds through a display-only reporter (absorb_receipt stays the sole ledger writer), enqueue publishes the exact plan total, b2-client streams 4 MiB chunks; slice 4 (history) unblocked by T006 landing) | T007, T008 |
+| [T010](tasks/T010-transfer-engine-core.md) | Transfer engine core (jobs, concurrency budgets, events, retry) | in-progress (slices 1–4 done — slice 4 = transfer history landed `9e75464`: engine-side sink trait + db-row sink over the new process-wide SharedDb, download specs carry bucket_id, rows only on final settle states, requeue re-records per run with db upsert last-wins; engine core complete, **T011 unblocked**; one live-keyring suite run deferred — idle desktop locked the ring) | T007, T008 |
 | [T011](tasks/T011-durable-checkpoints-resume.md) | Durable checkpoints + resume across process death | not-started | T010, T006 |
 
 ### M3 — Phase 3: Flutter integration (desktop)
