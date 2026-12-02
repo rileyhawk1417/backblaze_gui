@@ -48,11 +48,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     println!(
         "fileRetention: authorized={} value={:?}",
-        info.file_retention.is_client_authorized_to_read, info.file_retention.value
+        info.file_retention
+            .as_ref()
+            .expect("retention present")
+            .is_client_authorized_to_read,
+        info.file_retention.as_ref().unwrap().value
     );
     println!(
         "legalHold: authorized={} value={:?}",
-        info.legal_hold.is_client_authorized_to_read, info.legal_hold.value
+        info.legal_hold
+            .as_ref()
+            .expect("hold present")
+            .is_client_authorized_to_read,
+        info.legal_hold.as_ref().unwrap().value
     );
 
     let refetched = session.get_file_info(&info.file_id).await?;

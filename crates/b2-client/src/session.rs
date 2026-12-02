@@ -2,13 +2,14 @@ use crate::error::{B2ApiError, B2Error};
 use crate::types::auth::{AuthAccount, ListKeysRequest, ListKeysResponse, StorageApi};
 use reqwest::header::AUTHORIZATION;
 use reqwest::{Client, Response};
+use std::time::Duration;
 use tokio::sync::RwLock;
 
 /// Realm host + API version. The realm is the ONLY host that sees the
 /// authorize call (next-hop law: everything else → `storage_api.api_url`;
 /// third-host law: downloads → `download_url`).
 const BACK_BLAZE_API: &str = "https://api.backblazeb2.com/b2api";
-const BACK_BLAZE_API_VERSION: &str = "v4";
+pub(crate) const BACK_BLAZE_API_VERSION: &str = "v4";
 
 /// One authenticated B2 session: credentials + the live authorize response.
 ///
@@ -78,21 +79,44 @@ impl B2Session {
     /// *identical* request once. A second 401 of the same kind propagates —
     /// the session never loops. (429/503 + Retry-After is a separate policy,
     /// slice 3 — not silently bundled here.)
+    ///
+    /// Rate-limit policy (slice 3): 429/503 retries are bounded (3) and honor
+    /// the server's `Retry-After` (seconds, clamped to `[1, 30]` so a GUI stays
+    /// responsive); without the header the backoff is 1s, 2s, 4s. Auth 401s
+    /// are NOT retried on a timer — they refresh the session, exactly once.
     pub(crate) async fn post_json<S, T>(&self, call: &str, body: &S) -> Result<T, B2Error>
     where
         S: serde::Serialize,
         T: serde::de::DeserializeOwned,
     {
-        match send_json::<S, T>(self, call, body).await {
-            Err(B2Error::B2 {
-                status: 401,
-                ref code,
-                ..
-            }) if code == "expired_auth_token" => {
-                self.reauthorize().await?;
-                send_json::<S, T>(self, call, body).await
+        const MAX_RATE_RETRIES: u32 = 3;
+        const MAX_BACKOFF_SECS: u64 = 30;
+        let mut reauthed = false;
+        let mut rate_retries = 0u32;
+        loop {
+            match send_json::<S, T>(self, call, body).await {
+                Err(B2Error::B2 {
+                    status: 401,
+                    ref code,
+                    ..
+                }) if code == "expired_auth_token" && !reauthed => {
+                    reauthed = true; // replay-once law: a second 401 propagates
+                    self.reauthorize().await?;
+                }
+                Err(B2Error::B2 {
+                    status: 429 | 503,
+                    retry_after,
+                    ..
+                }) if rate_retries < MAX_RATE_RETRIES => {
+                    rate_retries += 1;
+                    let delay = match retry_after {
+                        Some(secs) => secs.clamp(1, MAX_BACKOFF_SECS),
+                        None => 1u64 << (rate_retries - 1), // 1, 2, 4
+                    };
+                    tokio::time::sleep(Duration::from_secs(delay)).await;
+                }
+                other => return other,
             }
-            other => other,
         }
     }
 
@@ -143,6 +167,14 @@ pub(crate) async fn b2_or_err(res: Response) -> Result<Response, B2Error> {
         return Ok(res);
     }
     let status = res.status().as_u16();
+    // Borrow the headers BEFORE `.text()` consumes the response (custody law).
+    // Retry-After rides 429 (too_many_requests) and 503 (service_unavailable)
+    // bodies as an integer-seconds header.
+    let retry_after = res
+        .headers()
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.trim().parse::<u64>().ok());
     let body = res.text().await?;
     // Harness behavior kept: a non-JSON error body (HTML interstitials, empty
     // bodies behind proxies) still comes back as a B2 error with code
@@ -157,6 +189,7 @@ pub(crate) async fn b2_or_err(res: Response) -> Result<Response, B2Error> {
         status: parsed.status,
         code: parsed.code,
         message: parsed.message,
+        retry_after,
     })
 }
 

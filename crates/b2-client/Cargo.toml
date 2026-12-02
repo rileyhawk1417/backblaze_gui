@@ -17,7 +17,8 @@ hex = "0.4.3"
 percent-encoding = "2.3.2"
 # Only "sync": the session's authorize response lives behind a RwLock so it can
 # refresh itself mid-session. Runtime/features come from the app, not the client.
-tokio = { version = "1.54.1", features = ["sync"] }
+# Rate-limit backoff sleep in post_json (429/503 + Retry-After).
+tokio = { version = "1.54.1", features = ["sync", "time"] }
 
 [dev-dependencies]
 # Examples + tests need a runtime; the crate itself never spawns one.

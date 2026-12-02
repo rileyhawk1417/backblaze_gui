@@ -7,9 +7,15 @@
 //!
 //! One `B2Session` holds credentials, the parsed authorize response (behind a
 //! lock — the only mutable state a session has is refreshing itself), and a
-//! shared HTTP client. Call families live in their own modules:
-//! `files` (upload/list/info), more per slice.
+//! shared HTTP client. Call families live in their own modules: `files`
+//! (upload/list/info/delete/hide/copy), `downloads` (third-host GET and
+//! download authorization), `buckets` (admin set, capability-gated upstream).
+//!
+//! Slice-3 policies: 401 → replay-once re-auth; 429/503 → bounded
+//! `Retry-After` backoff.
 
+pub mod buckets;
+pub mod downloads;
 pub mod error;
 pub mod files;
 pub mod session;

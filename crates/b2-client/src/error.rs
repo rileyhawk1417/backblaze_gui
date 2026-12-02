@@ -15,10 +15,11 @@ pub(crate) struct B2ApiError {
 /// (T004's hand-rolled `Display`/`Error::source` impls are exactly what the
 /// derive generates — written once the hard way so the macro is legible).
 ///
-/// Trimmed vs. the prototype on purpose: `MissingEnv` and `Io` were app-shell
-/// concerns (this client never reads env or the filesystem), and
-/// `InvalidResponse` triggers on header-parsing calls that don't exist yet
-/// (slice 2+). Variants return when something needs to *handle* them.
+/// `InvalidResponse` returned in slice 3 when the first header-parsing call
+/// (downloads: contract in response headers) needed to *handle* a missing
+/// required header. `retry_after` is a datum, not a new variant: 429/503
+/// responses carry `Retry-After`, and the retry policy in `post_json` needs
+/// it to honor the server's backoff instead of guessing.
 #[derive(Debug, thiserror::Error)]
 pub enum B2Error {
     /// B2 answered with a (well-formed or synthesized) error body.
@@ -27,8 +28,14 @@ pub enum B2Error {
         status: u16,
         code: String,
         message: String,
+        /// Parsed `Retry-After` header (seconds) on 429/503 responses, if sent.
+        retry_after: Option<u64>,
     },
     /// Transport failure: connection, timeout, TLS, or a body that failed to decode.
     #[error("http failure")]
     Http(#[from] reqwest::Error),
+    /// The wire answered but the answer violates the contract (e.g. a
+    /// required `x-bz-*` response header is missing on a download).
+    #[error("malformed response from b2: {what}")]
+    InvalidResponse { what: &'static str },
 }

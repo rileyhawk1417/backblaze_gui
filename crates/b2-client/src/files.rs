@@ -20,7 +20,8 @@ use sha1::{Digest, Sha1};
 use crate::error::B2Error;
 use crate::session::B2Session;
 use crate::types::files::{
-    FileInfo, GetFileInfoRequest, GetUploadUrlResponse, ListFileNamesRequest,
+    CopyFileRequest, DeleteFileVersionRequest, DeleteFileVersionResponse, FileInfo,
+    GetFileInfoRequest, GetUploadUrlResponse, HideFileRequest, ListFileNamesRequest,
     ListFileNamesResponse, ListFileVersionsRequest, ListFileVersionsResponse, ListFilesParams,
 };
 
@@ -110,6 +111,46 @@ impl B2Session {
         };
         self.post_json("b2_list_file_versions", &body).await
     }
+
+    /// `b2_delete_file_version` — removes ONE version (id = version).
+    /// Deleting a name entirely = delete every version, hide markers included.
+    pub async fn delete_file_version(
+        &self,
+        file_id: &str,
+        file_name: &str,
+    ) -> Result<DeleteFileVersionResponse, B2Error> {
+        let body = DeleteFileVersionRequest {
+            file_id: file_id.to_owned(),
+            file_name: file_name.to_owned(),
+        };
+        self.post_json("b2_delete_file_version", &body).await
+    }
+
+    /// `b2_hide_file` — soft-delete: creates a `hide` marker version that
+    /// masks the name. The marker itself is a FileInfo-shaped receipt (with
+    /// `action: "hide"` and its OWN fileId) and is deletable like any version.
+    pub async fn hide_file(&self, bucket_id: &str, file_name: &str) -> Result<FileInfo, B2Error> {
+        let body = HideFileRequest {
+            bucket_id: bucket_id.to_owned(),
+            file_name: file_name.to_owned(),
+        };
+        self.post_json("b2_hide_file", &body).await
+    }
+
+    /// `b2_copy_file` — server-side copy by source fileId into the SAME
+    /// bucket under `file_name`. Returns the copy's own FileInfo. (The
+    /// metadataDirective / range variants are deferred — grow-then-split.)
+    pub async fn copy_file(
+        &self,
+        source_file_id: &str,
+        file_name: &str,
+    ) -> Result<FileInfo, B2Error> {
+        let body = CopyFileRequest {
+            source_file_id: source_file_id.to_owned(),
+            file_name: file_name.to_owned(),
+        };
+        self.post_json("b2_copy_file", &body).await
+    }
 }
 
 /// SHA1 as lowercase hex — the exact wire form B2 expects in
@@ -121,6 +162,7 @@ pub(crate) fn content_sha1_hex(data: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::download::GetDownloadAuthorizationResponse;
     use crate::types::files::{
         FileInfo, GetUploadUrlResponse, ListFileNamesResponse, ListFileVersionsResponse,
     };
@@ -149,10 +191,19 @@ mod tests {
         let info: FileInfo = serde_json::from_str(json).expect("file info shape must decode");
         assert_eq!(info.file_name, "t007 slice2 smoke é.txt");
         assert_eq!(info.upload_timestamp, 1_700_000_000_001); // ms-epoch u64
-        assert!(info.file_retention.is_client_authorized_to_read); // nested wrapper
-        assert!(info.file_retention.value.is_none());
+        assert!(
+            info.file_retention
+                .as_ref()
+                .expect("retention present")
+                .is_client_authorized_to_read
+        ); // nested wrapper
+        assert!(info.file_retention.as_ref().unwrap().value.is_none());
         assert_eq!(
-            info.server_side_encryption.mode.as_deref(),
+            info.server_side_encryption
+                .as_ref()
+                .expect("sse present")
+                .mode
+                .as_deref(),
             Some("SSE-B2") // default arrives explicitly (M2 fact)
         );
         assert!(info.content_md5.is_none());
@@ -206,6 +257,62 @@ mod tests {
         let res: ListFileVersionsResponse = serde_json::from_str(json).expect("versions shape");
         assert_eq!(res.next_file_name.as_deref(), Some("zz.txt"));
         assert_eq!(res.next_file_id.as_deref(), Some("4_next"));
+    }
+
+    #[test]
+    fn delete_file_version_shape_decodes() {
+        let json = r#"{ "fileId": "4_zid", "fileName": "gone.txt" }"#;
+        let res: DeleteFileVersionResponse = serde_json::from_str(json).expect("delete shape");
+        assert_eq!(res.file_name, "gone.txt");
+    }
+
+    /// RAW hide receipt (live capture, slice 3) carries NO retention / hold /
+    /// sse objects — the Option trio absorbs receipts as-is while upload and
+    /// get_file_info keep decoding the populated values.
+    #[test]
+    fn hide_receipt_minimal_shape_decodes() {
+        let json = r#"{
+            "accountId": "a", "bucketId": "b", "fileId": "4_x",
+            "fileName": "n.txt", "contentLength": 0, "contentMd5": "YndD6w==",
+            "contentSha1": "0000000000000000000000000000000000000000",
+            "contentType": "none", "fileInfo": {}, "action": "hide",
+            "uploadTimestamp": 1700000000000 }"#;
+        let info: FileInfo = serde_json::from_str(json).expect("raw hide receipt must decode");
+        assert_eq!(info.action.as_deref(), Some("hide"));
+        assert!(info.file_retention.is_none());
+        assert!(info.legal_hold.is_none());
+        assert!(info.server_side_encryption.is_none());
+    }
+
+    /// get_download_authorization is EXACTLY three fields live — no
+    /// expirationTimestamp (raw capture, slice 3).
+    #[test]
+    fn download_authorization_shape_decodes() {
+        let json = r#"{ "authorizationToken": "t", "bucketId": "b", "fileNamePrefix": "p/" }"#;
+        let res: GetDownloadAuthorizationResponse =
+            serde_json::from_str(json).expect("dl-auth shape");
+        assert_eq!(res.file_name_prefix, "p/");
+    }
+
+    /// hide/copy receipts are FileInfo-shaped on the wire — the consolidation
+    /// law says one wire object = one type, so no alias structs exist.
+    #[test]
+    fn hide_and_copy_receipts_decode_as_file_info() {
+        for action in ["hide", "copy"] {
+            let json = format!(
+                r#"{{ "accountId": "a", "bucketId": "b", "fileId": "4_x",
+                     "fileName": "n.txt", "contentLength": 5, "contentSha1": "abc",
+                     "contentType": "text/plain", "fileInfo": {{}},
+                     "action": "{action}", "uploadTimestamp": 1700000000000,
+                     "fileRetention": {{ "isClientAuthorizedToRead": true, "value": null }},
+                     "legalHold": {{ "isClientAuthorizedToRead": true, "value": null }},
+                     "serverSideEncryption": {{ "algorithm": null, "mode": null }} }}"#,
+                action = action
+            );
+            let info: FileInfo = serde_json::from_str(&json)
+                .unwrap_or_else(|e| panic!("{action} receipt must decode as FileInfo: {e}"));
+            assert_eq!(info.action.as_deref(), Some(action));
+        }
     }
 
     /// Known SHA1 vector — the exact bytes → hex the wire expects.

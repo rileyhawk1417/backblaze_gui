@@ -67,9 +67,15 @@ pub struct FileInfo {
     pub content_sha1: String,
     pub content_type: String,
     pub file_info: BTreeMap<String, String>,
-    pub file_retention: FileRetention,
-    pub legal_hold: LegalHoldValue,
-    pub server_side_encryption: ServerSideEncryptionValue,
+    /// Slice-3 live fact: the b2_hide_file receipt omits these three (raw
+    /// capture keys: accountId, action, bucketId, contentLength, contentMd5,
+    /// contentSha1, contentType, fileId, fileInfo, fileName, uploadTimestamp)
+    /// while upload/get_file_info receipts always carry them. Option = "may
+    /// be absent on receipts"; when present, the required-bool law inside the
+    /// nested structs still fires loudly on flat wire shapes.
+    pub file_retention: Option<FileRetention>,
+    pub legal_hold: Option<LegalHoldValue>,
+    pub server_side_encryption: Option<ServerSideEncryptionValue>,
     pub upload_timestamp: u64,
     pub content_md5: Option<String>,
 }
@@ -147,3 +153,37 @@ pub(crate) struct ListFileVersionsRequest {
 pub(crate) struct GetFileInfoRequest {
     pub file_id: String,
 }
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct DeleteFileVersionRequest {
+    pub file_id: String,
+    pub file_name: String,
+}
+
+/// `b2_delete_file_version` removes ONE version (the id is the version), so
+/// removing a name entirely means deleting every version of it — hide markers
+/// included.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct DeleteFileVersionResponse {
+    pub file_id: String,
+    pub file_name: String,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct HideFileRequest {
+    pub bucket_id: String,
+    pub file_name: String,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CopyFileRequest {
+    pub source_file_id: String,
+    pub file_name: String,
+}
+// Note: copy_file also accepts metadataDirective / contentType / fileInfo /
+// sourceRange (partial copy) — deferred to the polish slice that first needs
+// them (grow-then-split).
