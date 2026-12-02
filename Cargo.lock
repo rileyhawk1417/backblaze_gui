@@ -66,6 +66,7 @@ version = "0.1.0"
 dependencies = [
  "b2-client",
  "hex",
+ "serde_json",
  "sha1",
  "tokio",
 ]

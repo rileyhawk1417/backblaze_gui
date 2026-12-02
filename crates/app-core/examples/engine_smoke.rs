@@ -11,8 +11,8 @@ use sha1::{Digest, Sha1};
 
 use app_core::ConnectionError;
 use app_core::engine::{
-    BudgetConfig, Budgets, EngineHandle, JobSpec, OpFuture, OpReceipt, ProgressReporter,
-    RetryPolicy, TransferEvent, TransferOp, TransferOpExecutor,
+    BudgetConfig, Budgets, EngineHandle, JobSpec, OpFuture, OpReceipt, PayloadSource,
+    ProgressReporter, RetryPolicy, TransferEvent, TransferOp, TransferOpExecutor,
 };
 
 /// Minimal fake transport: simulates a 40 ms upload per op so the run has
@@ -65,7 +65,7 @@ async fn main() {
                 bucket_id: "smoke-bucket".into(),
                 file_name: format!("conn{conn}-part{part}.bin"),
                 content_type: "application/octet-stream".into(),
-                payload: Arc::new(payload),
+                source: PayloadSource::Memory(Arc::new(payload)),
                 expected_sha1: None, // engine verifies against the payload
             };
             jobs.push((conn, engine.enqueue(spec)));

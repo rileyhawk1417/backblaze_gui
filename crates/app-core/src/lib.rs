@@ -8,9 +8,31 @@
 pub mod capabilities;
 pub mod connection;
 pub mod engine;
+pub mod transport;
 
 pub use capabilities::AppCapabilities;
 pub use connection::{
     Connection, ConnectionError, ConnectionProfile, DownloadPayload, FileListing,
 };
-pub use engine::{EngineHandle, JobSpec, RetryPolicy, TransferOpExecutor};
+pub use engine::{EngineHandle, JobSpec, PayloadSource, RetryPolicy, TransferOpExecutor};
+pub use transport::{Connections, TransportExecutor};
+
+/// Test-only helpers (cfg'd out of release builds). `auth_shell` decodes a
+/// minimal authorize shape (same pattern as b2-client's mock tests) —
+/// sessions built from it never make wire calls in tests.
+#[cfg(test)]
+pub(crate) mod test_support {
+    use b2_client::types::auth::AuthAccount;
+
+    pub fn auth_shell() -> AuthAccount {
+        serde_json::from_str(
+            r#"{"accountId":"acc-shell","authorizationToken":"shell-token",
+                "applicationKeyExpirationTimestamp":null,
+                "apiInfo":{"storageApi":{"apiUrl":"https://api.example.test",
+                "downloadUrl":"https://dl.example.test","s3ApiUrl":"https://s3.example.test",
+                "absoluteMinimumPartSize":5000000,"recommendedPartSize":100000000,
+                "allowed":{"capabilities":["listKeys"],"buckets":[],"namePrefix":null}}}}"#,
+        )
+        .expect("auth shell shape decodes")
+    }
+}

@@ -26,7 +26,7 @@ use crate::ConnectionError;
 use super::budget::{BudgetPermit, Budgets};
 use super::events::{EventBus, TransferEvent};
 use super::executor::{OpReceipt, ProgressReporter, TransferOp, TransferOpExecutor};
-use super::job::{JobId, JobOutcome, JobSnapshot, JobSpec, JobState};
+use super::job::{JobId, JobOutcome, JobSnapshot, JobSpec, JobState, PayloadSource};
 use super::retry::RetryPolicy;
 
 /// Cheap shared control surface. State reads (`snapshot`, `subscribe`, …)
@@ -417,6 +417,16 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
             Gate::Quit => return,
         }
 
+        let (op, prepared_sha1) = match load_op(&spec).await {
+            Ok(op) => op,
+            Err(err) => {
+                // Prep failures (unreadable source) never reach the wire —
+                // no attempt is counted: attempts == executor calls.
+                settle_failed(&inner, job_id, error_text(&err));
+                return;
+            }
+        };
+
         {
             let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
             if let Some(record) = jobs.get_mut(&job_id) {
@@ -424,7 +434,6 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
             }
         }
 
-        let op = to_op(&spec);
         let reporter = progress_reporter(&inner, job_id);
         let executor = Arc::clone(&inner.executor);
 
@@ -449,8 +458,27 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                     Gate::Quit => return,
                     Gate::Proceed => {}
                 }
-                if let Err(failure) = verify_integrity(&spec, &receipt) {
+                if let Err(failure) = verify_integrity(&spec, &receipt, prepared_sha1.as_deref()) {
                     settle_failed(&inner, job_id, failure);
+                    return;
+                }
+                // Persist AFTER integrity passes — corrupt bytes never reach
+                // the destination. A failed write fails loud (local storage
+                // is not a wire problem and is not retried).
+                if let (
+                    JobSpec::Download {
+                        destination: Some(path),
+                        ..
+                    },
+                    OpReceipt::Downloaded { payload, .. },
+                ) = (&spec, &receipt)
+                    && let Err(e) = tokio::fs::write(path, payload.as_slice()).await
+                {
+                    settle_failed(
+                        &inner,
+                        job_id,
+                        format!("persisting download to {path:?}: {e}"),
+                    );
                     return;
                 }
                 record_progress(&inner, job_id, receipt.bytes_done());
@@ -487,32 +515,61 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
     }
 }
 
-fn to_op(spec: &JobSpec) -> TransferOp {
+/// Prep an op from a spec. Disk IO happens HERE — the engine's job (b2-client
+/// never touches the filesystem): file-backed uploads are read at attempt
+/// time so retries send the file as it exists NOW. Errors are non-retryable
+/// app-side facts (missing/unreadable file) dressed as `InvalidResponse`,
+/// which the retry taxonomy maps to fail-loud-after-this-attempt.
+///
+/// For uploads the SECOND value is the sha1 of the prepared payload — the
+/// integrity baseline for the bytes actually handed over. `expected_sha1`
+/// (spec-level) wins when present; this is the fallback for file sources.
+async fn load_op(spec: &JobSpec) -> Result<(TransferOp, Option<String>), ConnectionError> {
     match spec {
         JobSpec::Upload {
             connection_id,
             bucket_id,
             file_name,
             content_type,
-            payload,
+            source,
             ..
-        } => TransferOp::UploadSmall {
-            connection_id: *connection_id,
-            bucket_id: bucket_id.clone(),
-            file_name: file_name.clone(),
-            content_type: content_type.clone(),
-            payload: Arc::clone(payload),
-        },
+        } => {
+            let payload = match source {
+                PayloadSource::Memory(bytes) => Arc::clone(bytes),
+                PayloadSource::File(path) => {
+                    let bytes = tokio::fs::read(path).await.map_err(|e| {
+                        ConnectionError::InvalidResponse {
+                            what: format!("reading upload source {path:?}: {e}"),
+                        }
+                    })?;
+                    Arc::new(bytes)
+                }
+            };
+            let prepared_sha1 = sha1_hex(&payload);
+            Ok((
+                TransferOp::UploadSmall {
+                    connection_id: *connection_id,
+                    bucket_id: bucket_id.clone(),
+                    file_name: file_name.clone(),
+                    content_type: content_type.clone(),
+                    payload,
+                },
+                Some(prepared_sha1),
+            ))
+        }
         JobSpec::Download {
             connection_id,
             file_id,
             file_name,
             ..
-        } => TransferOp::DownloadFile {
-            connection_id: *connection_id,
-            file_id: file_id.clone(),
-            file_name: file_name.clone(),
-        },
+        } => Ok((
+            TransferOp::DownloadFile {
+                connection_id: *connection_id,
+                file_id: file_id.clone(),
+                file_name: file_name.clone(),
+            },
+            None,
+        )),
     }
 }
 
@@ -637,20 +694,31 @@ fn sha1_hex(data: &[u8]) -> String {
 
 /// T004 integrity law: verify on completion, fail loud — never accept a
 /// receipt whose digest disagrees with the bytes we hold.
-fn verify_integrity(spec: &JobSpec, receipt: &OpReceipt) -> Result<(), String> {
+fn verify_integrity(
+    spec: &JobSpec,
+    receipt: &OpReceipt,
+    prepared_sha1: Option<&str>,
+) -> Result<(), String> {
     match (spec, receipt) {
         (
             JobSpec::Upload {
-                payload,
                 expected_sha1,
+                file_name,
                 ..
             },
             OpReceipt::Uploaded {
                 sha1: receipt_sha1, ..
             },
         ) => {
-            let from_payload = sha1_hex(payload);
-            let expected = expected_sha1.clone().unwrap_or(from_payload);
+            // expected_sha1 is the caller's claim; prepared_sha1 is the
+            // engine's own digest of the bytes it actually sent. Either
+            // order — the acknowledged sha1 must match the sent bytes.
+            let expected = expected_sha1
+                .clone()
+                .or_else(|| prepared_sha1.map(str::to_owned))
+                .ok_or_else(|| {
+                    format!("integrity: upload {file_name} has no sha1 baseline (no expected, none prepared)")
+                })?;
             if receipt_sha1 != &expected {
                 return Err(format!(
                     "integrity: upload receipt sha1 {receipt_sha1} != expected {expected}"

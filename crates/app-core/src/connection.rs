@@ -19,6 +19,7 @@
 //! `u64` stays `u64` → Dart `BigInt`; no truncation). Raw b2-client types
 //! are app-core-internal; the bridge maps them.
 
+use std::sync::Arc;
 use std::sync::OnceLock;
 
 use b2_client::error::B2Error;
@@ -112,18 +113,31 @@ pub struct DownloadPayload {
 
 /// One live B2 connection. `Clone` is deliberately absent — copying a
 /// connection would hand out key-bearing session state; the bridge owns one
-/// handle per connection.
+/// handle per connection. The session IS shared (`session()` gives an
+/// `Arc<B2Session>`) so engine jobs (T010 slice-2 transport) and the shell's
+/// synchronous path ride the same session — re-auth lands once, for both.
 pub struct Connection {
-    session: B2Session,
+    session: Arc<B2Session>,
 }
 
 impl Connection {
+    /// Shared handle onto the live session (see struct doc): register it
+    /// with a [`crate::transport::Connections`] under the engine's
+    /// connection id and transport ops resolve to this live session.
+    /// Deliberately does not expose credentials — key handling stays inside
+    /// the session.
+    pub fn session(&self) -> Arc<B2Session> {
+        Arc::clone(&self.session)
+    }
+
     /// `b2_authorize_account` behind a synchronous block; every later call
     /// reuses the session (and its auto-reauth per slice-3 policy).
     pub fn connect(key_id: &str, app_key: &str) -> Result<Self, ConnectionError> {
-        let session = runtime()
-            .block_on(B2Session::authorize(key_id, app_key))
-            .map_err(ConnectionError::from)?;
+        let session = Arc::new(
+            runtime()
+                .block_on(B2Session::authorize(key_id, app_key))
+                .map_err(ConnectionError::from)?,
+        );
         Ok(Self { session })
     }
 

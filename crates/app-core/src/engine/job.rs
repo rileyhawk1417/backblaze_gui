@@ -18,8 +18,32 @@ pub enum JobKind {
     Download,
 }
 
-/// What a job does. In-memory payloads for slice 1 (documented deferral:
-/// disk streaming lands with the real executor in slice 2).
+/// Where an upload's bytes come from. Disk IO is the ENGINE's job (law:
+/// b2-client never touches the filesystem — payloads arrive/leave as
+/// bytes); the engine reads files at op-prep time and fails loud on IO
+/// errors (non-retryable — a missing file will not fix itself).
+#[derive(Debug, Clone)]
+pub enum PayloadSource {
+    /// Bytes already in memory (tests, small buffers).
+    Memory(std::sync::Arc<Vec<u8>>),
+    /// Bytes read from disk. Re-read per attempt on purpose: a retry sends
+    /// the file as it exists NOW, not as it existed when the job was made.
+    File(std::path::PathBuf),
+}
+
+impl PayloadSource {
+    /// Best-effort size for display data (snapshot `bytes_total`); 0 when
+    /// the file does not exist (yet) — the op will fail loud when read.
+    pub fn approx_bytes(&self) -> u64 {
+        match self {
+            PayloadSource::Memory(bytes) => bytes.len() as u64,
+            PayloadSource::File(path) => std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
+        }
+    }
+}
+
+/// What a job does. Slice 2: uploads from memory or disk; downloads land in
+/// memory and optionally persist to disk after integrity verification.
 #[derive(Debug, Clone)]
 pub enum JobSpec {
     Upload {
@@ -27,7 +51,7 @@ pub enum JobSpec {
         bucket_id: String,
         file_name: String,
         content_type: String,
-        payload: std::sync::Arc<Vec<u8>>,
+        source: PayloadSource,
         /// Server-acknowledged sha1 must equal sha1(payload) — engine-side
         /// integrity law (T004 verdict): verify on completion, fail loud.
         expected_sha1: Option<String>,
@@ -38,6 +62,9 @@ pub enum JobSpec {
         file_name: String,
         /// Listing-provided sha1 — compared against the received payload.
         expected_sha1: String,
+        /// Persist the verified body to disk after integrity passes
+        /// (`None` = memory only — the bytes stay in the receipt).
+        destination: Option<std::path::PathBuf>,
     },
 }
 
@@ -65,7 +92,7 @@ impl JobSpec {
 
     pub fn bytes_total(&self) -> u64 {
         match self {
-            JobSpec::Upload { payload, .. } => payload.len() as u64,
+            JobSpec::Upload { source, .. } => source.approx_bytes(),
             JobSpec::Download { .. } => 0, // unknown until the receipt reports
         }
     }

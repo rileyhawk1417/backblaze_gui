@@ -1,6 +1,6 @@
 # T010 — Transfer engine core (jobs, concurrency budgets, events, retry)
 
-- **Status:** `in-progress` — slice 1 **complete (test suite green, gates green), 2026-12-02**; slice 2 (real transport) next. Slicing below decided at start-up.
+- **Status:** `in-progress` — slice 1 complete; **slice 2 complete (real transport, disk payloads, live-verified), 2026-12-02**; slice 3 (multipart) next.
 
 ## Slices
 
@@ -21,7 +21,17 @@
   - **Permit capacity persists after ops finish** (semaphore add/acquire/drop balance) — resumed ops can complete between polls; engine tests prove progress by started-count (`wait_started`), not exact running snapshots.
   - Test-suite gotcha recorded: `wait_state` is async — every call needs `.await`; a dropped future silently no-ops and the test "passes" only when state settled synchronously.
 
-**Deliberate deferrals:** disk streaming (slice 2), multipart checkpoints (slice 3), DB persistence (slice 4), no auto-requeue of failed JOBS in slice 1 (op-level retry covers the task-law "failed ops re-queue"; job-level requeue lands an explicit API with T011 resume).
+**Completed slice 2 — real transport + disk payloads — 2026-12-02:**
+- New `crates/app-core/src/transport.rs` + `Connection::session()` (shared `Arc<B2Session>`): engine jobs and the shell's synchronous path ride ONE session (re-auth lands once for both); facade/registry wiring is the T012-slice-2 route: `connections.register(id, connection.session())`.
+- `Connections` registry: `register`/`unregister`/`session` (std-`RwLock` over `ConnectionId → Arc<B2Session>`); unregister has snapshot semantics — in-flight ops keep the cloned session, NEW ops fail loud as unregistered.
+- **TransportExecutor** (`transport.rs` — the ONE app-core place that imports b2-client; the engine module itself stays clean): op mapping `UploadSmall` → `get_upload_url` + `upload_file` (fresh token per call, reuse stays slice-3 client policy) → `OpReceipt::Uploaded{file_id, sha1, bytes}`; `DownloadFile` → `download_file_by_id` → `OpReceipt::Downloaded{payload, sha1}`; `CancelUpload` → fail-loud `InvalidResponse` (small uploads have no server-side cancel; `b2_cancel_large_file` is slice-3); re-auth/rate-retry stay INSIDE the session — executor adds none. Payload handed over by value at the last moment (`Arc::try_unwrap`, clone fallback) — zero-copy `Bytes` body is a b2-client change, not an engine one.
+- **Disk payloads** (`PayloadSource::Memory`/`File` + optional `destination` in download specs): the ENGINE does all disk IO (b2-client never touches the filesystem). File-backed uploads are read at attempt time in `load_op` — retries send the file as it exists NOW; downloads persist AFTER integrity passes (corrupt bytes never land). Prep/write failures (missing file, EISDIR) are non-retryable: `attempts == executor calls` always (a prep failure counts zero and fires no `RetryScheduled`).
+- **Integrity baseline survives disk sources**: `load_op` returns the sha1 of the prepared payload (engine-digested bytes actually sent); `verify_integrity` uses `expected_sha1.or(prepared_sha1)` — the server-acknowledged digest must equal the sent bytes for ALL sources (T004 law, no memory-payload special case).
+- **Test law changes**: 35 lib tests green — new `upload_from_disk_source_sends_the_files_bytes` (fake captures payloads), `download_persists_verified_body_to_destination` (exact body lands on disk), `upload_missing_disk_source_fails_loud_never_retried` (zero attempts, zero RetryScheduled), `download_disk_write_failure_fails_loud_never_retried` (destination=EISDIR), transport-registry `register_unregister_resolve`.
+- **Live evidence**: `cargo run -p app-core --example transport_live` — 256 KiB deterministic file: disk-uploaded (Done, 262144/262144), listed in bucket (server sha1 == locally-computed digest), downloaded to disk, `sha1(landed) == sha1(source)` exact; pre/post sweeps clean under the `t010-live-` prefix.
+- **Gates**: clippy 0 warnings; fmt clean; workspace build green; b2-client 43 / bridge 8 untouched-green (app-core dev-deps: +`serde_json`).
+
+**Deliberate deferrals:** multipart checkpoints (slice 3), DB persistence (slice 4), no auto-requeue of failed JOBS in slice 1 (op-level retry covers the task-law "failed ops re-queue"; job-level requeue lands an explicit API with T011 resume). Per-chunk mid-op progress (reqwest stream bodies) is a later refinement — slice-2 receipts report whole-op byte counts.
 - **Milestone:** M2 ([index.md](../index.md))
 - **Depends on:** [T007](T007-client-auth-session-core-calls.md), [T008](T008-client-multipart-large-files.md) — engine drives the client; multipart state feeds resume
 
@@ -44,6 +54,7 @@ The "critical component" (plan §9): a concurrent transfer engine in `app-core` 
 - [x] Engine runs headless in a plain Rust binary with no Flutter/UI involvement (the D2 property, desktop-proven) — `cargo run -p app-core --example engine_smoke` → "OK — 6/6 completed, headless, no UI"
 - [x] Pause/cancel/retry behaviors verified by tests; Retry-After respected (fixture-based) — `pause_while_op_running_then_resume_completes`, `cancel_before_start_runs_zero_ops`, `cancel_while_op_running_settles_cancelled_after_checkpoint`, `pause_before_start_never_runs_an_op`, `retry_honors_retry_after_then_succeeds` (429 + Retry-After header), `retry_exhaustion_fails_after_max_attempts`, `fatal_400_fails_loud_after_single_attempt`, `exponential_backoff_is_monotone_then_capped` — green
 - [x] Integrity check fails loudly on a corrupted transfer (forced test) — `integrity_mismatch_fails_loud`, `integrity_upload_mismatch_fails_loud` — green. Slice-1 remaining: [T011 resume needs engine hook-ups] + slices 2–4.
-- [ ] (slice 2+) Real-transport executor over `B2Session`, disk payloads, live integrity
+- [x] (slice 2) Real-transport executor over `B2Session`, disk payloads, live integrity — `transport.rs` + 4 disk-law tests + transport `register_unregister_resolve`; live: `examples/transport_live.rs` disk→B2→disk sha1-exact
+- [ ] (slice 3) Multipart flow + per-part checkpoints + `b2_cancel_large_file`
 - [ ] (slice 4) History → T006 DB
 

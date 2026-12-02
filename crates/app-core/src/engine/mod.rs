@@ -27,5 +27,7 @@ pub use budget::{BudgetConfig, BudgetPermit, Budgets};
 pub use core::EngineHandle;
 pub use events::{EventBus, TransferEvent};
 pub use executor::{OpFuture, OpReceipt, ProgressReporter, TransferOp, TransferOpExecutor};
-pub use job::{ConnectionId, JobId, JobKind, JobOutcome, JobSnapshot, JobSpec, JobState};
+pub use job::{
+    ConnectionId, JobId, JobKind, JobOutcome, JobSnapshot, JobSpec, JobState, PayloadSource,
+};
 pub use retry::RetryPolicy;

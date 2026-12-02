@@ -15,8 +15,8 @@ use tokio::sync::Semaphore;
 use crate::ConnectionError;
 use crate::engine::{BudgetConfig, Budgets};
 use crate::engine::{
-    EngineHandle, JobSpec, OpFuture, OpReceipt, ProgressReporter, RetryPolicy, TransferEvent,
-    TransferOp, TransferOpExecutor,
+    EngineHandle, JobSpec, OpFuture, OpReceipt, PayloadSource, ProgressReporter, RetryPolicy,
+    TransferEvent, TransferOp, TransferOpExecutor,
 };
 
 const DOWNLOAD_BODY: &[u8] = b"engine-fake-download-body";
@@ -33,7 +33,7 @@ fn upload_spec(connection: u64, name: &str, payload: &[u8]) -> JobSpec {
         bucket_id: "bucket".into(),
         file_name: name.into(),
         content_type: "application/octet-stream".into(),
-        payload: Arc::new(payload.to_vec()),
+        source: PayloadSource::Memory(Arc::new(payload.to_vec())),
         expected_sha1: Some(sha1_hex(payload)),
     }
 }
@@ -44,6 +44,7 @@ fn download_spec(connection: u64, name: &str, expected_sha1: String) -> JobSpec 
         file_id: format!("4_{name}"),
         file_name: name.into(),
         expected_sha1,
+        destination: None,
     }
 }
 
@@ -58,6 +59,9 @@ struct Fake {
 /// list → success. Success receipts are built from the op (sha1 correct).
 struct FakeShared {
     gate: Semaphore,
+    /// Payloads the fake was handed, in arrival order — disk-source tests
+    /// assert the engine reads and sends the file's bytes.
+    payloads: Mutex<Vec<Arc<Vec<u8>>>>,
     plans: Mutex<Vec<ConnectionError>>,
     started: Mutex<Vec<(u64, String)>>,
     calls: AtomicU32,
@@ -69,6 +73,7 @@ impl Fake {
         Fake {
             shared: Arc::new(FakeShared {
                 gate: Semaphore::new(0),
+                payloads: Mutex::new(Vec::new()),
                 plans: Mutex::new(plans),
                 started: Mutex::new(Vec::new()),
                 calls: AtomicU32::new(0),
@@ -142,10 +147,17 @@ impl TransferOpExecutor for Fake {
                     file_name,
                     payload,
                     ..
-                } => (
-                    *connection_id,
-                    format!("upload:{file_name}:{}", payload.len()),
-                ),
+                } => {
+                    shared
+                        .payloads
+                        .lock()
+                        .expect("fake: payloads")
+                        .push(Arc::clone(payload));
+                    (
+                        *connection_id,
+                        format!("upload:{file_name}:{}", payload.len()),
+                    )
+                }
                 TransferOp::DownloadFile {
                     connection_id,
                     file_name,
@@ -663,7 +675,7 @@ async fn integrity_upload_mismatch_fails_loud() {
         bucket_id: "bucket".into(),
         file_name: "wrong-digest".into(),
         content_type: "text/plain".into(),
-        payload: Arc::new(b"bytes".to_vec()),
+        source: PayloadSource::Memory(Arc::new(b"bytes".to_vec())),
         expected_sha1: Some("d3adbeefd3adbeefd3adbeefd3adbeefd3adbeef".into()),
     };
     let id = engine.enqueue(spec);
@@ -755,4 +767,153 @@ async fn control_apis_reject_illegal_requests() {
     assert!(!engine.cancel(id), "cancel on Done");
     assert!(!engine.requeue(id), "requeue on Done");
     assert!(!engine.resume(id), "resume on non-Paused");
+}
+
+// --------------------------------------------------------------------------
+// Disk payload laws (slice 2): the engine does the disk IO — b2-client never
+// touches the filesystem. Prep/write failures are non-retryable.
+// --------------------------------------------------------------------------
+
+fn tmp_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("t010-{}-{}", tag, std::process::id()));
+    std::fs::create_dir_all(&dir).expect("tmp dir created");
+    dir
+}
+
+#[tokio::test]
+async fn upload_from_disk_source_sends_the_files_bytes() {
+    let dir = tmp_dir("up-src");
+    let path = dir.join("source.bin");
+    let content = b"disk-source-bytes-0123456789";
+    std::fs::write(&path, content).expect("source file written");
+
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(2, 1), no_retry(), 256);
+    fake.release(1);
+
+    let spec = JobSpec::Upload {
+        connection_id: 1,
+        bucket_id: "bucket".into(),
+        file_name: "from-disk.bin".into(),
+        content_type: "application/octet-stream".into(),
+        source: PayloadSource::File(path.clone()),
+        expected_sha1: Some(sha1_hex(content)),
+    };
+    let id = engine.enqueue(spec);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+
+    let captured = fake.shared.payloads.lock().expect("fake: payloads");
+    assert_eq!(captured.len(), 1, "exactly one op ran");
+    assert_eq!(
+        captured.first().expect("one payload").as_ref(),
+        content,
+        "the executor received the file's bytes verbatim"
+    );
+
+    std::fs::remove_dir_all(&dir).expect("tmp cleaned");
+}
+
+#[tokio::test]
+async fn download_persists_verified_body_to_destination() {
+    let dir = tmp_dir("dl-dst");
+    let destination = dir.join("landed.bin");
+
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(2, 1), no_retry(), 256);
+    fake.release(1); // open the gate: exactly one op, exactly once
+
+    let spec = JobSpec::Download {
+        connection_id: 1,
+        file_id: "4_dl_dst".into(),
+        file_name: "dl-dst.bin".into(),
+        expected_sha1: sha1_hex(DOWNLOAD_BODY).to_string(),
+        destination: Some(destination.clone()),
+    };
+    let id = engine.enqueue(spec);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+
+    let landed = std::fs::read(&destination).expect("destination written");
+    assert_eq!(
+        landed.as_slice(),
+        DOWNLOAD_BODY,
+        "the verified body exactly lands on disk"
+    );
+
+    std::fs::remove_dir_all(&dir).expect("tmp cleaned");
+}
+
+#[tokio::test]
+async fn upload_missing_disk_source_fails_loud_never_retried() {
+    let mut rx;
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(2, 1), no_retry(), 256);
+    let (_, rx_) = engine.subscribe();
+    rx = rx_;
+
+    let spec = JobSpec::Upload {
+        connection_id: 1,
+        bucket_id: "bucket".into(),
+        file_name: "ghost.bin".into(),
+        content_type: "application/octet-stream".into(),
+        source: PayloadSource::File("/nonexistent/t010-ghost.bin".into()),
+        expected_sha1: None,
+    };
+    let id = engine.enqueue(spec);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Failed);
+    assert!(
+        matches!(
+            snap.outcome,
+            Some(crate::engine::JobOutcome::Failed(ref e)) if e.contains("reading upload source")
+        ),
+        "names the unreadable source: {:?}",
+        snap.outcome
+    );
+    assert_eq!(snap.attempts, 0, "prep failure never reached the executor");
+    assert_eq!(fake.shared.calls.load(Ordering::SeqCst), 0);
+
+    // Non-retryable: no RetryScheduled event exists for this job.
+    let events = drain(&mut rx);
+    assert!(
+        !events.iter().any(|e| matches!(
+            &**e,
+            TransferEvent::RetryScheduled { job_id, .. } if *job_id == id
+        )),
+        "a missing file never fixes itself — no retry scheduled"
+    );
+    drop(rx);
+}
+
+#[tokio::test]
+async fn download_disk_write_failure_fails_loud_never_retried() {
+    // Destination is a DIRECTORY — the write fails deterministically (EISDIR).
+    let dir = tmp_dir("dl-bad-dst");
+
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(2, 1), no_retry(), 256);
+    fake.release(1);
+
+    let spec = JobSpec::Download {
+        connection_id: 1,
+        file_id: "4_dl_bad".into(),
+        file_name: "dl-bad.bin".into(),
+        expected_sha1: sha1_hex(DOWNLOAD_BODY).to_string(),
+        destination: Some(dir.clone()),
+    };
+    let id = engine.enqueue(spec);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Failed);
+    assert!(
+        matches!(
+            snap.outcome,
+            Some(crate::engine::JobOutcome::Failed(ref e)) if e.contains("persisting download")
+        ),
+        "names the failing destination: {:?}",
+        snap.outcome
+    );
+    assert_eq!(snap.attempts, 1, "the op DID run — wire succeeded");
+
+    std::fs::remove_dir_all(&dir).expect("tmp cleaned");
 }
