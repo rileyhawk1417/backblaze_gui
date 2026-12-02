@@ -36,11 +36,14 @@ pub struct ServerSideEncryptionValue {
     pub mode: Option<String>,
 }
 
-#[derive(Deserialize, Debug, Clone)]
+#[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct FileRetention {
     pub is_client_authorized_to_read: bool,
-    pub value: FileRetentionValue,
+    /// Live (2026-11-29, slice-2 gate): an AUTHORIZED key gets a present-but-empty
+    /// object {mode: null, retainUntilTimestamp: null}, NOT null. An UNAUTHORIZED
+    /// key gets value: null (b2sdk simulator: isClientAuthorizedToRead: False).
+    pub value: Option<FileRetentionValue>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone)]
@@ -91,7 +94,10 @@ pub struct FileInfo {
     pub content_sha1: String,
     pub content_type: String,
     pub file_info: BTreeMap<String, String>,
-    pub file_retention: FileRetentionValue,
+    /// NESTED {isClientAuthorizedToRead, value} — slice-2 live gate proved the
+    /// old flat FileRetentionValue here silently swallowed the real value.
+    /// Required bool on purpose: a flat shape fails decode loudly.
+    pub file_retention: FileRetention,
     pub legal_hold: LegalHoldValue,
     pub server_side_encryption: ServerSideEncryptionValue,
     pub upload_timestamp: u64,

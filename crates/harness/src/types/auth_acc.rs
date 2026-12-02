@@ -29,7 +29,7 @@ pub struct ApiInfo {
 pub struct AuthAccount {
     pub account_id: String,
     pub api_info: ApiInfo,
-    pub application_key_expiration_timestamp: Option<u32>,
+    pub application_key_expiration_timestamp: Option<u64>,
     pub authorization_token: String,
 }
 
@@ -41,7 +41,7 @@ pub struct KeyInfo {
     pub application_key_id: String,
     pub bucket_ids: Vec<String>,
     pub capabilities: Vec<String>,
-    pub expiration_time_stamp: u64,
+    pub expiration_timestamp: u64,
     pub key_name: String,
     pub name_prefix: String,
     pub options: Vec<String>,

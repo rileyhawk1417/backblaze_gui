@@ -28,6 +28,15 @@ bodies, note fields, names of synthetic test files.
 - **Harness captures** (`src/main.rs`): `capture_fixture()` wraps the response
   in an envelope and redacts recursively using `REDACT_KEYS`. Extend that list
   when a new bearer/identifier field appears.
+- **Custody law (2026-11-29 amendment):** the existing 6 fixtures are **typed
+  echoes** — `serde_json::to_value(decoded_struct)`, not raw bodies. They mirror
+  what the struct accepts, but silently drop any raw wire field the struct
+  didn't model. Future captures (batch 3 onward) must pass the RAW response
+  body (`serde_json::from_str::<Value>(&res.text().await?)`) through
+  `capture_fixture()`, so nothing is lost between the wire and the file.
+  Existing fixtures stay as-is (locked — do not re-record without a stated
+  reason); decode-shape tests (T028) test what the struct accepts, live gates
+  arbitrate the wire.
 - **Curl captures**: hand-redact with the same table. JSON edits go through a
   parser (`python3 json` round-trip), never regex.
 - **Naming**: `<call>_<variant>.json` — e.g. `get_upload_url_success.json`,
