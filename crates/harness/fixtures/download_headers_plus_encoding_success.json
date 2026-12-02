@@ -1,0 +1,12 @@
+{
+  "call": "b2_download_file_by_id",
+  "captured_at": "2026-12-02T09:09:48Z",
+  "captured_at_unix_ms": 1796202588228,
+  "method": "slice-3 live gate curl probes (RAW bodies, batch-3 custody law)",
+  "note": "RAW response HEADERS after the copy-download round-trip mismatch (fileId line filtered at capture; sha1 + synthetic name kept verbatim). Live FACT: x-bz-file-name uses URL-QUERY flavor encoding \u2014 space becomes '+' and a LITERAL '+' becomes %2B (live-probed with name 't007 plus+probe <ms> \u00e9&~.txt' \u2192 't007+plus%2Bprobe+<ms>+%C3%A9%26~.txt', file deleted right after). %C3%A9=\u00e9, %26=&, ~ verbatim. Decode law: map '+'\u2192'%20' then percent-decode.",
+  "headers": [
+    "x-bz-file-name: t007+slice3+copy+%C3%A9+1796202321164.txt",
+    "x-bz-content-sha1: 6127245ad9cac033fa373acf56aa38da544f50e6"
+  ],
+  "response": null
+}

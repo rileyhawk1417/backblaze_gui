@@ -1,0 +1,12 @@
+{
+  "call": "b2_get_download_authorization",
+  "captured_at": "2026-12-02T09:09:48Z",
+  "captured_at_unix_ms": 1796202588228,
+  "method": "slice-3 live gate curl probes (RAW bodies, batch-3 custody law)",
+  "note": "RAW response. Live FACT: EXACTLY three fields \u2014 there is NO expirationTimestamp on the wire (doc-scrape-era assumption removed in slice 3; b2sdk simulator sends one, live v4 does not).",
+  "response": {
+    "authorizationToken": "(redacted)",
+    "bucketId": "(redacted)",
+    "fileNamePrefix": "t007"
+  }
+}

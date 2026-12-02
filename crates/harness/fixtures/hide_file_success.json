@@ -1,0 +1,20 @@
+{
+  "call": "b2_hide_file",
+  "captured_at": "2026-12-02T09:09:48Z",
+  "captured_at_unix_ms": 1796202588228,
+  "method": "slice-3 live gate curl probes (RAW bodies, batch-3 custody law)",
+  "note": "RAW hide receipt. Live FACT: keys are exactly accountId, action, bucketId, contentLength, contentMd5, contentSha1, contentType, fileId, fileInfo, fileName, uploadTimestamp \u2014 NO fileRetention, NO legalHold, NO serverSideEncryption (upload/get_file_info receipts do carry them). This is why FileInfo's retention/hold/sse fields went Option in slice 3.",
+  "response": {
+    "accountId": "(redacted)",
+    "action": "hide",
+    "bucketId": "(redacted)",
+    "contentLength": 0,
+    "contentMd5": "d41d8cd98f00b204e9800998ecf8427e",
+    "contentSha1": "da39a3ee5e6b4b0d3255bfef95601890afd80709",
+    "contentType": "application/x-bz-hide-marker",
+    "fileId": "(redacted)",
+    "fileInfo": {},
+    "fileName": "t007 slice3 smoke \u00e9 1796202321164.txt",
+    "uploadTimestamp": 1796202363934
+  }
+}
