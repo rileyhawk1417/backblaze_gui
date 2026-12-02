@@ -326,3 +326,73 @@ fn list_file_names_shape_decodes() {
     assert_eq!(res.files.len(), 1);
     assert!(res.next_file_name.is_none());
 }
+
+// ---------------------------------------------------------------------------
+// Batch 5 (T008 slice 2, capture 2026-12-02): 100MB-part receipt, 105MB
+// finish receipt, checksum-mismatch error. Calls-nested custody like the
+// other live captures.
+// ---------------------------------------------------------------------------
+
+#[test]
+fn upload_part_100mb_recept_decodes_verbatim() {
+    let v = fixture_value("upload_part_100mb_success");
+    let resp = &v["calls"]["b2_upload_part"]["response"];
+    let r: UploadPartReceipt = serde_json::from_value(resp.clone()).expect("receipt decodes");
+    assert_eq!(r.part_number, 1);
+    assert_eq!(
+        r.content_length, 100_000_000,
+        "full recommendedPartSize part"
+    );
+    assert_eq!(
+        r.content_sha1, "59fed1c040c8d25451bf7378b4e48c6b52915c01",
+        "verbatim sha1 echo of the sent data"
+    );
+    assert!(
+        r.b2_checksum.is_none(),
+        "SHA1-only path: b2Checksum is null"
+    );
+    assert_eq!(r.file_id, "(redacted)");
+    assert_eq!(r.upload_timestamp, 1_796_209_176_291);
+}
+
+#[test]
+fn finish_large_file_105mb_receipt_decodes_and_carries_the_done_condition() {
+    let v = fixture_value("finish_large_file_105mb_success");
+    let resp = &v["calls"]["b2_finish_large_file"]["response"];
+    let info: FileInfo = serde_json::from_value(resp.clone()).expect("assembled receipt decodes");
+    assert_eq!(
+        info.content_length, 105_000_000,
+        ">100MB done-condition proof"
+    );
+    assert_eq!(info.content_sha1, "none", "assembled large-file sha1 law");
+    assert_eq!(info.file_id, "(redacted)");
+    assert_eq!(info.bucket_id.as_deref(), Some("(redacted)"));
+    // partCount is NOT a finish-response field (verified against 14-key shape)
+    assert!(
+        resp.get("partCount").is_none(),
+        "finish receipt has no parts array"
+    );
+}
+
+#[test]
+fn upload_part_checksum_mismatch_error_decodes_to_the_envelope() {
+    let v = fixture_value("upload_part_checksum_mismatch.error");
+    #[derive(serde::Deserialize)]
+    struct WireError {
+        status: u16,
+        code: String,
+        message: String,
+    }
+    let err: WireError = serde_json::from_value(v["calls"]["b2_upload_part"]["response"].clone())
+        .expect("error body is the envelope shape");
+    assert_eq!(err.status, 400);
+    assert_eq!(
+        err.code, "bad_request",
+        "mismatch is bad_request, not a b2 code"
+    );
+    assert_eq!(err.message, "Checksum did not match data received");
+    // The request mirror recorded what was SENT vs the truth — the proof that
+    // the wrong digest (not the payload) was the problem.
+    let req = &v["calls"]["b2_upload_part"]["request"];
+    assert_ne!(req["x-bz-content-sha1-sent"], req["correct-sha1-was"]);
+}

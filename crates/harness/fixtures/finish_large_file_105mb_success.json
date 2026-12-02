@@ -1,0 +1,46 @@
+{
+  "captured_at": "2026-12-02T13:00:27",
+  "captured_at_unix_ms": 1796209227320,
+  "bucket": "(redacted)",
+  "method": "live curl against production B2 (T008 slice-2 >100MB multipart validation)",
+  "note": "T008 slice-2 done-condition: >100MB multipart upload finished live. contentLength 105000000 == 100,000,000 + 5,000,000; contentSha1 'none'; assembled-file end-to-end verified: sha1(downloaded bytes) == sha1(local source) == sha1(part1+part2). Receipt shape identical to the 5MB variant (no size-dependent fields).",
+  "calls": {
+    "b2_finish_large_file": {
+      "request": {
+        "fileId": "(redacted)",
+        "partSha1Array": [
+          "59fed1c040c8d25451bf7378b4e48c6b52915c01",
+          "ffada9f4eb13e434a7225d1baf3c0a2ded2fd380"
+        ]
+      },
+      "response": {
+        "accountId": "(redacted)",
+        "action": "upload",
+        "bucketId": "(redacted)",
+        "contentLength": 105000000,
+        "contentMd5": null,
+        "contentSha1": "none",
+        "contentType": "application/octet-stream",
+        "fileId": "(redacted)",
+        "fileInfo": {},
+        "fileName": "t008-live-1796208879757.bin",
+        "fileRetention": {
+          "isClientAuthorizedToRead": true,
+          "value": {
+            "mode": null,
+            "retainUntilTimestamp": null
+          }
+        },
+        "legalHold": {
+          "isClientAuthorizedToRead": true,
+          "value": null
+        },
+        "serverSideEncryption": {
+          "algorithm": "AES256",
+          "mode": "SSE-B2"
+        },
+        "uploadTimestamp": 1796208883138
+      }
+    }
+  }
+}

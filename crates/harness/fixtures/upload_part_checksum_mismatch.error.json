@@ -1,0 +1,22 @@
+{
+  "captured_at": "2026-12-02T13:00:27",
+  "captured_at_unix_ms": 1796209227320,
+  "bucket": "(redacted)",
+  "method": "live curl against production B2 (T008 slice-2 >100MB multipart validation)",
+  "note": "b2_upload_part with a WRONG X-Bz-Content-Sha1 is rejected by the server: 400 bad_request \u2014 the part is NOT stored (list_parts afterwards shows only parts 1+2; finish with the correct sha1s succeeded immediately after). This is the T004 \"checksum mismatch\" error-path capture (TODO(t004) item). RAW error body.",
+  "calls": {
+    "b2_upload_part": {
+      "request": {
+        "partNumber": 2,
+        "contentLength": 5000000,
+        "x-bz-content-sha1-sent": "da8c80bfa7a1780fdd01cb4d4dfae3589e9ea5d1",
+        "correct-sha1-was": "ffada9f4eb13e434a7225d1baf3c0a2ded2fd380"
+      },
+      "response": {
+        "code": "bad_request",
+        "message": "Checksum did not match data received",
+        "status": 400
+      }
+    }
+  }
+}

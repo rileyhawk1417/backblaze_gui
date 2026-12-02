@@ -1,0 +1,29 @@
+{
+  "captured_at": "2026-12-02T13:00:27",
+  "captured_at_unix_ms": 1796209227320,
+  "bucket": "(redacted)",
+  "method": "live curl against production B2 (T008 slice-2 >100MB multipart validation)",
+  "note": "A part at the FULL recommendedPartSize (100,000,000 bytes) uploads fine on this account tier \u2014 receipt echo matches the sent sha1. Pairs with the T007 slice-4 5,000,000-byte receipt and the 1KB final-part fact.",
+  "calls": {
+    "b2_upload_part": {
+      "request": {
+        "partNumber": 1,
+        "contentLength": 100000000,
+        "x-bz-content-sha1": "59fed1c040c8d25451bf7378b4e48c6b52915c01"
+      },
+      "response": {
+        "b2Checksum": null,
+        "contentLength": 100000000,
+        "contentMd5": "848bb39a3347d9e5889641f3949783ff",
+        "contentSha1": "59fed1c040c8d25451bf7378b4e48c6b52915c01",
+        "fileId": "(redacted)",
+        "partNumber": 1,
+        "serverSideEncryption": {
+          "algorithm": "AES256",
+          "mode": "SSE-B2"
+        },
+        "uploadTimestamp": 1796209176291
+      }
+    }
+  }
+}
