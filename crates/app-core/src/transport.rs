@@ -18,6 +18,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
+use b2_client::large_files::UPLOAD_PART_STREAM_CHUNK;
 use b2_client::session::B2Session;
 
 use crate::ConnectionError;
@@ -100,7 +101,7 @@ impl TransportExecutor {
 }
 
 impl TransferOpExecutor for TransportExecutor {
-    fn execute(&self, op: TransferOp, _progress: ProgressReporter) -> OpFuture {
+    fn execute(&self, op: TransferOp, progress: ProgressReporter) -> OpFuture {
         let executor = self.clone();
         Box::pin(async move {
             match op {
@@ -175,12 +176,21 @@ impl TransferOpExecutor for TransportExecutor {
                         .get_upload_part_url(&file_id)
                         .await
                         .map_err(ConnectionError::from)?;
+                    // Part-local progress folds reach the display layer
+                    // through the engine's reporter: the callback receives
+                    // the PART-LOCAL byte count as chunks are handed to the
+                    // socket. The engine folds it onto the absorbed base and
+                    // publishes it — display-only, never the ledger.
+                    let on_chunk: Option<Arc<dyn Fn(u64) + Send + Sync>> =
+                        Some(Arc::new(move |part_local: u64| progress.report(part_local)));
                     let receipt = session
-                        .upload_part(
+                        .upload_part_streaming(
                             &part.upload_url,
                             &part.authorization_token,
                             part_number,
-                            b2_bytes(payload).as_slice(),
+                            payload.as_slice(),
+                            UPLOAD_PART_STREAM_CHUNK,
+                            on_chunk,
                         )
                         .await
                         .map_err(ConnectionError::from)?;
@@ -224,9 +234,11 @@ impl TransferOpExecutor for TransportExecutor {
     }
 }
 
-/// The client takes the payload by value (`Vec<u8>`); clones out of the
-/// shared bytes at the last moment. Zero-copy would need a client-side
-/// `Bytes` body type — a b2-client change, not an engine one.
+/// Small-op helper: `b2_upload_file` takes the payload by value
+/// (`Vec<u8>`), so the shared bytes are cloned out at the last moment. The
+/// part path does NOT clone — `b2_upload_part` streams slices of ONE
+/// `Bytes` copy (`UPLOAD_PART_STREAM_CHUNK`), so a multipart payload stays
+/// shared all the way to the wire.
 fn b2_bytes(payload: Arc<Vec<u8>>) -> Vec<u8> {
     Arc::try_unwrap(payload).unwrap_or_else(|shared| shared.as_ref().clone())
 }

@@ -81,6 +81,9 @@ struct FakeShared {
     calls: AtomicU32,
     running: AtomicU64,
     next_id: AtomicU64,
+    /// Part-local progress folds the fake fired for UploadPart ops —
+    /// (folded byte count, started tag), in arrival order.
+    reports: Mutex<Vec<(u64, String)>>,
 }
 
 impl Fake {
@@ -98,6 +101,7 @@ impl Fake {
                 calls: AtomicU32::new(0),
                 running: AtomicU64::new(0),
                 next_id: AtomicU64::new(1),
+                reports: Mutex::new(Vec::new()),
             }),
         }
     }
@@ -191,7 +195,7 @@ impl Fake {
 }
 
 impl TransferOpExecutor for Fake {
-    fn execute(&self, op: TransferOp, _progress: ProgressReporter) -> OpFuture {
+    fn execute(&self, op: TransferOp, progress: ProgressReporter) -> OpFuture {
         let shared = Arc::clone(&self.shared);
         // Each op gets its own turnstile receiver (changed() needs &mut).
         let mut released = shared.released.1.clone();
@@ -285,6 +289,24 @@ impl TransferOpExecutor for Fake {
                     .changed()
                     .await
                     .expect("fake: released channel closed");
+            }
+            // An UploadPart op fakes intra-part streaming: fire ONE mid-part
+            // fold at half the part size through the engine's display
+            // reporter, and record (fold, tag) so tests can pin the exact
+            // sequence.
+            if let TransferOp::UploadPart {
+                part_number,
+                payload,
+                ..
+            } = &op
+            {
+                let half = (payload.len() / 2) as u64;
+                shared
+                    .reports
+                    .lock()
+                    .expect("fake: reports")
+                    .push((half, format!("part:{part_number}:{}", payload.len())));
+                progress.report(half);
             }
             let plan = shared.plans.lock().expect("fake: plans").pop();
             let receipt = match &op {
@@ -1030,22 +1052,174 @@ async fn claimed_multipart_job_keeps_absorbed_bytes_across_resume() {
     );
 
     let events = drain(&mut rx);
-    assert!(
-        !events
-            .iter()
-            .any(|e| matches!(&**e, TransferEvent::Progress { bytes_done: 0, .. })),
-        "a multipart claim never clears or publishes zero progress"
+    let values: Vec<u64> = events
+        .iter()
+        .filter_map(|e| match &**e {
+            TransferEvent::Progress { bytes_done, .. } => Some(*bytes_done),
+            _ => None,
+        })
+        .collect();
+    // Scoping canary, updated for part-local streaming: the enqueue reveal
+    // (exact total attached) is the ONLY zero publish and precedes
+    // everything; folds and absorbs then stack strictly upward. A claim
+    // itself never publishes zero.
+    assert_eq!(
+        values,
+        vec![0, 250_000, 500_000, 750_000, 1_000_000, 1_000_000],
+        "ledger: enqueue reveal then part-local folds and absorbs, monotone; the
+             duplicate closing value is the settle-completed publish"
     );
-    assert!(
-        events.iter().any(|e| matches!(
-            &**e,
-            TransferEvent::Progress {
-                bytes_done: 1_000_000,
-                ..
-            }
-        )),
-        "part-2's absorb published the cumulative total, not a part-local count"
+}
+
+#[tokio::test]
+async fn large_file_progress_staircase_is_part_local() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(4, 4), no_retry(), 256);
+    let payload = vec![0x42u8; 1_000_000]; // two 500_000-byte parts
+    let (_, mut rx) = engine.subscribe();
+    let id = engine.enqueue(upload_large_spec(
+        1,
+        "stairs.bin",
+        &payload,
+        500_000,
+        Some(sha1_hex(&payload)),
+    ));
+
+    fake.release(8); // start + part 1 + part 2 + finish, one continuous run
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.bytes_done, 1_000_000);
+
+    let events = drain(&mut rx);
+    let values: Vec<u64> = events
+        .iter()
+        .filter_map(|e| match &**e {
+            TransferEvent::Progress { bytes_done, .. } => Some(*bytes_done),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        values,
+        vec![0, 250_000, 500_000, 750_000, 1_000_000, 1_000_000],
+        "staircase ledger: reveal, part-1 fold, part-1 absorb, part-2 fold, part-2
+             absorb, settle-completed publish"
     );
+
+    let reports = fake.shared.reports.lock().expect("fake: reports").clone();
+    assert_eq!(
+        reports,
+        vec![
+            (250_000u64, "part:1:500000".to_string()),
+            (250_000u64, "part:2:500000".to_string())
+        ],
+        "one fold per part — the fold value is PART-LOCAL (half the part), in part order"
+    );
+}
+
+#[tokio::test]
+async fn intra_part_folds_are_display_only_across_retries() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(4, 4), no_retry(), 256);
+    let payload = vec![0x42u8; 1_000_000]; // two 500_000-byte parts
+    let (_, mut rx) = engine.subscribe();
+    let id = engine.enqueue(upload_large_spec(
+        1,
+        "fold_retry.bin",
+        &payload,
+        500_000,
+        Some(sha1_hex(&payload)),
+    ));
+
+    // Let the start op through; part 1 parks on the turnstile.
+    fake.release(1);
+    tokio::task::yield_now().await;
+    // Inject the part-1 failure while it is parked, then let it through: the
+    // fold fires, the op fails on the injected error.
+    fake.shared
+        .plans
+        .lock()
+        .expect("fake: plans")
+        .push(b2(400, "bad_request", None));
+    fake.release(8);
+
+    let snap = wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Failed,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(
+        snap.bytes_done, 0,
+        "a failed attempt's fold is display-only; the ledger stays 0"
+    );
+
+    // Requeue replays the unstarted part against the same started file.
+    assert!(engine.requeue(id));
+    fake.release(8);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(
+        snap.bytes_done, 1_000_000,
+        "retried part absorbs on the clean base; no fold pollution"
+    );
+
+    let reports = fake.shared.reports.lock().expect("fake: reports").clone();
+    assert_eq!(
+        reports,
+        vec![
+            (250_000u64, "part:1:500000".to_string()),
+            (250_000u64, "part:1:500000".to_string()),
+            (250_000u64, "part:2:500000".to_string())
+        ],
+        "a fold per part attempt from base 0 — the failed fold never wrote the ledger"
+    );
+
+    let events = drain(&mut rx);
+    let values: Vec<u64> = events
+        .iter()
+        .filter_map(|e| match &**e {
+            TransferEvent::Progress { bytes_done, .. } => Some(*bytes_done),
+            _ => None,
+        })
+        .collect();
+    assert!(
+        values.iter().all(|&v| v <= 1_000_000),
+        "ledger never exceeds the payload total: {values:?}"
+    );
+}
+
+#[tokio::test]
+async fn large_file_enqueue_reveals_exact_total_before_claim() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(2, 2), no_retry(), 64);
+    let payload = vec![0x42u8; 900_000];
+
+    let (_, mut rx) = engine.subscribe();
+    let id = engine.enqueue(upload_large_spec(
+        1,
+        "reveal.bin",
+        &payload,
+        500_000,
+        Some(sha1_hex(&payload)),
+    ));
+
+    // No release: the pump has not run an op — the first two events are the
+    // enqueue pair, and the reveal carries the plan's EXACT total.
+    let queued = rx.recv().await.expect("first event");
+    assert!(matches!(
+        &*queued,
+        TransferEvent::Queued { job_id, .. } if *job_id == id
+    ));
+    let reveal = rx.recv().await.expect("second event");
+    assert!(matches!(
+        &*reveal,
+        TransferEvent::Progress {
+            job_id: job,
+            bytes_done: 0,
+            bytes_total: 900_000,
+        } if *job == id
+    ));
 }
 
 #[tokio::test]

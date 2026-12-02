@@ -17,7 +17,10 @@
 
 use std::collections::BTreeMap;
 
-use reqwest::header::{AUTHORIZATION, CONTENT_TYPE};
+use std::sync::Arc;
+
+use bytes::Bytes;
+use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH, CONTENT_TYPE};
 
 use crate::error::B2Error;
 use crate::files::content_sha1_hex;
@@ -33,6 +36,10 @@ use crate::types::large_file::{
 /// B2 caps a large file at 10,000 parts (b2_upload_part docs). Plan-level
 /// guard, not a wire contract — the server rejects part #10,001 regardless.
 pub const MAX_PART_COUNT: u32 = 10_000;
+
+/// Bytes handed to the socket per intra-part progress tick in
+/// [`B2Session::upload_part_streaming`].
+pub const UPLOAD_PART_STREAM_CHUNK: usize = 4 * 1024 * 1024;
 
 impl B2Session {
     /// `b2_start_large_file` — declare a large file; the response is the full
@@ -86,7 +93,68 @@ impl B2Session {
         part_number: u32,
         bytes: &[u8],
     ) -> Result<UploadPartReceipt, B2Error> {
+        self.upload_part_streaming(
+            part_url,
+            upload_auth_token,
+            part_number,
+            bytes,
+            bytes.len(),
+            None,
+        )
+        .await
+    }
+
+    /// `b2_upload_part` — streaming variant. Same wire contract as
+    /// [`B2Session::upload_part`]: one part to one `uploadPartUrl`, SHA1 over
+    /// the WHOLE part (computed here before streaming), `Content-Length`
+    /// declared up front. The body is sent as `chunk_size`-byte slices of one
+    /// in-memory copy; each slice handed to the socket fires `on_progress`
+    /// with the PART-LOCAL cumulative byte count, so the caller gains
+    /// intra-part progress without a second body copy.
+    ///
+    /// The explicit `Content-Length` is load-bearing: a streamed reqwest body
+    /// carries no size hint and reqwest only sets the header when the body
+    /// can report a length (its own `multipart()` pairs a streamed body with
+    /// a manual header the same way). B2 — and our mock's exact-length
+    /// body reader — require the header.
+    pub async fn upload_part_streaming(
+        &self,
+        part_url: &str,
+        upload_auth_token: &str,
+        part_number: u32,
+        bytes: &[u8],
+        chunk_size: usize,
+        on_progress: Option<Arc<dyn Fn(u64) + Send + Sync>>,
+    ) -> Result<UploadPartReceipt, B2Error> {
+        let total_len = bytes.len();
+        let chunk_size = chunk_size.max(1);
         let sha1_hex = content_sha1_hex(bytes);
+        let full = Bytes::copy_from_slice(bytes);
+
+        // Part-local cumulative progress: chunk i reports `start + chunk_len`
+        // as it is handed to the socket (the last chunk is short, so the
+        // reported count lands exactly on the part length). Fired on the
+        // sender side of ONE body copy; a transport failure after a tick is
+        // at most one chunk late.
+        let stream = futures_util::stream::unfold(
+            (0usize, full, on_progress),
+            move |(index, full, on_progress)| async move {
+                let start = index * chunk_size;
+                if start >= full.len() {
+                    return None;
+                }
+                let end = (start + chunk_size).min(full.len());
+                let chunk = full.slice(start..end);
+                if let Some(report) = &on_progress {
+                    report((start + chunk.len()) as u64);
+                }
+                Some((
+                    Ok::<Bytes, std::io::Error>(chunk),
+                    (index + 1, full, on_progress),
+                ))
+            },
+        );
+
         let res = self
             .client
             .post(part_url)
@@ -94,7 +162,8 @@ impl B2Session {
             .header("X-Bz-Part-Number", part_number)
             .header("X-Bz-Content-Sha1", sha1_hex)
             .header(CONTENT_TYPE, "application/octet-stream")
-            .body(bytes.to_vec())
+            .header(CONTENT_LENGTH, total_len)
+            .body(reqwest::Body::wrap_stream(stream))
             .send()
             .await?;
         let res = b2_or_err(res).await?;

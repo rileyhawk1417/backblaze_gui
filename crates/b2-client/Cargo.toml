@@ -6,7 +6,7 @@ description = "Thin Backblaze B2 Native API client (D1: pure client — no app t
 
 [dependencies]
 # NOTE: "blocking" deliberately absent (async review, M2) — everything is tokio-async.
-reqwest = { version = "0.13.5", features = ["json"] }
+reqwest = { version = "0.13.5", features = ["json", "stream"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 thiserror = "2"
@@ -19,6 +19,8 @@ percent-encoding = "2.3.2"
 # refresh itself mid-session. Runtime/features come from the app, not the client.
 # Rate-limit backoff sleep in post_json (429/503 + Retry-After).
 tokio = { version = "1.54.1", features = ["sync", "time"] }
+bytes = "1.12.2"
+futures-util = "0.3.34"
 
 [dev-dependencies]
 # Examples + tests need a runtime; the crate itself never spawns one.

@@ -123,6 +123,13 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
         let connection_id = spec.connection_id();
         let name = spec.name().to_owned();
         let kind = spec.kind();
+        // UploadLarge jobs reveal their exact plan total immediately — the
+        // first thing a percent bar can be drawn against. Small jobs keep
+        // their claim-time zero reveal (claim_queued's `if small` gate).
+        let large_total = match &spec {
+            JobSpec::UploadLarge { .. } => Some(spec.bytes_total()),
+            _ => None,
+        };
         {
             let mut jobs = self.inner.jobs.lock().expect("engine: jobs lock");
             jobs.insert(
@@ -145,6 +152,13 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
             name,
             kind,
         }));
+        if let Some(bytes_total) = large_total {
+            self.inner.events.publish(Arc::new(TransferEvent::Progress {
+                job_id: id,
+                bytes_done: 0,
+                bytes_total,
+            }));
+        }
         self.inner.pump.notify_one();
         id
     }
@@ -1017,18 +1031,21 @@ fn progress_reporter<E: TransferOpExecutor>(
     inner: &Arc<EngineInner<E>>,
     job_id: JobId,
 ) -> ProgressReporter {
+    // Display-only fold: the callback carries PART-LOCAL streaming bytes on
+    // the multipart part path (small-op and download paths never call it).
+    // The absorbed base is captured from the record at construction; the
+    // fold is PUBLISHED but never written back — absorb_receipt stays the
+    // sole writer of `bytes_done`, so a fold from an attempt that later
+    // fails cannot clobber the ledger.
+    let (bytes_total, base) = {
+        let jobs = inner.jobs.lock().expect("engine: jobs lock");
+        jobs.get(&job_id)
+            .map(|record| (record.spec.bytes_total(), record.bytes_done))
+            .unwrap_or((0, 0))
+    };
     let inner = Arc::clone(inner);
-    ProgressReporter::new(Arc::new(move |bytes_done: u64| {
-        {
-            let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
-            if let Some(record) = jobs.get_mut(&job_id) {
-                record.bytes_done = bytes_done;
-            }
-        }
-        let bytes_total = {
-            let jobs = inner.jobs.lock().expect("engine: jobs lock");
-            jobs.get(&job_id).map(|r| r.spec.bytes_total()).unwrap_or(0)
-        };
+    ProgressReporter::new(Arc::new(move |part_local: u64| {
+        let bytes_done = base + part_local;
         inner.events.publish(Arc::new(TransferEvent::Progress {
             job_id,
             bytes_done,
