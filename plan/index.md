@@ -44,8 +44,8 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 | ID | Task | Status | Depends on |
 |---|---|---|---|
 | [T006](tasks/T006-local-db-foundation.md) | Local DB foundation (schema, migrations, no-plaintext rule) | not-started | T001 |
-| [T007](tasks/T007-client-auth-session-core-calls.md) | B2 client: auth/session + core object calls (fixture-mocked) | **in-progress** (slices 1–5 LANDED — 1–4 live-verified, slice 5 = mock error-flow + all-fixture decode suites, 48 tests; all done-conditions checked; awaiting gate review — 2026-12-02) | T001, T004 |
-| [T008](tasks/T008-client-multipart-large-files.md) | B2 client: multipart large files + checksum policy | **done** (2026-12-02 — slices 1–2 landed + live >100MB multipart + batch-5 fixtures; all done-conditions met; awaiting gate review) | T007 |
+| [T007](tasks/T007-client-auth-session-core-calls.md) | B2 client: auth/session + core object calls (fixture-mocked) | **done** (slices 1–5 landed + gate-reviewed pass 2026-12-02; T028 user-owned decode suite remains open) | T001, T004 |
+| [T008](tasks/T008-client-multipart-large-files.md) | B2 client: multipart large files + checksum policy | **done** (slices 1–2 + live >100MB; gate-reviewed pass 2026-12-02) | T007 |
 | [T009](tasks/T009-credential-vault.md) | Credential vault per D4 | not-started | T006 |
 
 ### M2 — Phase 2: transfer engine

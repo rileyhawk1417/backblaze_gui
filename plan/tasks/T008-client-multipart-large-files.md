@@ -1,6 +1,6 @@
 # T008 — B2 client: multipart large files + checksum policy
 
-- **Status:** `done` (2026-12-02 — slices 1–2 landed, docs folded same day; done-conditions all met with live evidence. Gate review pending, same convention as T007)
+- **Status:** `done` + **gate-reviewed pass** (2026-12-02 — slices 1–2 landed, docs folded same day; done-conditions all met with live evidence)
 - **Milestone:** M1 ([index.md](../index.md))
 - **Depends on:** [T007](T007-client-auth-session-core-calls.md) — session/auth + small-file path must exist (T007 complete)
 
@@ -36,5 +36,6 @@ Large-file path in `b2-client`: multipart upload with per-part checksums, part l
 
 ## Remaining
 
-- None for implementation. Contract/task fold-in completed 2026-12-02 (`91dce74`). Gate review pending (user).
+- None for implementation. Contract/task fold-in completed 2026-12-02 (`91dce74`).
+- **GATE REVIEWED (user, 2026-12-02): pass.** Verdicts: `plan_large_parts` + error handling "quite sane"; welcomed that planning/failure-tracing lives in the backend instead of the frontend; `list_parts_all` noted as the way to trace which parts failed (feeds T011 resume + future UI surface).
 

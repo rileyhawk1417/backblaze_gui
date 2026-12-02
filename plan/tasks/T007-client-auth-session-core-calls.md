@@ -1,6 +1,6 @@
 # T007 — B2 client: auth/session + core object calls (fixture-mocked)
 
-- **Status:** `in-progress` — M3 builder mode (agent implements, user reviews per slice)
+- **Status:** `done` (2026-12-02 — slices 1–5 landed; all done-conditions checked; final slices 4–5 gate-reviewed same day — pass)
 - **Milestone:** M1 ([index.md](../index.md))
 - **Depends on:** [T001](T001-workspace-and-app-scaffolding.md), [T004](T004-live-validation-campaign.md) — fixtures/contract gate the mock tests
 
@@ -45,6 +45,7 @@
   - **Live facts (RAW-probed 2026-12-02):** uploadPartUrl is REUSABLE across parts (both parts through ONE URL, partNumber 1+2, 200s); part `contentMd5` = real base64 value; `b2Checksum` = null on SHA1-only path (v4-checksum-era field); part SSE present; start receipt = full FileInfo family; finish `contentSha1`="none" + **assembled end-to-end verify sha1(p1+p2)==downloaded (5,001,024 bytes)**; unfinished listing carries BOTH next keys; cancel receipt = 4 fields. Request-side naming asymmetry: unfinished listings take `namePrefix`, `b2_list_file_names` takes `prefix` (crossed → 400 unknown-field, probed).
   - Smoke: `examples/slice4_smoke.rs` — self-cleaning (leftover cancel+delete) two-part finished flow + cancel flow; asserts URL reuse, part sha1s, list_parts sizes, assembled download sha1, listing 1→0 across cancel. 24 tests green · clippy 0 · fmt clean · live PASS (+ a second full curl-probe pass) · zero leftovers (finished + unfinished sweep both verified 0) · zero identifiers committed.
   - Fixtures: batch-4 RAW captures (7 files, banked under the atomic capture+bank discipline) — README amended (uploadUrl-embeds-fileId redaction fact + prefix/namePrefix asymmetry).
+  - **GATE REVIEWED (user, 2026-12-02): pass.** Noted the family is richer than the harness-era equivalents. User plans an internal split of `large_files.rs` (build-first, refactor-later law) and will notify before touching it — if the public surface stays stable, bridge/app-core are unaffected (bridge never imports b2-client; the app-core slice-1 facade uses no large-file calls yet).
 - [x] **Slice 5 (LANDED 2026-12-02) — error-flow + fixture-decode suites (mock-only, no live creds):**
   - **Test-only realm seam** (`session.rs`): `realm` field defaults to the B2 constant; `#[cfg(test)] with_realm(...)` — the mock can host authorize, so re-auth is provable offline. No public API change.
   - **`src/error_flows.rs` (in-crate, std-only mock HTTP server ~90 lines):** 401 `expired_auth_token` → re-auth → **byte-identical replay** (recorded bodies compared); second 401 propagates after exactly one re-auth; 429 + `Retry-After: 1` honored (elapsed ≥ 1s, authorize count 0); 429 cap = 4 attempts / 3 sleeps then surfaces the error (parsed `Retry-After` rides it); **upload-token 401 does NOT reauth** (third-host law — caller re-acquires the upload URL, T010); upload success through the real HTTP stack answered with the RAW captured `upload_file_success` body (third-host header contract asserted from recorded requests: `x-bz-content-sha1` == payload sha1, auth == upload token); download QUERY-flavor decode laws pinned against the RAW `download_headers_plus_encoding` header capture + the literal-`%2B` flip side.
@@ -54,6 +55,7 @@
     1. ~~`finish_large_file_success.json` envelope carries `"bucket": "warehouse"`~~ — **RESOLVED 2026-12-02 (user approved): envelope label scrubbed to `"(redacted)"` via parser round-trip, amendment reason appended (fixture note + README ledger), commit `2bc0232`; body values untouched, no other fixture affected.**
     2. The typed-echo `fileRetention` shape is now TEST-ENFORCED (loud-fail assertion) — decoding mis-shaped wire data cannot silently slip through the client again.
   - **T028 stays user-owned:** this suite is the agent-half (decoded through the same `from_auth` seam); the author-blind suite against the 17 banked fixtures remains the user's task.
+  - **GATE REVIEWED (user, 2026-12-02): pass.** Mock suite accepted. User raised placement (mock server in harness?, or lightweight harness tests only with real testing in b2-client) — decided + banked as **D7 in plan_review_01**: the mock STAYS in-crate; harness keeps custody-level (serde round-trip/guard) tests; promotion criterion recorded (shared testkit crate only when a SECOND crate needs the mock, expected trigger = T010 engine tests).
 
 ## Goal
 

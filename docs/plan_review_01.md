@@ -178,6 +178,20 @@ Keep `AppCapabilities` config plumbing from day one; **defer** Personal/Family a
 
 ---
 
+## D7 — Test architecture: where mock HTTP + test servers live (locked 2026-12-02)
+
+**The in-crate mock HTTP server stays in `b2-client` (`error_flows.rs`, `#[cfg(test)]`); the harness crate keeps custody-level tests only** — parser JSON round-trips, identifier-guard assertions, ledger consistency, serde decode sanity. No HTTP test servers in harness.
+
+Why (user question at T007 slice-5 gate, decided same day):
+1. **Dependency direction:** the legal arrow is `harness → b2-client` (capture drives the client). If the mock lived in harness, b2-client's tests would need harness as a dev-dependency — the capture crate becomes a permanent CI dependency of the core client, inverting the layer and breaking the dep-clean done-condition (8 deps, verified `cargo tree` unchanged).
+2. **Test seams stay off the public surface:** the mock hosts `authorize` via `with_realm` (`#[cfg(test)]`) — deliberately not a public API. Moving the tests into harness would force publicizing realm-swapping or a feature flag to reach it.
+3. **Behavior tests live where the code lives:** replay-byte identity, Retry-After clamping, re-auth counts are b2-client laws; in-crate tests keep them green through refactors in place.
+4. **Harness's real job is custody:** fixtures, capture discipline, guards — serde-level asserts, no sockets.
+
+**Promotion criterion:** if a SECOND crate needs the same mock (expected first trigger: T010 engine tests), extract the mock into a shared dev-only crate (`testkit`) consumed as a dev-dependency by both — once, not copy-paste. Until then, in-crate per YAGNI.
+
+---
+
 ## Minor gaps proposed for absorption into `over_view_plan.md`
 
 - **Search semantics:** B2 has no server-side search; define scope (filtered scan over cached folder → bucket-wide cached → on-demand deep listing with progress) + cache freshness rules.
