@@ -8,9 +8,12 @@ b2-client = { path = "../b2-client" }
 tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "net", "sync", "time", "fs"] }
 sha1 = "0.11.0"
 hex = "0.4"
+rusqlite = { version = "0.37", features = ["bundled"] }
+unicode-normalization = "0.1"
 
 [dev-dependencies]
 # #[tokio::test] needs the macros + rt features beyond the lib set.
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros"] }
 # test_support::auth_shell decodes a minimal authorize shape (test-only).
 serde_json = "1"
+tempfile = "3"

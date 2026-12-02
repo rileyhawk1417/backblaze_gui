@@ -7,6 +7,7 @@
 
 pub mod capabilities;
 pub mod connection;
+pub mod db;
 pub mod engine;
 pub mod engine_surface;
 pub mod transport;

@@ -1,0 +1,534 @@
+//! T006 — Local SQLite database foundation (schema + migrations + no-plaintext law).
+//!
+//! Laws this module owns (task T006):
+//! - **All SQLite lives in `app-core`.** `b2-client` stays a pure client (D1).
+//! - **No credentials in the DB, ever.** The vault (T009) owns secrets and keys
+//!   them by connection id; the `connections` table deliberately has no
+//!   credential column. `tests::no_connection_row_persists_a_maybe_secret`
+//!   proves the row is secret-free at the byte level on a file-backed DB.
+//! - **`object_cache.original_key` stores the remote key verbatim.** NFC
+//!   normalization + Windows-illegal-char sanitization are display-side
+//!   ([`Database::display_name_of`], surfaced by T014); never bake them into
+//!   the stored key.
+//! - **`transfer_checkpoints.payload_json` is the durable shell** that T011's
+//!   resume hook will read/write; nothing in this module interprets it.
+//! - Cache rows carry freshness (`last_listed` stamps ride the same
+//!   transaction as their object writes) — remote state is never permanently
+//!   authoritative (plan §12).
+//!
+//! Schema lives in [`schema`] as hand-rolled `PRAGMA user_version` stepping
+//! (rusqlite 0.37; `refinery`/`sqlx` were not available offline). See the
+//! decision note in `plan/tasks/T006-local-db-foundation.md`.
+
+pub mod names;
+pub mod schema;
+#[cfg(test)]
+mod tests;
+
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use rusqlite::{Connection, params};
+
+use crate::db::schema::{DOWN_MIGRATIONS, MIGRATION_VERSION, MIGRATIONS};
+
+/// Opaque handle over a single SQLite connection. Cloning shares the same
+/// connection; all access is mutex-serialized (the DB layer is deliberately
+/// not an async actor — statements are sub-millisecond and callers hold the
+/// guard only for the duration of one method call).
+#[derive(Clone, Debug)]
+pub struct Database {
+    conn: Arc<Mutex<Connection>>,
+}
+
+impl Database {
+    /// Open (creating if needed) a database at `path` with migrations applied
+    /// to the current [`schema::MIGRATION_VERSION`].
+    pub fn open(path: &std::path::Path) -> rusqlite::Result<Database> {
+        Self::open_with(path, MIGRATION_VERSION)
+    }
+
+    /// Open with an explicit migration target — used by tests to prove
+    /// forward migration and to keep the stepping logic honest.
+    pub fn open_with(path: &std::path::Path, migrate_to: usize) -> rusqlite::Result<Database> {
+        let conn = Connection::open(path)?;
+        // WAL: single-writer durability with concurrent readers; survives the
+        // app dying mid-write (T011 resume story).
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        conn.pragma_update(None, "foreign_keys", "ON")?;
+        conn.pragma_update(None, "busy_timeout", 5_000)?;
+        schema::migrate(&conn, MIGRATIONS, DOWN_MIGRATIONS, migrate_to)?;
+        Ok(Database {
+            conn: Arc::new(Mutex::new(conn)),
+        })
+    }
+
+    /// In-memory database for tests.
+    pub fn open_in_memory() -> rusqlite::Result<Database> {
+        Self::open_with(std::path::Path::new(":memory:"), MIGRATION_VERSION)
+    }
+
+    /// Escape hatch for callers that need raw SQL we have not wrapped yet.
+    /// Poison recovery: a panic mid-statement rolls the statement back (SQLite
+    /// transaction state is on the connection, not the guard), so the app can
+    /// keep running after a poisoned mutex — poisoning must never take the
+    /// whole GUI down.
+    pub fn conn(
+        &self,
+    ) -> Result<MutexGuard<'_, Connection>, PoisonError<MutexGuard<'_, Connection>>> {
+        self.conn.lock()
+    }
+
+    fn conn_ref(&self) -> MutexGuard<'_, Connection> {
+        match self.conn.lock() {
+            Ok(g) => g,
+            Err(p) => p.into_inner(),
+        }
+    }
+
+    /// The display-safe name for a stored remote key: NFC-normalize, then
+    /// sanitize Windows-illegal characters. Pure function over the stored
+    /// (verbatim) key — never store this back.
+    pub fn display_name_of(original_key: &str) -> String {
+        crate::db::display_name_of(original_key)
+    }
+}
+
+/// Free-standing so callers can use it before any [`Database`] exists.
+pub fn display_name_of(original_key: &str) -> String {
+    names::sanitize_windows_name(&names::nfc_normalize(original_key))
+}
+
+/// A row of the `connections` table. Carries **no secret material** — the
+/// vault (T009) keys secrets by `id`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConnectionRow {
+    pub id: String,
+    pub display_name: String,
+    pub key_id: String,
+    pub api_url: String,
+    pub download_url: String,
+    pub bucket_id: String,
+    pub bucket_name: String,
+    pub last_authorized: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BucketCacheRow {
+    pub bucket_id: String,
+    pub bucket_name: String,
+    pub bucket_type: String,
+    pub revision: i64,
+}
+
+/// A row of the `object_cache` table. `original_key` is the remote key
+/// **verbatim** (see module docs).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ObjectCacheRow {
+    pub original_key: String,
+    pub file_id: String,
+    pub content_length: u64,
+    pub content_sha1: String,
+    pub content_type: String,
+    pub upload_timestamp: u64,
+}
+
+/// A row of the `transfer_jobs` table — the live-job mirror the engine and
+/// T011's resume hook read back.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JobRecord {
+    pub job_id: u64,
+    pub kind: String,
+    pub bucket_id: String,
+    pub remote_key: String,
+    pub local_path: String,
+    pub expected_sha1: String,
+    pub acked_sha1: Option<String>,
+    pub parts_sent: u64,
+    pub parts_total: u64,
+    pub total_bytes: u64,
+}
+
+/// A row of the `transfer_history` table — the settled outcome record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryRecord {
+    pub job_id: u64,
+    pub kind: String,
+    pub bucket_id: String,
+    pub remote_key: String,
+    pub local_path: String,
+    pub total_bytes: u64,
+    pub outcome: String,
+    pub error: Option<String>,
+}
+
+impl Database {
+    // -----------------------------------------------------------------------
+    // connections
+    // -----------------------------------------------------------------------
+
+    /// Insert or update a connection's *metadata*. `last_authorized` is left
+    /// as-is on conflict (it is stamped separately by [`mark_authorized`]).
+    pub fn upsert_connection(&self, row: &ConnectionRow) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        conn.execute(
+            "INSERT INTO connections
+                (id, display_name, key_id, api_url, download_url, bucket_id, bucket_name)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(id) DO UPDATE SET
+                display_name = excluded.display_name,
+                key_id = excluded.key_id,
+                api_url = excluded.api_url,
+                download_url = excluded.download_url,
+                bucket_id = excluded.bucket_id,
+                bucket_name = excluded.bucket_name",
+            params![
+                row.id,
+                row.display_name,
+                row.key_id,
+                row.api_url,
+                row.download_url,
+                row.bucket_id,
+                row.bucket_name
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Stamp the RFC 3339 moment a connection was last authorized.
+    pub fn mark_authorized(&self, connection_id: &str, rfc3339: &str) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        conn.execute(
+            "UPDATE connections SET last_authorized = ?2 WHERE id = ?1",
+            params![connection_id, rfc3339],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_connections(&self) -> rusqlite::Result<Vec<ConnectionRow>> {
+        let conn = self.conn_ref();
+        let mut stmt = conn.prepare(
+            "SELECT id, display_name, key_id, api_url, download_url, bucket_id, bucket_name,
+                    last_authorized
+             FROM connections ORDER BY id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok(ConnectionRow {
+                    id: r.get(0)?,
+                    display_name: r.get(1)?,
+                    key_id: r.get(2)?,
+                    api_url: r.get(3)?,
+                    download_url: r.get(4)?,
+                    bucket_id: r.get(5)?,
+                    bucket_name: r.get(6)?,
+                    last_authorized: r.get(7)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn delete_connection(&self, connection_id: &str) -> rusqlite::Result<usize> {
+        let conn = self.conn_ref();
+        conn.execute(
+            "DELETE FROM connections WHERE id = ?1",
+            params![connection_id],
+        )
+    }
+
+    // -----------------------------------------------------------------------
+    // bucket_cache / object_cache
+    // -----------------------------------------------------------------------
+
+    pub fn upsert_bucket(&self, row: &BucketCacheRow) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        conn.execute(
+            "INSERT INTO bucket_cache (bucket_id, bucket_name, bucket_type, revision)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(bucket_id) DO UPDATE SET
+                bucket_name = excluded.bucket_name,
+                bucket_type = excluded.bucket_type,
+                revision = excluded.revision,
+                last_listed = last_listed",
+            params![
+                row.bucket_id,
+                row.bucket_name,
+                row.bucket_type,
+                row.revision
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Single-row upsert for incremental listing refreshes. Stamps
+    /// `bucket_cache.last_listed` in the same transaction as the object write.
+    pub fn upsert_object(&self, bucket_id: &str, row: &ObjectCacheRow) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO object_cache
+                (bucket_id, original_key, file_id, content_length, content_sha1,
+                 content_type, upload_timestamp)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+             ON CONFLICT(bucket_id, original_key) DO UPDATE SET
+                file_id = excluded.file_id,
+                content_length = excluded.content_length,
+                content_sha1 = excluded.content_sha1,
+                content_type = excluded.content_type,
+                upload_timestamp = excluded.upload_timestamp",
+            params![
+                bucket_id,
+                row.original_key,
+                row.file_id,
+                row.content_length,
+                row.content_sha1,
+                row.content_type,
+                row.upload_timestamp
+            ],
+        )?;
+        Self::stamp_last_listed(&tx, bucket_id)?;
+        tx.commit()
+    }
+
+    /// Replace a bucket's full cached listing (fresh `b2_list_file_names`
+    /// page set): delete the bucket's rows, insert the new set, stamp
+    /// freshness — all one transaction so readers never see a half-listing.
+    pub fn replace_objects(
+        &self,
+        bucket_id: &str,
+        rows: &[ObjectCacheRow],
+    ) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM object_cache WHERE bucket_id = ?1",
+            params![bucket_id],
+        )?;
+        for row in rows {
+            tx.execute(
+                "INSERT INTO object_cache
+                    (bucket_id, original_key, file_id, content_length, content_sha1,
+                     content_type, upload_timestamp)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    bucket_id,
+                    row.original_key,
+                    row.file_id,
+                    row.content_length,
+                    row.content_sha1,
+                    row.content_type,
+                    row.upload_timestamp
+                ],
+            )?;
+        }
+        Self::stamp_last_listed(&tx, bucket_id)?;
+        tx.commit()
+    }
+
+    fn stamp_last_listed(conn: &Connection, bucket_id: &str) -> rusqlite::Result<()> {
+        conn.execute(
+            "UPDATE bucket_cache SET last_listed = strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE bucket_id = ?1",
+            params![bucket_id],
+        )?;
+        Ok(())
+    }
+
+    pub fn list_objects(&self, bucket_id: &str) -> rusqlite::Result<Vec<ObjectCacheRow>> {
+        let conn = self.conn_ref();
+        let mut stmt = conn.prepare(
+            "SELECT original_key, file_id, content_length, content_sha1, content_type,
+                    upload_timestamp
+             FROM object_cache WHERE bucket_id = ?1 ORDER BY original_key",
+        )?;
+        let rows = stmt
+            .query_map([bucket_id], |r| {
+                Ok(ObjectCacheRow {
+                    original_key: r.get(0)?,
+                    file_id: r.get(1)?,
+                    content_length: r.get(2)?,
+                    content_sha1: r.get(3)?,
+                    content_type: r.get(4)?,
+                    upload_timestamp: r.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    pub fn bucket_last_listed(&self, bucket_id: &str) -> rusqlite::Result<Option<String>> {
+        let conn = self.conn_ref();
+        conn.query_row(
+            "SELECT last_listed FROM bucket_cache WHERE bucket_id = ?1",
+            [bucket_id],
+            |r| r.get(0),
+        )
+        .or_else(|err| match err {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other),
+        })
+    }
+
+    // -----------------------------------------------------------------------
+    // transfer_jobs / transfer_history
+    // -----------------------------------------------------------------------
+
+    /// Upsert the live-job mirror record.
+    pub fn record_transfer_job(&self, row: &JobRecord) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        conn.execute(
+            "INSERT INTO transfer_jobs
+                (job_id, kind, bucket_id, remote_key, local_path, expected_sha1,
+                 acked_sha1, parts_sent, parts_total, total_bytes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             ON CONFLICT(job_id) DO UPDATE SET
+                kind = excluded.kind,
+                bucket_id = excluded.bucket_id,
+                remote_key = excluded.remote_key,
+                local_path = excluded.local_path,
+                expected_sha1 = excluded.expected_sha1,
+                acked_sha1 = excluded.acked_sha1,
+                parts_sent = excluded.parts_sent,
+                parts_total = excluded.parts_total,
+                total_bytes = excluded.total_bytes,
+                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+            params![
+                row.job_id,
+                row.kind,
+                row.bucket_id,
+                row.remote_key,
+                row.local_path,
+                row.expected_sha1,
+                row.acked_sha1,
+                row.parts_sent,
+                row.parts_total,
+                row.total_bytes
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Settle a job: append to history and remove the live-job record in one
+    /// transaction. The checkpoint (if any) is intentionally left in place —
+    /// T011 decides its lifecycle.
+    pub fn record_history(&self, row: &HistoryRecord) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "INSERT INTO transfer_history
+                (job_id, kind, bucket_id, remote_key, local_path, total_bytes,
+                 outcome, error)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(job_id) DO UPDATE SET
+                kind = excluded.kind,
+                bucket_id = excluded.bucket_id,
+                remote_key = excluded.remote_key,
+                local_path = excluded.local_path,
+                total_bytes = excluded.total_bytes,
+                outcome = excluded.outcome,
+                error = excluded.error",
+            params![
+                row.job_id,
+                row.kind,
+                row.bucket_id,
+                row.remote_key,
+                row.local_path,
+                row.total_bytes,
+                row.outcome,
+                row.error
+            ],
+        )?;
+        tx.execute(
+            "DELETE FROM transfer_jobs WHERE job_id = ?1",
+            params![row.job_id],
+        )?;
+        tx.commit()
+    }
+
+    // -----------------------------------------------------------------------
+    // transfer_checkpoints (T011's durable shell)
+    // -----------------------------------------------------------------------
+
+    pub fn write_checkpoint(&self, job_id: u64, payload_json: &str) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        conn.execute(
+            "INSERT INTO transfer_checkpoints (job_id, payload_json) VALUES (?1, ?2)
+             ON CONFLICT(job_id) DO UPDATE SET payload_json = excluded.payload_json",
+            params![job_id, payload_json],
+        )?;
+        Ok(())
+    }
+
+    pub fn read_checkpoint(&self, job_id: u64) -> rusqlite::Result<Option<String>> {
+        let conn = self.conn_ref();
+        conn.query_row(
+            "SELECT payload_json FROM transfer_checkpoints WHERE job_id = ?1",
+            [job_id],
+            |r| r.get(0),
+        )
+        .or_else(|err| match err {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other),
+        })
+    }
+
+    pub fn delete_checkpoint(&self, job_id: u64) -> rusqlite::Result<usize> {
+        let conn = self.conn_ref();
+        conn.execute(
+            "DELETE FROM transfer_checkpoints WHERE job_id = ?1",
+            [job_id],
+        )
+    }
+
+    // -----------------------------------------------------------------------
+    // preferences
+    // -----------------------------------------------------------------------
+
+    pub fn get_preference(&self, key: &str) -> rusqlite::Result<Option<String>> {
+        let conn = self.conn_ref();
+        conn.query_row("SELECT value FROM preferences WHERE key = ?1", [key], |r| {
+            r.get(0)
+        })
+        .or_else(|err| match err {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other),
+        })
+    }
+
+    /// Set a preference; `None` clears it.
+    pub fn set_preference(&self, key: &str, value: Option<&str>) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        match value {
+            Some(v) => {
+                conn.execute(
+                    "INSERT INTO preferences (key, value) VALUES (?1, ?2)
+                     ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                    params![key, v],
+                )?;
+            }
+            None => {
+                conn.execute("DELETE FROM preferences WHERE key = ?1", [key])?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Row counts over the seven tables — diagnostics/debug helper.
+    pub fn row_counts(&self) -> rusqlite::Result<Vec<(&'static str, i64)>> {
+        let conn = self.conn_ref();
+        let mut out = Vec::new();
+        for table in [
+            "connections",
+            "bucket_cache",
+            "object_cache",
+            "transfer_jobs",
+            "transfer_checkpoints",
+            "transfer_history",
+            "preferences",
+        ] {
+            let n = conn.query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))?;
+            out.push((table, n));
+        }
+        Ok(out)
+    }
+}
