@@ -1,6 +1,6 @@
 # T012 — Bridge surface completion + app shell
 
-- **Status:** `slice-3 landed 2026-12-03` — vault wiring (connect form → opt-in save → keyring; kill/relaunch auto-restore live-proven with zero env creds; degraded banners + passphrase field landed, degraded live proof deferred — needs keyring-less env). Slices 1–3 all landed; slice-2 + slice-3 awaiting gate review. Deferral debt unchanged: T011 resume (later), Windows build (slice 4). **Post-slice-2 follow-up DONE (`c098ce2` 2026-12-02):** enqueue surface shipped behind OS file pickers (frontend-only) — see the slice-2 block below.
+- **Status:** `slice-3 landed 2026-12-03` — vault wiring (connect form → opt-in save → keyring; kill/relaunch auto-restore live-proven with zero env creds; degraded banners + passphrase field landed, degraded live proof deferred — needs keyring-less env). Slices 1–3 all landed; **slice-2 + slice-3 gate reviews PASSED 2026-12-03 (user — s2 "can go ahead", s3 "can go ahead")**. Deferral debt unchanged: T011 resume (later), Windows build (slice 4). **Post-slice-2 follow-up DONE (`c098ce2` 2026-12-02):** enqueue surface shipped behind OS file pickers (frontend-only) — see the slice-2 block below.
 - **Milestone:** M3 ([index.md](../index.md))
 - **Depends on:** [T003](T003-ffi-spike-android-and-d3-decision.md) done; [T011](T011-durable-checkpoints-resume.md)/[T009](T009-credential-vault.md) deferred to slices by the slice plan below
 

@@ -1,6 +1,6 @@
 # T009 — Credential vault per D4
 
-- **Status:** in-progress (landed 2026-12-02 `41d63b6` — `SecretVault` in app-core: keyring primary live-proven on the dev desktop, argon2id + chacha20poly1305 file fallback, NullVault for loose; D4 degraded carrier `VaultOpen.degraded` (UI surfacing rider → T012 slice-3); restore seam `saved_credential`/`restore_connection`/`restore_saved_connections`; 8 tests incl. byte-level no-secret-into-DB sweep; all gates green — awaiting gate review)
+- **Status:** in-progress (landed 2026-12-02 `41d63b6` — `SecretVault` in app-core: keyring primary live-proven on the dev desktop, argon2id + chacha20poly1305 file fallback, NullVault for loose; D4 degraded carrier `VaultOpen.degraded` (UI surfacing rider → T012 slice-3); restore seam `saved_credential`/`restore_connection`/`restore_saved_connections`; 8 tests incl. byte-level no-secret-into-DB sweep; all gates green — **gate review PASSED 2026-12-03 (user: "T009 is alright proceed")**)
 - **Milestone:** M1 ([index.md](../index.md))
 - **Depends on:** [T006](T006-local-db-foundation.md) — DB stores references, vault owns secrets
 
