@@ -1,0 +1,31 @@
+//! Transfer engine (T010) — the plan §9 critical component, headless per
+//! D2: *the engine must be hostable while no UI engine is alive*, Flutter
+//! is one client of it, never its host.
+//!
+//! Slice-1 laws (plan/tasks/T010-transfer-engine-core.md):
+//! 1. **Client-agnostic.** The engine never imports `b2-client`; all wire
+//!    work goes through the [`TransferOpExecutor`] seam. The real executor
+//!    lands in slice 2; tests drive fakes; everything stays provable
+//!    headless.
+//! 2. **Attach/detach never affects the engine** — broadcast events +
+//!    snapshot-on-attach (events.rs).
+//! 3. **Pause/cancel are checkpoint-bound** — between ops, never
+//!    interrupting (core.rs).
+//! 4. **Taxonomy-aware retry, never doubled** (retry.rs).
+//! 5. **Budgets per connection under one global semaphore** (budget.rs).
+
+mod budget;
+mod core;
+mod events;
+mod executor;
+mod job;
+mod retry;
+#[cfg(test)]
+mod tests;
+
+pub use budget::{BudgetConfig, BudgetPermit, Budgets};
+pub use core::EngineHandle;
+pub use events::{EventBus, TransferEvent};
+pub use executor::{OpFuture, OpReceipt, ProgressReporter, TransferOp, TransferOpExecutor};
+pub use job::{ConnectionId, JobId, JobKind, JobOutcome, JobSnapshot, JobSpec, JobState};
+pub use retry::RetryPolicy;

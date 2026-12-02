@@ -52,7 +52,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
 | ID | Task | Status | Depends on |
 |---|---|---|---|
-| [T010](tasks/T010-transfer-engine-core.md) | Transfer engine core (jobs, concurrency budgets, events, retry) | not-started | T007, T008 |
+| [T010](tasks/T010-transfer-engine-core.md) | Transfer engine core (jobs, concurrency budgets, events, retry) | in-progress (slice 1 done, client-agnostic) | T007, T008 |
 | [T011](tasks/T011-durable-checkpoints-resume.md) | Durable checkpoints + resume across process death | not-started | T010, T006 |
 
 ### M3 — Phase 3: Flutter integration (desktop)

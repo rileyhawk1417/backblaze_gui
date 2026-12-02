@@ -7,8 +7,10 @@
 
 pub mod capabilities;
 pub mod connection;
+pub mod engine;
 
 pub use capabilities::AppCapabilities;
 pub use connection::{
     Connection, ConnectionError, ConnectionProfile, DownloadPayload, FileListing,
 };
+pub use engine::{EngineHandle, JobSpec, RetryPolicy, TransferOpExecutor};

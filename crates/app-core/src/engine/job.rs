@@ -1,0 +1,221 @@
+//! Job model — one transfer job = one B2 file operation with a lifecycle
+//! state machine (T010 slice 1).
+//!
+//! Law: the state machine is small and enforced. Every transition goes
+//! through [`JobState::can_transition_to`] — including the engine's own
+//! internal sets (they `expect()` on it), so an illegal move is a panic in
+//! tests and a bug in production, never silent state drift.
+
+pub type JobId = u64;
+
+/// Engine-local handle for one stored connection. The engine never queries
+/// credentials — it drives ops; the executor (slice 2) resolves the session.
+pub type ConnectionId = u64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobKind {
+    Upload,
+    Download,
+}
+
+/// What a job does. In-memory payloads for slice 1 (documented deferral:
+/// disk streaming lands with the real executor in slice 2).
+#[derive(Debug, Clone)]
+pub enum JobSpec {
+    Upload {
+        connection_id: ConnectionId,
+        bucket_id: String,
+        file_name: String,
+        content_type: String,
+        payload: std::sync::Arc<Vec<u8>>,
+        /// Server-acknowledged sha1 must equal sha1(payload) — engine-side
+        /// integrity law (T004 verdict): verify on completion, fail loud.
+        expected_sha1: Option<String>,
+    },
+    Download {
+        connection_id: ConnectionId,
+        file_id: String,
+        file_name: String,
+        /// Listing-provided sha1 — compared against the received payload.
+        expected_sha1: String,
+    },
+}
+
+impl JobSpec {
+    pub fn kind(&self) -> JobKind {
+        match self {
+            JobSpec::Upload { .. } => JobKind::Upload,
+            JobSpec::Download { .. } => JobKind::Download,
+        }
+    }
+
+    pub fn connection_id(&self) -> ConnectionId {
+        match self {
+            JobSpec::Upload { connection_id, .. } | JobSpec::Download { connection_id, .. } => {
+                *connection_id
+            }
+        }
+    }
+
+    pub fn name(&self) -> &str {
+        match self {
+            JobSpec::Upload { file_name, .. } | JobSpec::Download { file_name, .. } => file_name,
+        }
+    }
+
+    pub fn bytes_total(&self) -> u64 {
+        match self {
+            JobSpec::Upload { payload, .. } => payload.len() as u64,
+            JobSpec::Download { .. } => 0, // unknown until the receipt reports
+        }
+    }
+}
+
+/// Lifecycle states (task-file law: queued/running/paused/cancelling/done/
+/// failed, plus `pausing` — the in-flight checkpoint arrival state).
+///
+/// Results are carried by `JobOutcome` on the snapshot, NOT by states: a
+/// cancelled job settles into `Done` with `outcome = Cancelled`, matching
+/// the six-state law in the plan.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JobState {
+    Queued,
+    Running,
+    Pausing,
+    Paused,
+    Cancelling,
+    Done,
+    Failed,
+}
+
+impl JobState {
+    /// Legal transitions:
+    ///
+    /// ```text
+    /// Queued   → Running | Pausing | Cancelling
+    /// Running  → Pausing | Cancelling | Done | Failed
+    /// Pausing  → Paused | Cancelling | Done | Failed
+    /// Paused   → Queued | Cancelling
+    /// Cancelling → Done
+    /// Failed   → Queued            (explicit requeue)
+    /// Done     → ∅                 (terminal)
+    /// ```
+    pub fn can_transition_to(self, to: JobState) -> bool {
+        use JobState::*;
+        matches!(
+            (self, to),
+            (Queued, Running)
+                | (Queued, Pausing)
+                | (Queued, Cancelling)
+                | (Running, Pausing)
+                | (Running, Cancelling)
+                | (Running, Done)
+                | (Running, Failed)
+                | (Pausing, Paused)
+                | (Pausing, Cancelling)
+                | (Pausing, Done)
+                | (Pausing, Failed)
+                | (Paused, Queued)
+                | (Paused, Cancelling)
+                | (Cancelling, Done)
+                | (Failed, Queued)
+        )
+    }
+
+    /// `Done` is the only final state; `Failed` is settled-but-requeueable.
+    pub fn is_final(self) -> bool {
+        matches!(self, JobState::Done)
+    }
+
+    /// The engine's wait helper considers `Failed` terminal too (the task
+    /// will not progress without explicit requeue).
+    pub fn is_settled(self) -> bool {
+        matches!(self, JobState::Done | JobState::Failed)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobOutcome {
+    Completed,
+    Cancelled,
+    Failed(String),
+}
+
+#[derive(Debug, Clone)]
+pub struct JobSnapshot {
+    pub id: JobId,
+    pub kind: JobKind,
+    pub connection_id: ConnectionId,
+    pub name: String,
+    pub state: JobState,
+    pub outcome: Option<JobOutcome>,
+    pub bytes_total: u64,
+    pub bytes_done: u64,
+    pub attempts: u32,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn state_machine_legal_transitions() {
+        let legal = [
+            (JobState::Queued, JobState::Running),
+            (JobState::Queued, JobState::Pausing),
+            (JobState::Queued, JobState::Cancelling),
+            (JobState::Running, JobState::Pausing),
+            (JobState::Running, JobState::Cancelling),
+            (JobState::Running, JobState::Done),
+            (JobState::Running, JobState::Failed),
+            (JobState::Pausing, JobState::Paused),
+            (JobState::Pausing, JobState::Cancelling),
+            (JobState::Pausing, JobState::Done),
+            (JobState::Pausing, JobState::Failed),
+            (JobState::Paused, JobState::Queued),
+            (JobState::Paused, JobState::Cancelling),
+            (JobState::Cancelling, JobState::Done),
+            (JobState::Failed, JobState::Queued),
+        ];
+        for (from, to) in legal {
+            assert!(
+                from.can_transition_to(to),
+                "{from:?} → {to:?} must be legal"
+            );
+        }
+    }
+
+    #[test]
+    fn state_machine_illegal_transitions() {
+        let illegal = [
+            (JobState::Queued, JobState::Done),
+            (JobState::Queued, JobState::Paused),
+            (JobState::Queued, JobState::Failed),
+            (JobState::Running, JobState::Queued),
+            (JobState::Running, JobState::Paused),
+            (JobState::Pausing, JobState::Queued),
+            (JobState::Pausing, JobState::Running),
+            (JobState::Paused, JobState::Running),
+            (JobState::Paused, JobState::Done),
+            (JobState::Cancelling, JobState::Running),
+            (JobState::Cancelling, JobState::Failed),
+            (JobState::Cancelling, JobState::Paused),
+            (JobState::Failed, JobState::Running),
+            (JobState::Done, JobState::Queued),
+        ];
+        for (from, to) in illegal {
+            assert!(
+                !from.can_transition_to(to),
+                "{from:?} → {to:?} must be illegal"
+            );
+        }
+    }
+
+    #[test]
+    fn terminal_notions_split() {
+        assert!(JobState::Done.is_final());
+        assert!(!JobState::Failed.is_final());
+        assert!(JobState::Failed.is_settled());
+        assert!(!JobState::Paused.is_settled());
+    }
+}
