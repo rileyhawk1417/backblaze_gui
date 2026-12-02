@@ -36,12 +36,12 @@ Client-side contract: error parsing has NO lookahead — `b2_or_err` grabs the b
 ### b2_authorize_account
 - **GET** realm + `Basic` auth header, no body. (SDK's POST-empty also accepted — GET is our canonical.)
 - v4 nests: `apiInfo.storageApi` — our DTOs read ONLY that subtree.
-- Storage-api facts from M1 capture: `absoluteMinimumPartSize` 5_000_000 (fits u32 by construction); `recommendedPartSize` 100_000_000 (must be `u64`); 30 `capabilities`; `api_url`/`download_url`/`s3_api_url`.
+- Storage-api facts from M1 capture: `absoluteMinimumPartSize` 5_000_000 (fits u32 by construction); `recommendedPartSize` 100_000_000 (must be `u64`); `api_url`/`download_url`/`s3_api_url`. **Capability list drifts server-side**: 30 at M1 (2026-11-24) → 29 at T007 slice 1 (2026-11-29) — never pin a count; always count what the auth response carries.
 - TODO(t004): capture full authorize fixture (currently only harness-printed facts, no file).
 
 ### b2_get_upload_url
 - Request: `{ "bucketId": ... }` (JSON body, POST to `api_url`).
-- Response: `{ bucketId, uploadUrl, authorizationToken }` — per-call credentials; uploadUrl binds bucket+auth. Lifetime claimed ~24h (doc-sourced. TODO(t004): verify reuse across multiple uploads in one session).
+- Response: `{ bucketId, uploadUrl, authorizationToken }` — per-call credentials; uploadUrl binds bucket+auth. **Confirmed exactly these three fields live (2026-11-29)**: the fixture's `"fileId"` was a typed-echo artifact (see custody caveat in DTO laws), not wire data. Lifetime claimed ~24h (doc-sourced. TODO(t004): verify reuse across multiple uploads in one session).
 - Fixture: `get_upload_url_success` ✔ 2026-11-29.
 
 ### b2_upload_file
@@ -49,6 +49,8 @@ Client-side contract: error parsing has NO lookahead — `b2_or_err` grabs the b
 - Default encryption: `SSE-B2` / `AES256` applied with zero request headers.
 - Response = the `FileInfo` shape (see below). 7000-byte header limit (doc-sourced. TODO(t004)).
 - Header-name law: forbidden/aliased headers (e.g. raw `Content-Disposition` vs `X-Bz-Info-…`) — TODO(t004): verify the full allowed set.
+- **✔ live (2026-11-29):** `X-Bz-File-Name` is percent-encoded client-side (space + non-ASCII proven) and decoded server-side — names round-trip byte-exact through upload → get_file_info → list_file_names. Encoding is always-on (RFC 3986 unreserved set = alphanumeric + `-_.~`); over-encoding plain names is harmless because the server decodes.
+- Error-policy note (b2-client): upload-auth-token failures are NOT the session-expired path — no re-auth replay on the third host; the retry answer is re-acquiring the upload URL (slice-3 policy).
 - Fixture: `upload_file_success` ✔ 2026-11-29. SHA1 gate: computed == receipt == get_file_info == re-downloaded bytes (verified live 2026-11-29, all four lanes).
 
 ### b2_get_file_info
@@ -77,13 +79,16 @@ Client-side contract: error parsing has NO lookahead — `b2_or_err` grabs the b
 
 One wire object family ⇒ one DTO (`crates/harness/src/types/files.rs`): upload receipt, get_file_info, finish_large_file, copy_file, hide_file.
 - `legalHold`, `fileRetention` are NESTED `{isClientAuthorizedToRead, value}` — always sent; `Option` fields inside `value` decode to `None` silently if mis-typed (the silent-data-loss trap that motivated fixture tests).
+- **✔ live (2026-11-29, T007 slice-2 gate):** nested shape confirmed against the real API with a required `bool` decode. Nuances the M2 typed-echo fixtures could NOT show: an authorized key (`master`) receives `fileRetention.value` as a **present-but-empty object** `{mode: null, retainUntilTimestamp: null}` — NOT null — while `legalHold.value` IS null. (b2sdk simulator's `_file_retention_dict` matches.) The harness `FileInfo` had `file_retention: FileRetentionValue` (flat) and silently swallowed the wrapper + inner object — fixed in harness + b2-client 2026-11-29.
+- **✔ live (2026-11-29, T007 slice-2 gate):** `X-Bz-File-Name` percent-encoding — the client encodes the name (space + non-ASCII proven), the server decodes it; the name round-trips byte-exact through upload → `get_file_info` → `list_file_names`. Download-side `x-bz-file-name` decoding mirrors this.
 - `serverSideEncryption`: `{algorithm, mode}` always present.
 - `contentSha1`: hex for small files, literal `"none"` for finished large files.
 - `fileInfo` (custom metadata) = `BTreeMap<String, String>` — headers prefixed `X-Bz-Info-`.
 
 ## DTO/serde laws the fixtures taught us
 
-1. Loud > silent: type mismatches that error at decode are *friends*; `Option` fields mis-typed decode to `None` and *lie* (fileRetention bug class).
+1. Loud > silent: type mismatches that error at decode are *friends*; `Option` fields mis-typed decode to `None` and *lie* (fileRetention bug class). The `fileRetention` wrapper's `isClientAuthorizedToRead` is a REQUIRED `bool` for exactly this reason — a flat wire shape fails decode instead of lying.
 2. One wire object ⇒ one type; aliases allowed for prose only; coincidental overlaps stay separate (see: `UploadPart` alias drift — TODO: real part-receipt DTO in T007).
 3. `u64` for anything byte-ish or ms-epoch; `u32` only where the domain can't outgrow it (part counts, minimum parts).
 4. Serialize derives on response DTOs too — fixtures and FFI both need it.
+5. **Fixture custody caveat (learned 2026-11-29):** the current 6 fixtures are **typed echoes** — captured as `serde_json::to_value(decoded_struct)`, not raw bodies. They faithfully mirror what the struct could express and what the live decode DID accept, but they underreport raw wire fields the struct didn't model (e.g. the `get_upload_url` fixture's `"fileId": "(redacted)"` is a struct echo — the real v4 response is exactly `{bucketId, uploadUrl, authorizationToken}`). Future captures (T004 batch 3) must capture the RAW body Value; existing fixtures stay as-is (locked). Decode-shape tests (T028) therefore test what the struct accepts, while live gates arbitrate the wire.
