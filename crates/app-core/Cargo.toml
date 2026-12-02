@@ -4,3 +4,5 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+b2-client = { path = "../b2-client" }
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "net", "time"] }

@@ -15,6 +15,8 @@ Secret storage layer in `app-core`: OS-native storage when present, passphrase-e
 - **Sub-decision to make here:** single master secret vs per-connection secrets — weigh recovery UX (losing one secret shouldn't nuke all connections) vs friction. Record the decision + rationale in the task file.
 - **Degraded mode is loud:** when only the fallback is available, emit an app event the UI must surface (D4: surfaced, not silent).
 - Vault API shape: store/fetch/delete by connection id; plaintext never touches the DB (test with T006).
+- **User direction banked (2026-12-02, T012 start):** dev/testing uses env-var credentials (already how the harness runs); later the goal is OS keyring storage so secrets "don't get leaked too easily within the app store" context. Keyrings differ per OS — a backup/fallback option must be considered up front (the encrypted-file fallback in D4 IS that backup; treat it as required design, not an afterthought).
+- **Slice-1 debt registered here (T012):** the connection UI ships WITHOUT persistence and WITHOUT the vault — key material lives only in Rust memory for the process lifetime, entered via env prefill or manual field. No plaintext on disk. The vault (this task) replaces the handoff point; the UI's connect form must be reviewed against the vault API before M3 close.
 
 ## Done-conditions
 

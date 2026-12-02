@@ -1,0 +1,292 @@
+//! T012 slice-1 — the production data surface over app-core.
+//!
+//! Layering (`D1`): this crate never touches `b2-client` directly. Every
+//! function here forwards to [`app_core::connection::Connection`] and maps
+//! the result into flat DTOs that FRB can carry. Three standing laws:
+//!
+//! 1. **No internal Rust types leak.** Bridge-owned structs/enums only; core
+//!    types are mirrored, never re-exported.
+//! 2. **Numbers law** (T002 friction note applied): sizes/timestamps stay
+//!    `u64` → Dart `BigInt`. No u32 truncation games.
+//! 3. **Errors cross as the T007 taxonomy.** One sealed enum
+//!    ([`BridgeError`]); a mapped variant carries the b2 status/code/message,
+//!    transport and contract failures get their own variants.
+
+use app_core::{AppCapabilities, Connection, ConnectionError, DownloadPayload, FileListing};
+
+/// The process' capability preset (D6 plumbing) — now crossing the REAL type.
+/// Capabilities are config, not state: `#[frb(sync)]`.
+#[flutter_rust_bridge::frb(sync)]
+pub fn get_app_capabilities() -> AppCapabilitiesDto {
+    AppCapabilitiesDto::from(AppCapabilities::default())
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppCapabilitiesDto {
+    pub multi_connection: bool,
+    pub version_management: bool,
+    pub permanent_delete: bool,
+    pub sharing_links: bool,
+    pub deep_search: bool,
+}
+
+impl From<AppCapabilities> for AppCapabilitiesDto {
+    fn from(c: AppCapabilities) -> Self {
+        Self {
+            multi_connection: c.multi_connection,
+            version_management: c.version_management,
+            permanent_delete: c.permanent_delete,
+            sharing_links: c.sharing_links,
+            deep_search: c.deep_search,
+        }
+    }
+}
+
+/// The boundary error taxonomy. FRB turns the variants into a Dart sealed
+/// class; the shell matches on them for user-facing messages.
+#[derive(Debug, Clone)]
+pub enum BridgeError {
+    /// B2 answered with an error body (or the client synthesized one).
+    B2 {
+        status: u16,
+        code: String,
+        message: String,
+        retry_after: Option<u64>,
+    },
+    /// Transport: connection refused/timeout/TLS — no b2 body existed.
+    Transport { message: String },
+    /// Wire contract violation (b2-client law: fails loud, never guesses).
+    InvalidResponse { what: String },
+}
+
+impl From<ConnectionError> for BridgeError {
+    fn from(err: ConnectionError) -> Self {
+        match err {
+            ConnectionError::B2 {
+                status,
+                code,
+                message,
+                retry_after,
+            } => BridgeError::B2 {
+                status,
+                code,
+                message,
+                retry_after,
+            },
+            ConnectionError::Transport { message } => BridgeError::Transport { message },
+            ConnectionError::InvalidResponse { what } => BridgeError::InvalidResponse { what },
+        }
+    }
+}
+
+/// Opaque Rust-side live connection. Dart holds the handle; fields stay
+/// private (D2/T002 crossing 6: lifecycle is explicit, dispose triggers Rust
+/// drop).
+#[flutter_rust_bridge::frb(opaque)]
+pub struct ConnectionHandle {
+    inner: Connection,
+}
+
+impl ConnectionHandle {
+    /// `b2_authorize_account` + session establishment. Dev creds arrive as
+    /// arguments (env-var prefill at the Dart side); the T009 vault replaces
+    /// this handoff later.
+    pub fn connect(key_id: String, app_key: String) -> Result<ConnectionHandle, BridgeError> {
+        let inner = Connection::connect(&key_id, &app_key)?;
+        Ok(Self { inner })
+    }
+
+    /// Display/decision snapshot of the succeeded authorize.
+    pub fn profile(&self) -> Result<ConnectionProfileDto, BridgeError> {
+        let p = self.inner.profile()?;
+        Ok(ConnectionProfileDto {
+            account_id: p.account_id,
+            api_url: p.api_url,
+            s3_api_url: p.s3_api_url,
+            download_url: p.download_url,
+            allowed_capabilities: p.allowed_capabilities,
+        })
+    }
+
+    pub fn list_buckets(&self) -> Result<Vec<BucketDto>, BridgeError> {
+        let buckets = self.inner.list_buckets()?;
+        Ok(buckets
+            .into_iter()
+            .map(|b| BucketDto {
+                bucket_id: b.bucket_id,
+                bucket_name: b.bucket_name,
+                bucket_type: b.bucket_type,
+            })
+            .collect())
+    }
+
+    /// One names-page. `bucket_id` required; pass start_file_name back from
+    /// [`FileListingDto::next_file_name`] to walk pages.
+    pub fn list_files(
+        &self,
+        bucket_id: String,
+        prefix: Option<String>,
+        start_file_name: Option<String>,
+        max_file_count: Option<u32>,
+    ) -> Result<FileListingDto, BridgeError> {
+        let listing: FileListing =
+            self.inner
+                .list_files(&bucket_id, prefix, start_file_name, max_file_count)?;
+        Ok(FileListingDto {
+            files: listing
+                .files
+                .into_iter()
+                .map(|f| FileSummaryDto {
+                    file_id: f.file_id,
+                    file_name: f.file_name,
+                    content_length: f.content_length,
+                    content_type: f.content_type,
+                    upload_timestamp_ms: f.upload_timestamp,
+                })
+                .collect(),
+            next_file_name: listing.next_file_name,
+        })
+    }
+
+    /// Small-file upload (whole body in memory; the streaming engine is
+    /// T010/T011, not this).
+    pub fn upload_small(
+        &self,
+        bucket_id: String,
+        file_name: String,
+        content_type: String,
+        data: Vec<u8>,
+    ) -> Result<UploadReceiptDto, BridgeError> {
+        let info = self
+            .inner
+            .upload_small(&bucket_id, &file_name, &content_type, data)?;
+        Ok(UploadReceiptDto {
+            file_id: info.file_id,
+            file_name: info.file_name,
+            content_length: info.content_length,
+            content_sha1: info.content_sha1,
+        })
+    }
+
+    pub fn download_bytes(&self, file_id: String) -> Result<DownloadDto, BridgeError> {
+        let DownloadPayload {
+            file_name,
+            content_sha1,
+            data,
+        } = self.inner.download_bytes(&file_id)?;
+        Ok(DownloadDto {
+            file_name,
+            content_sha1,
+            data,
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct ConnectionProfileDto {
+    pub account_id: String,
+    pub api_url: String,
+    pub s3_api_url: String,
+    pub download_url: String,
+    pub allowed_capabilities: Vec<String>,
+}
+
+/// Buckets as the sidebar/list needs them. Deliberately NOT the full
+/// `BucketInfo`: options/cors/replication are feature-slice data, not shell
+/// data (grow-then-split when a feature needs them).
+#[derive(Debug, Clone)]
+pub struct BucketDto {
+    pub bucket_id: String,
+    pub bucket_name: String,
+    pub bucket_type: String,
+}
+
+/// File listing entry + the single cursor this page shape has.
+#[derive(Debug, Clone)]
+pub struct FileSummaryDto {
+    pub file_id: String,
+    pub file_name: String,
+    pub content_length: u64,
+    pub content_type: String,
+    pub upload_timestamp_ms: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct FileListingDto {
+    pub files: Vec<FileSummaryDto>,
+    pub next_file_name: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct UploadReceiptDto {
+    pub file_id: String,
+    pub file_name: String,
+    pub content_length: u64,
+    pub content_sha1: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct DownloadDto {
+    pub file_name: String,
+    pub content_sha1: String,
+    pub data: Vec<u8>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn caps() -> AppCapabilities {
+        AppCapabilities::default()
+    }
+
+    #[test]
+    fn capabilities_dto_mirrors_core() {
+        let c = caps();
+        let dto = AppCapabilitiesDto::from(c);
+        assert_eq!(dto.multi_connection, c.multi_connection);
+        assert_eq!(dto.version_management, c.version_management);
+        assert_eq!(dto.permanent_delete, c.permanent_delete);
+        assert_eq!(dto.sharing_links, c.sharing_links);
+        assert_eq!(dto.deep_search, c.deep_search);
+    }
+
+    #[test]
+    fn core_error_maps_field_for_field() {
+        let err = ConnectionError::B2 {
+            status: 401,
+            code: "unauthorized".into(),
+            message: "wrong key".into(),
+            retry_after: None,
+        };
+        match BridgeError::from(err) {
+            BridgeError::B2 {
+                status,
+                code,
+                message,
+                retry_after,
+            } => {
+                assert_eq!(status, 401);
+                assert_eq!(code, "unauthorized");
+                assert_eq!(message, "wrong key");
+                assert_eq!(retry_after, None);
+            }
+            other => panic!("expected B2 variant, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn transport_and_contract_errors_map() {
+        let transport = BridgeError::from(ConnectionError::Transport {
+            message: "conn refused".into(),
+        });
+        assert!(matches!(transport, BridgeError::Transport { .. }));
+        let contract = BridgeError::from(ConnectionError::InvalidResponse {
+            what: "missing header".into(),
+        });
+        match contract {
+            BridgeError::InvalidResponse { what } => assert_eq!(what, "missing header"),
+            other => panic!("expected InvalidResponse variant, got {other:?}"),
+        }
+    }
+}

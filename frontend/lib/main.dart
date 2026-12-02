@@ -3,11 +3,15 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import 'boundary_lab.dart';
+import 'pages/connection_page.dart';
+import 'pages/diagnostics_page.dart';
+import 'pages/storage_page.dart';
+import 'state/app_state.dart';
 import 'src/rust/frb_generated.dart';
 
 // T002: RUN_BOUNDARY_LAB=true turns the app into a self-driving probe
-// harness (no UI, prints [LAB] lines, exits 0/1). Normal runs keep the
-// placeholder shell. The real shell is T012's job.
+// harness (no UI, prints [LAB] lines, exits 0/1). Normal runs get the
+// T012 slice-1 shell.
 const _labAutoRun = bool.fromEnvironment('RUN_BOUNDARY_LAB', defaultValue: false);
 
 Future<void> main() async {
@@ -24,39 +28,102 @@ class BackblazeGuiApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'backblaze_gui',
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: Colors.brown),
+    return AppStateScope(
+      notifier: AppState(),
+      child: Builder(
+        builder: (context) {
+          final state = AppStateScope.of(context, listen: false);
+          return AnimatedBuilder(
+            animation: state,
+            builder: (context, _) => MaterialApp(
+              title: 'backblaze_gui',
+              theme: ThemeData(
+                useMaterial3: true,
+                colorScheme: ColorScheme.fromSeed(seedColor: Colors.brown),
+              ),
+              darkTheme: ThemeData(
+                useMaterial3: true,
+                brightness: Brightness.dark,
+                colorScheme: ColorScheme.fromSeed(
+                  seedColor: Colors.brown,
+                  brightness: Brightness.dark,
+                ),
+              ),
+              themeMode: state.themeMode,
+              home: const AppShell(),
+            ),
+          );
+        },
       ),
-      home: const HomeShell(),
     );
   }
 }
 
-class HomeShell extends StatelessWidget {
-  const HomeShell({super.key});
+/// Desktop-first shell: rail navigation, three destinations — connect,
+/// browse, and (diagnostics) the T002 boundary lab kept as engine plumbing.
+class AppShell extends StatefulWidget {
+  const AppShell({super.key});
+
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  int _index = 0;
+
+  static const _pages = [
+    ConnectionPage(),
+    StoragePage(),
+    DiagnosticsPage(),
+  ];
+  static const _labels = ['Connection', 'Storage', 'Diagnostics'];
+  static const _icons = [
+    Icons.link_outlined,
+    Icons.folder_outlined,
+    Icons.science_outlined,
+  ];
+  static const _selectedIcons = [
+    Icons.link,
+    Icons.folder,
+    Icons.science,
+  ];
 
   @override
   Widget build(BuildContext context) {
+    final state = AppStateScope.of(context, listen: true);
     return Scaffold(
-      appBar: AppBar(title: const Text('backblaze_gui shell — T002')),
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Text('Placeholder shell — the real shell is T012.'),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              icon: const Icon(Icons.science),
-              label: const Text('Open Boundary Lab'),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(builder: (_) => const BoundaryLabPage()),
-              ),
-            ),
-          ],
-        ),
+      appBar: AppBar(
+        title: Text('${_labels[_index]} — backblaze_gui'),
+        actions: [
+          IconButton(
+            tooltip: 'Cycle theme (light → dark → system)',
+            icon: switch (state.themeMode) {
+              ThemeMode.light => const Icon(Icons.light_mode_outlined),
+              ThemeMode.dark => const Icon(Icons.dark_mode_outlined),
+              ThemeMode.system => const Icon(Icons.settings_brightness_outlined),
+            },
+            onPressed: state.toggleTheme,
+          ),
+        ],
+      ),
+      body: Row(
+        children: [
+          NavigationRail(
+            selectedIndex: _index,
+            onDestinationSelected: (i) => setState(() => _index = i),
+            labelType: NavigationRailLabelType.all,
+            destinations: [
+              for (var i = 0; i < _labels.length; i++)
+                NavigationRailDestination(
+                  icon: Icon(_icons[i]),
+                  selectedIcon: Icon(_selectedIcons[i]),
+                  label: Text(_labels[i]),
+                ),
+            ],
+          ),
+          const VerticalDivider(width: 1),
+          Expanded(child: _pages[_index]),
+        ],
       ),
     );
   }

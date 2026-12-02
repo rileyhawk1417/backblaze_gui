@@ -6,5 +6,9 @@
 //! framework (plan §4; D2 core-as-a-service invariant lives in the engine).
 
 pub mod capabilities;
+pub mod connection;
 
 pub use capabilities::AppCapabilities;
+pub use connection::{
+    Connection, ConnectionError, ConnectionProfile, DownloadPayload, FileListing,
+};

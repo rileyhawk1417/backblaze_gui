@@ -59,7 +59,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
 | ID | Task | Status | Depends on |
 |---|---|---|---|
-| [T012](tasks/T012-bridge-surface-app-shell.md) | Bridge surface completion + app shell | not-started | T003, T011, T009 |
+| [T012](tasks/T012-bridge-surface-app-shell.md) | Bridge surface completion + app shell | **slice-1 landed 2026-12-02** (data surface + shell, live-verified; slices 2–4 pending: engine events, vault, Windows) | T003; T011/T009 deferred to slices |
 | [T013](tasks/T013-connection-management-ux.md) | Connection management UX | not-started | T012, T009, T006 |
 | [T014](tasks/T014-browse-ui-cache-rules.md) | Browse UI + cache/freshness rules + filename↔key mapping | not-started | T012, T007, T006 |
 | [T015](tasks/T015-transfer-ux-directory-transfers.md) | Transfer UX + directory up/down + error presentation | not-started | T014, T011 |

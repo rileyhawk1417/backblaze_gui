@@ -9,6 +9,7 @@ crate-type = ["cdylib", "lib"]
 [dependencies]
 flutter_rust_bridge = "=2.13.0"
 anyhow = "1"
+app-core = { path = "../app-core" }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(frb_expand)'] }
