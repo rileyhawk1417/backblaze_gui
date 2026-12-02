@@ -44,7 +44,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 | ID | Task | Status | Depends on |
 |---|---|---|---|
 | [T006](tasks/T006-local-db-foundation.md) | Local DB foundation (schema, migrations, no-plaintext rule) | not-started | T001 |
-| [T007](tasks/T007-client-auth-session-core-calls.md) | B2 client: auth/session + core object calls (fixture-mocked) | **in-progress** (slice 1 + slice 2 upload path landed + live-verified, 2026-11-29) | T001, T004 |
+| [T007](tasks/T007-client-auth-session-core-calls.md) | B2 client: auth/session + core object calls (fixture-mocked) | **in-progress** (slices 1–3 landed + live-verified: auth/session, upload path, object-call set + retry policy; slice 4 large-files next — 2026-12-02) | T001, T004 |
 | [T008](tasks/T008-client-multipart-large-files.md) | B2 client: multipart large files + checksum policy | not-started | T007 |
 | [T009](tasks/T009-credential-vault.md) | Credential vault per D4 | not-started | T006 |
 

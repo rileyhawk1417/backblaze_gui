@@ -60,8 +60,23 @@ Client-side contract: error parsing has NO lookahead — `b2_or_err` grabs the b
 ### b2_download_file_by_id
 - GET `download_url/b2api/v4/b2_download_file_by_id?fileId=...`
 - Metadata comes back in **`x-bz-*` response headers**; body is raw bytes. Contract lives in the headers — our DTO parses `fileId`, `fileName`, `contentType`, `contentSha1`, `uploadTimestamp`, `x-bz-info-*` map.
+- **✔ live (2026-12-02, T007 slice-3 gate):** `x-bz-file-name` / `x-bz-info-*` values arrive in **URL-QUERY flavor encoding** — space→`+`, literal `+`→`%2B` (live-probed), `é`→`%C3%A9`, `&`→`%26`, `~` verbatim. Decode law: map `+`→`%20` then percent-decode — lossless (a literal `+` can never appear unencoded). Fixture: `download_headers_plus_encoding_success` ✔ 2026-12-02.
 - Fixture: `download_file_by_id_headers_success` ✔ 2026-11-29 (bytes excluded by design).
 - TODO(t004): `Range` header behavior; download-authorization-token path for private buckets (T019 territory).
+
+### b2_get_download_authorization
+- **✔ live (2026-12-02, T007 slice-3 gate):** response is EXACTLY `{authorizationToken, bucketId, fileNamePrefix}` — **no `expirationTimestamp` on live v4** (doc-scrape-era assumption removed; b2sdk's simulator sends one, the real API does not). Token allows downloads under the prefix WITHOUT the session token.
+- Fixture: `get_download_authorization_success` ✔ 2026-12-02 (first RAW-value capture batch).
+
+### b2_hide_file / b2_copy_file / b2_delete_file_version
+- **✔ live (2026-12-02, T007 slice-3 gate):** hide receipt = `FileInfo` shape MINUS `fileRetention`/`legalHold`/`serverSideEncryption` (raw keys verified) → the trio is `Option` in b2-client `FileInfo`. Copy receipt DOES carry them (decodes as full FileInfo). Hide is NOT idempotent: hidden-then-hidden → 400 `already_hidden`.
+- `b2_delete_file_version` removes ONE version (the `fileId` IS the version). Removing a NAME = delete every version incl. hide markers (current design for app deletes).
+- Fixtures: `hide_file_success` ✔ 2026-12-02 (RAW-value capture batch).
+
+### b2_create_bucket / b2_update_bucket (capability-gated in the app)
+- **✔ live (2026-12-02, T007 slice-3 gate):** create → full bucket object; update same-type → 200 with `revision` bump; response keys match the client's 12-field `BucketInfo` model exactly (incl. `bucketInfo`, `corsRules`, `defaultServerSideEncryption`, `fileLockConfiguration`, `lifecycleRules`, `options`, `replicationConfiguration`).
+- **Tier constraint (live):** `allPublic` flip → 401 `no_payment_history` — the account cannot make public buckets before payment. Family users on this tier physically cannot create public buckets (product-relevant safety note).
+- `b2_list_buckets` with `bucketTypes: []` → `400 bad_request` (omit the key; the client's Option design is correct). Response = `{buckets: [...], nextBucketId}` — the array wrapper the harness type missed. TODO(t004): create-bucket duplicate-name error fixture.
 
 ### b2_upload_part (large files)
 - `partSize` MUST come from `recommendedPartSize` (from auth), never literals. Part receipts: response echo includes `fileId`, `partNumber` (1-based), `contentLength`, `contentSha1`, `contentMd5` (Option) — **harness currently aliases this to the upload-credentials struct and drops the echo**; real DTO lands in T007 (tracked there).
@@ -78,9 +93,11 @@ Client-side contract: error parsing has NO lookahead — `b2_or_err` grabs the b
 ## FileInfo — the consolidated shape
 
 One wire object family ⇒ one DTO (`crates/harness/src/types/files.rs`): upload receipt, get_file_info, finish_large_file, copy_file, hide_file.
-- `legalHold`, `fileRetention` are NESTED `{isClientAuthorizedToRead, value}` — always sent; `Option` fields inside `value` decode to `None` silently if mis-typed (the silent-data-loss trap that motivated fixture tests).
+- `legalHold`, `fileRetention` are NESTED `{isClientAuthorizedToRead, value}` — always sent on upload/get_file_info receipts. `Option` fields inside `value` decode to `None` silently if mis-typed (the silent-data-loss trap that motivated fixture tests).
 - **✔ live (2026-11-29, T007 slice-2 gate):** nested shape confirmed against the real API with a required `bool` decode. Nuances the M2 typed-echo fixtures could NOT show: an authorized key (`master`) receives `fileRetention.value` as a **present-but-empty object** `{mode: null, retainUntilTimestamp: null}` — NOT null — while `legalHold.value` IS null. (b2sdk simulator's `_file_retention_dict` matches.) The harness `FileInfo` had `file_retention: FileRetentionValue` (flat) and silently swallowed the wrapper + inner object — fixed in harness + b2-client 2026-11-29.
-- **✔ live (2026-11-29, T007 slice-2 gate):** `X-Bz-File-Name` percent-encoding — the client encodes the name (space + non-ASCII proven), the server decodes it; the name round-trips byte-exact through upload → `get_file_info` → `list_file_names`. Download-side `x-bz-file-name` decoding mirrors this.
+- **✔ live (2026-11-29, T007 slice-2 gate):** `X-Bz-File-Name` percent-encoding — the client encodes the name (space + non-ASCII proven), the server decodes it; the name round-trips byte-exact through upload → `get_file_info` → `list_file_names`.
+- **✔ live (2026-12-02, T007 slice-3 gate):** Download-side `x-bz-file-name` decodes in the **URL-QUERY flavor**: space→`+`, literal `+`→`%2B` (probed), so `+`→space mapping is lossless; decode = `+`→`%20` then percent-decode. Asymmetric-by-design with upload-side RFC 3986 always-encoding — both round-trip byte-exact now.
+- **✔ live (2026-12-02, T007 slice-3 gate):** the **hide receipt omits `fileRetention`/`legalHold`/`serverSideEncryption` entirely** (raw keys: accountId, action, bucketId, contentLength, contentMd5, contentSha1, contentType, fileId, fileInfo, fileName, uploadTimestamp) while upload/get_file_info always carry them → the three fields are `Option` in b2-client `FileInfo`. Hide is NOT idempotent: double-hide → 400 `already_hidden`. Fixture: `hide_file_success.json` (first RAW-value fixture).
 - `serverSideEncryption`: `{algorithm, mode}` always present.
 - `contentSha1`: hex for small files, literal `"none"` for finished large files.
 - `fileInfo` (custom metadata) = `BTreeMap<String, String>` — headers prefixed `X-Bz-Info-`.
