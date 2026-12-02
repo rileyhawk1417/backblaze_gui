@@ -25,7 +25,7 @@ use std::sync::OnceLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use app_core::app_dirs::app_data_dir;
-use app_core::db::{ConnectionRow, Database};
+use app_core::db::{ConnectionRow, DbAccessError, shared_db};
 use app_core::vault::{
     FileVault, KeyringVault, RestoreError, SecretVault, VaultError, VaultOpen, open_vault,
     restore_connection as core_restore_connection,
@@ -36,7 +36,6 @@ use super::app_surface::{BridgeError, ConnectionHandle};
 /// The process-global vault+db state. Dart grabs [`VaultHandle`] clones of
 /// the same [`Arc`]; the opened backend and DB are shared, never duplicated.
 struct VaultCore {
-    db: Mutex<Option<Database>>,
     opened: Mutex<Option<OpenedVault>>,
 }
 
@@ -62,7 +61,6 @@ pub fn get_vault() -> VaultHandle {
     VaultHandle {
         core: Arc::clone(VAULT.get_or_init(|| {
             Arc::new(VaultCore {
-                db: Mutex::new(None),
                 opened: Mutex::new(None),
             })
         })),
@@ -132,21 +130,24 @@ impl VaultHandle {
             last_authorized: String::new(),
         };
 
-        let db_guard = ensure_db(&self.core)?;
-        let db = db_guard.as_ref().expect("vault db just ensured");
         // Row first (module laws above): a vault failure after this leaves
         // a secretless row, never an orphaned secret.
-        db.upsert_connection(&row).map_err(db_local)?;
+        shared_db()
+            .with_sql(|db| db.upsert_connection(&row))
+            .map_err(db_access)?;
         let opened_guard = ensure_opened(&self.core, fallback_passphrase.as_ref())?;
         let opened = opened_guard.as_ref().expect("opened vault just ensured");
         let degraded = opened.degraded.clone();
         if let Err(e) = opened.vault.store(&key_id, &app_key) {
             // Compensate the row so nothing dangles silently.
-            let _ = db.delete_connection(&key_id);
+            if let Err(comp) = shared_db().with_sql(|db| db.delete_connection(&key_id)) {
+                eprintln!("vault save compensation delete failed: {comp:?}");
+            }
             return Err(map_vault_error(e));
         }
-        db.mark_authorized(&key_id, &rfc3339_now())
-            .map_err(db_local)?;
+        shared_db()
+            .with_sql(|db| db.mark_authorized(&key_id, &rfc3339_now()))
+            .map_err(db_access)?;
         Ok(SaveOutcomeDto {
             connection_id: key_id,
             display_name: row.display_name,
@@ -156,11 +157,10 @@ impl VaultHandle {
 
     /// Saved rows (metadata only — secrets are never listed).
     pub fn list_saved_connections(&self) -> Result<Vec<SavedConnectionDto>, BridgeError> {
-        let db_guard = ensure_db(&self.core)?;
-        let db = db_guard.as_ref().expect("vault db just ensured");
-        Ok(db
-            .list_connections()
-            .map_err(db_local)?
+        let rows = shared_db()
+            .with_sql(|db| db.list_connections())
+            .map_err(db_access)?;
+        Ok(rows
             .into_iter()
             .map(|row| SavedConnectionDto {
                 connection_id: row.id,
@@ -180,8 +180,6 @@ impl VaultHandle {
         &self,
         connection_id: String,
     ) -> Result<ConnectionHandle, BridgeError> {
-        let db_guard = ensure_db(&self.core)?;
-        let db = db_guard.as_ref().expect("vault db just ensured");
         let opened_guard = ensure_opened(&self.core, None)?;
         let opened = opened_guard.as_ref().expect("opened vault just ensured");
         if !opened.keyring && !opened.file_unlocked {
@@ -191,30 +189,39 @@ impl VaultHandle {
                     .to_string(),
             });
         }
-        let connection = core_restore_connection(db, opened.vault.as_ref(), &connection_id)
+        let vault_ref = opened.vault.as_ref();
+        let connection = shared_db()
+            .with(|db| core_restore_connection(db, vault_ref, &connection_id))
             .map_err(|e| match e {
                 // A bad saved key keeps its B2 taxonomy (status/code/retry).
-                RestoreError::Auth(conn_err) => BridgeError::from(conn_err),
-                other => map_restore_error(other),
+                DbAccessError::Inner(RestoreError::Auth(conn_err)) => BridgeError::from(conn_err),
+                DbAccessError::Inner(other) => map_restore_error(other),
+                DbAccessError::Open(m) => BridgeError::Local {
+                    message: format!("app database: {m}"),
+                },
+                DbAccessError::Poisoned => BridgeError::Local {
+                    message: "shared database lock poisoned".to_string(),
+                },
             })?;
         // Stamp the restore moment — best record a launch actually used it.
-        db.mark_authorized(&connection_id, &rfc3339_now())
-            .map_err(db_local)?;
+        shared_db()
+            .with_sql(|db| db.mark_authorized(&connection_id, &rfc3339_now()))
+            .map_err(db_access)?;
         Ok(ConnectionHandle { inner: connection })
     }
 
     /// Delete the saved secret + metadata row. The live in-memory session
     /// is untouched; only persistence is dropped.
     pub fn forget_connection(&self, connection_id: String) -> Result<(), BridgeError> {
-        let db_guard = ensure_db(&self.core)?;
-        let db = db_guard.as_ref().expect("vault db just ensured");
         let opened_guard = ensure_opened(&self.core, None)?;
         let opened = opened_guard.as_ref().expect("opened vault just ensured");
         opened
             .vault
             .delete(&connection_id)
             .map_err(map_vault_error)?;
-        db.delete_connection(&connection_id).map_err(db_local)?;
+        let _ = shared_db()
+            .with_sql(|db| db.delete_connection(&connection_id))
+            .map_err(db_access)?;
         Ok(())
     }
 }
@@ -305,19 +312,18 @@ fn ensure_opened<'a>(
     Ok(opened)
 }
 
-/// Data dir failure → every vault call reports it loud; the error caches
-/// by NOT inserting, so a fixed disk recovers without a restart.
-fn ensure_db<'a>(core: &'a VaultCore) -> Result<MutexGuard<'a, Option<Database>>, BridgeError> {
-    let mut db = core.db.lock().map_err(mutex_poisoned)?;
-    if db.is_none() {
-        let dir = app_data_dir()
-            .map_err(|e| BridgeError::Local {
-                message: format!("app data directory: {e}"),
-            })?
-            .join("app.db");
-        *db = Some(Database::open(&dir).map_err(db_local)?);
+/// Shared-db access failure → loud Local error; rusqlite failures keep the
+/// existing "local database failure" text (db_local).
+fn db_access(e: DbAccessError<String>) -> BridgeError {
+    match e {
+        DbAccessError::Open(m) => BridgeError::Local {
+            message: format!("app database: {m}"),
+        },
+        DbAccessError::Poisoned => BridgeError::Local {
+            message: "shared database lock poisoned".to_string(),
+        },
+        DbAccessError::Inner(sql) => db_local(sql),
     }
-    Ok(db)
 }
 
 fn mutex_poisoned<T>(_: T) -> BridgeError {

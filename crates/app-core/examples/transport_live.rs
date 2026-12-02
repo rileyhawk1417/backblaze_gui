@@ -178,6 +178,7 @@ async fn run(key_id: String, app_key: String, bucket_id: String) {
     // ---- job 2: download TO DISK ----
     let download = JobSpec::Download {
         connection_id: 1,
+        bucket_id: bucket_id.clone(),
         file_id: file_id.clone(),
         file_name: file_name.clone(),
         expected_sha1: expected_sha1.clone(),

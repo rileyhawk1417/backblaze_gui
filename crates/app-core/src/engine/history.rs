@@ -1,0 +1,223 @@
+//! Settled-job history (T010 slice 4) — the seam between the engine and
+//! the T006 `transfer_history` table.
+//!
+//! Laws:
+//! 1. **Engine-side decoupling.** The engine knows [`TransferHistory`] +
+//!    [`TransferSummary`] only; converting to the db row is the sink's
+//!    job. Tests inject fakes; the singleton wires [`DbHistory`].
+//! 2. **Final states only.** A row is written when a job settles Done
+//!    (Completed) or Failed, or Cancelling → Done — never for Paused or
+//!    in-flight checkpoints (T011 owns those tables).
+//! 3. **Advisory, never blocking.** History failures are logged, never
+//!    propagated into the engine: a settled transfer must not be
+//!    re-litigated by a bookkeeping write.
+
+use super::job::{JobOutcome, JobSpec, PayloadSource};
+
+/// The settled record of one job — engine-neutral shape of a
+/// `transfer_history` row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferSummary {
+    pub job_id: u64,
+    /// `"upload"` or `"download"` (the db column: free text, but these are
+    /// the two engine kinds).
+    pub kind: String,
+    pub bucket_id: String,
+    pub remote_key: String,
+    /// Source (uploads) or destination (downloads) path — `""` when the
+    /// payload rode memory only.
+    pub local_path: String,
+    /// Planned total (spec bytes). The ledger's `bytes_done` differs on
+    /// partial work; history carries what was attempted.
+    pub total_bytes: u64,
+    /// `"completed"`, `"cancelled"` or `"failed"`.
+    pub outcome: String,
+    /// Failure text — only `"failed"` rows carry a message.
+    pub error: Option<String>,
+}
+
+/// Engine → history seam. `Sync + Send` so the sink can live behind the
+/// engine's `Arc` and outlast individual pump tasks.
+pub trait TransferHistory: Send + Sync + 'static {
+    fn record(&self, summary: &TransferSummary);
+}
+
+/// The default sink: history writes go nowhere (tests, examples, hostless
+/// engines).
+pub struct NoopHistory;
+
+impl TransferHistory for NoopHistory {
+    fn record(&self, _summary: &TransferSummary) {}
+}
+
+/// History sink over the shared app database ([`crate::db::shared_db`]) —
+/// the singleton engine's sink. Best-effort by law: a failed write logs to
+/// stderr and is dropped, it never re-litigates a settled transfer.
+pub struct DbHistory;
+
+impl TransferHistory for DbHistory {
+    fn record(&self, summary: &TransferSummary) {
+        let row = crate::db::HistoryRecord {
+            job_id: summary.job_id,
+            kind: summary.kind.clone(),
+            bucket_id: summary.bucket_id.clone(),
+            remote_key: summary.remote_key.clone(),
+            local_path: summary.local_path.clone(),
+            total_bytes: summary.total_bytes,
+            outcome: summary.outcome.clone(),
+            error: summary.error.clone(),
+        };
+        if let Err(e) = crate::db::shared_db().with(|db| db.record_history(&row)) {
+            eprintln!(
+                "history write failed for job {} ({} {}): {e}",
+                summary.job_id, summary.kind, summary.outcome
+            );
+        }
+    }
+}
+
+/// Build the summary of a settled job. `job_id` and the outcome come from
+/// the engine's record; everything else from the spec.
+pub fn summary_of(spec: &JobSpec, job_id: u64, outcome: &JobOutcome) -> TransferSummary {
+    let (kind, bucket_id, remote_key, local_path, total_bytes) = match spec {
+        JobSpec::Upload {
+            bucket_id,
+            file_name,
+            source,
+            ..
+        } => (
+            "upload",
+            bucket_id.clone(),
+            file_name.clone(),
+            source_path(source),
+            source.approx_bytes(),
+        ),
+        JobSpec::UploadLarge {
+            bucket_id,
+            file_name,
+            source,
+            plan,
+            ..
+        } => (
+            "upload",
+            bucket_id.clone(),
+            file_name.clone(),
+            source_path(source),
+            plan.last().map(|s| s.offset + s.len).unwrap_or(0),
+        ),
+        // Downloads' planned total is unknown until the receipt reports
+        // (`bytes_total() == 0` law); history carries the same honesty.
+        JobSpec::Download {
+            bucket_id,
+            file_name,
+            destination,
+            ..
+        } => (
+            "download",
+            bucket_id.clone(),
+            file_name.clone(),
+            destination
+                .as_ref()
+                .map(|p| p.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            spec.bytes_total(),
+        ),
+    };
+    let (outcome, error) = match outcome {
+        JobOutcome::Completed => ("completed", None),
+        JobOutcome::Cancelled => ("cancelled", None),
+        JobOutcome::Failed(err) => ("failed", Some(err.clone())),
+    };
+    TransferSummary {
+        job_id,
+        kind: kind.to_string(),
+        bucket_id,
+        remote_key,
+        local_path,
+        total_bytes,
+        outcome: outcome.to_string(),
+        error,
+    }
+}
+
+fn source_path(source: &PayloadSource) -> String {
+    match source {
+        PayloadSource::File(path) => path.to_string_lossy().into_owned(),
+        PayloadSource::Memory(_) => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::job::PartSlice;
+
+    #[test]
+    fn upload_summary_maps_the_exact_row_shape() {
+        let spec = JobSpec::Upload {
+            connection_id: 7u64,
+            bucket_id: "b-1".into(),
+            file_name: "notes.txt".into(),
+            content_type: "text/plain".into(),
+            source: PayloadSource::File("/tmp/notes.txt".into()),
+            expected_sha1: None,
+        };
+        let sum = summary_of(&spec, 42, &JobOutcome::Completed);
+        assert_eq!(sum.job_id, 42);
+        assert_eq!(sum.kind, "upload");
+        assert_eq!(sum.bucket_id, "b-1");
+        assert_eq!(sum.remote_key, "notes.txt");
+        assert_eq!(sum.local_path, "/tmp/notes.txt");
+        assert_eq!(sum.outcome, "completed");
+        assert_eq!(sum.error, None);
+    }
+
+    #[test]
+    fn failed_download_summary_carries_the_error_and_memory_is_an_empty_path() {
+        let spec = JobSpec::Download {
+            connection_id: 1u64,
+            bucket_id: "b-2".into(),
+            file_id: "4_f1".into(),
+            file_name: "movie.mkv".into(),
+            expected_sha1: "abc".into(),
+            destination: None,
+        };
+        let sum = summary_of(&spec, 3, &JobOutcome::Failed("drift".into()));
+        assert_eq!(sum.kind, "download");
+        assert_eq!(sum.bucket_id, "b-2");
+        assert_eq!(sum.remote_key, "movie.mkv");
+        assert_eq!(sum.local_path, "");
+        assert_eq!(sum.total_bytes, 0); // downloads are planned unknown
+        assert_eq!(sum.outcome, "failed");
+        assert_eq!(sum.error, Some("drift".into()));
+    }
+
+    #[test]
+    fn large_upload_total_is_the_plan_sum_and_cancelled_maps_clean() {
+        let spec = JobSpec::UploadLarge {
+            connection_id: 2u64,
+            bucket_id: "b-3".into(),
+            file_name: "big.bin".into(),
+            content_type: "application/octet-stream".into(),
+            source: PayloadSource::File("/tmp/big.bin".into()),
+            plan: vec![
+                PartSlice {
+                    number: 1,
+                    offset: 0,
+                    len: 10,
+                },
+                PartSlice {
+                    number: 2,
+                    offset: 10,
+                    len: 5,
+                },
+            ]
+            .into(),
+            expected_sha1: None,
+        };
+        let sum = summary_of(&spec, 9, &JobOutcome::Cancelled);
+        assert_eq!(sum.total_bytes, 15);
+        assert_eq!(sum.outcome, "cancelled");
+        assert_eq!(sum.error, None);
+    }
+}

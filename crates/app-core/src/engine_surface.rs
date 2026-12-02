@@ -76,8 +76,25 @@ pub struct TransferEngine {
 
 impl TransferEngine {
     /// Start an engine on the process-global runtime. Public (tests, future
-    /// hosts) but most consumers want the [`engine`] singleton.
+    /// hosts) but most consumers want the [`engine`] singleton. History
+    /// defaults to the no-op sink — DB-free hostless engines.
     pub fn spawn(retry: RetryPolicy, budgets: BudgetConfig, event_capacity: usize) -> Arc<Self> {
+        Self::spawn_with_history(
+            retry,
+            budgets,
+            event_capacity,
+            Arc::new(crate::engine::NoopHistory),
+        )
+    }
+
+    /// Start with an explicit history sink — the app singleton wires the
+    /// shared-db sink so settled jobs land in `transfer_history`.
+    pub fn spawn_with_history(
+        retry: RetryPolicy,
+        budgets: BudgetConfig,
+        event_capacity: usize,
+        history: std::sync::Arc<dyn crate::engine::TransferHistory>,
+    ) -> Arc<Self> {
         let connections = Arc::new(Connections::new());
         let executor = TransportExecutor::new(Arc::clone(&connections));
         // EngineHandle::start needs a reactor context for its tokio::spawn —
@@ -86,8 +103,13 @@ impl TransferEngine {
         // tasks keep the runtime alive).
         let (tx, rx) = mpsc::channel::<EngineHandle<TransportExecutor>>();
         runtime().spawn(async move {
-            let handle =
-                EngineHandle::start(executor, Budgets::new(budgets), retry, event_capacity);
+            let handle = EngineHandle::start_with_history(
+                executor,
+                Budgets::new(budgets),
+                retry,
+                event_capacity,
+                history,
+            );
             let _ = tx.send(handle);
         });
         let inner = rx.recv().expect("engine boot task must send its handle");
@@ -177,10 +199,13 @@ impl TransferEngine {
     /// Enqueue a download of one file version. `expected_sha1` comes from
     /// the listing (the engine compares it against the received payload and
     /// fails loud on drift); `destination: Some(path)` persists after
-    /// integrity, `None` keeps the bytes in the receipt (memory).
+    /// integrity, `None` keeps the bytes in the receipt (memory). The
+    /// `bucket_id` rides metadata into the history row (the wire op goes by
+    /// `file_id` alone).
     pub fn enqueue_download(
         &self,
         connection_id: ConnectionId,
+        bucket_id: String,
         file_id: String,
         file_name: String,
         expected_sha1: String,
@@ -191,6 +216,7 @@ impl TransferEngine {
         }
         Ok(self.inner.enqueue(JobSpec::Download {
             connection_id,
+            bucket_id,
             file_id,
             file_name,
             expected_sha1,
@@ -297,7 +323,12 @@ static ENGINE: OnceLock<Arc<TransferEngine>> = OnceLock::new();
 
 pub fn engine() -> &'static Arc<TransferEngine> {
     ENGINE.get_or_init(|| {
-        TransferEngine::spawn(RetryPolicy::default(), BudgetConfig::default(), 1024)
+        TransferEngine::spawn_with_history(
+            RetryPolicy::default(),
+            BudgetConfig::default(),
+            1024,
+            std::sync::Arc::new(crate::engine::DbHistory),
+        )
     })
 }
 
@@ -434,7 +465,14 @@ mod tests {
         ));
         assert!(engine.snapshots().is_empty());
         let dl = engine
-            .enqueue_download(99, "4_zfile".into(), "x".into(), "sha".into(), None)
+            .enqueue_download(
+                99,
+                "4_zbucket".into(),
+                "4_zfile".into(),
+                "x".into(),
+                "sha".into(),
+                None,
+            )
             .expect_err("download path checks too");
         assert!(matches!(
             dl,
@@ -468,6 +506,7 @@ mod tests {
         let job = engine
             .enqueue_download(
                 conn,
+                "4_zbucket-dl".into(),
                 "4_zfile123".into(),
                 "out.bin".into(),
                 "abc".into(),

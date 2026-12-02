@@ -564,6 +564,7 @@ fn wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_imp
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TransferEngineHandle>,
             >>::sse_decode(&mut deserializer);
             let api_engine_connection_id = <u64>::sse_decode(&mut deserializer);
+            let api_bucket_id = <String>::sse_decode(&mut deserializer);
             let api_file_id = <String>::sse_decode(&mut deserializer);
             let api_file_name = <String>::sse_decode(&mut deserializer);
             let api_expected_sha1 = <String>::sse_decode(&mut deserializer);
@@ -589,6 +590,7 @@ fn wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_imp
                         crate::api::transfer_surface::TransferEngineHandle::enqueue_download(
                             &*api_that_guard,
                             api_engine_connection_id,
+                            api_bucket_id,
                             api_file_id,
                             api_file_name,
                             api_expected_sha1,

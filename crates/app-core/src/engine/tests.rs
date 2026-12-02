@@ -16,7 +16,7 @@ use crate::ConnectionError;
 use crate::engine::{BudgetConfig, Budgets};
 use crate::engine::{
     EngineHandle, JobSpec, OpFuture, OpReceipt, PartSlice, PayloadSource, ProgressReporter,
-    RetryPolicy, TransferEvent, TransferOp, TransferOpExecutor,
+    RetryPolicy, TransferEvent, TransferHistory, TransferOp, TransferOpExecutor, TransferSummary,
 };
 
 const DOWNLOAD_BODY: &[u8] = b"engine-fake-download-body";
@@ -41,6 +41,7 @@ fn upload_spec(connection: u64, name: &str, payload: &[u8]) -> JobSpec {
 fn download_spec(connection: u64, name: &str, expected_sha1: String) -> JobSpec {
     JobSpec::Download {
         connection_id: connection,
+        bucket_id: "bucket-test".into(),
         file_id: format!("4_{name}"),
         file_name: name.into(),
         expected_sha1,
@@ -958,6 +959,7 @@ async fn requeued_download_claim_resets_bytes_for_the_rerun() {
 
     let id = engine.enqueue(JobSpec::Download {
         connection_id: 1,
+        bucket_id: "bucket-test".into(),
         file_id: "4_dl_recycle".into(),
         file_name: "dl-recycle.bin".into(),
         expected_sha1: sha1_hex(DOWNLOAD_BODY),
@@ -1333,6 +1335,7 @@ async fn download_persists_verified_body_to_destination() {
 
     let spec = JobSpec::Download {
         connection_id: 1,
+        bucket_id: "bucket-test".into(),
         file_id: "4_dl_dst".into(),
         file_name: "dl-dst.bin".into(),
         expected_sha1: sha1_hex(DOWNLOAD_BODY).to_string(),
@@ -1405,6 +1408,7 @@ async fn download_disk_write_failure_fails_loud_never_retried() {
 
     let spec = JobSpec::Download {
         connection_id: 1,
+        bucket_id: "bucket-test".into(),
         file_id: "4_dl_bad".into(),
         file_name: "dl-bad.bin".into(),
         expected_sha1: sha1_hex(DOWNLOAD_BODY).to_string(),
@@ -1921,4 +1925,156 @@ async fn large_file_missing_disk_source_fails_before_parts() {
     );
 
     std::fs::remove_dir_all(&dir).expect("tmp cleaned");
+}
+
+// ------------------------------------------------------------------ history
+
+#[derive(Default)]
+struct CaptureSink {
+    rows: Mutex<Vec<TransferSummary>>,
+}
+
+impl TransferHistory for CaptureSink {
+    fn record(&self, summary: &TransferSummary) {
+        self.rows
+            .lock()
+            .expect("capture: rows lock")
+            .push(summary.clone());
+    }
+}
+
+impl CaptureSink {
+    fn rows(&self) -> Vec<TransferSummary> {
+        self.rows.lock().expect("capture: rows lock").clone()
+    }
+}
+
+#[tokio::test]
+async fn completed_jobs_land_exactly_one_history_row() {
+    let fake = Fake::new(vec![]);
+    let sink = Arc::new(CaptureSink::default());
+    let engine = EngineHandle::start_with_history(
+        fake.clone(),
+        test_budgets(2, 1),
+        no_retry(),
+        256,
+        sink.clone(),
+    );
+    let id = engine.enqueue(upload_spec(1, "hist-ok.bin", b"historian"));
+    fake.release(1);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+
+    let rows = sink.rows();
+    assert_eq!(rows.len(), 1, "exactly one settle → exactly one sink call");
+    let row = &rows[0];
+    assert_eq!(row.job_id, id);
+    assert_eq!(row.kind, "upload");
+    assert_eq!(row.bucket_id, "bucket");
+    assert_eq!(row.remote_key, "hist-ok.bin");
+    assert_eq!(row.local_path, "", "memory payloads carry an empty path");
+    assert_eq!(row.total_bytes, "historian".len() as u64);
+    assert_eq!(row.outcome, "completed");
+    assert_eq!(row.error, None);
+}
+
+#[tokio::test]
+async fn cancelled_queued_jobs_get_rows_and_paused_ones_do_not() {
+    let fake = Fake::new(vec![]);
+    let sink = Arc::new(CaptureSink::default());
+    let engine = EngineHandle::start_with_history(
+        fake.clone(),
+        test_budgets(1, 1),
+        no_retry(),
+        256,
+        sink.clone(),
+    );
+    let running_job = engine.enqueue(upload_spec(1, "hist-run.bin", b"run"));
+    let queued_job = engine.enqueue(upload_spec(1, "hist-queued.bin", b"queued"));
+    fake.wait_started(1, Duration::from_secs(5)).await;
+
+    assert!(
+        engine.cancel(queued_job),
+        "queued-or-claimed cancel is always accepted"
+    );
+    assert!(
+        engine.pause(running_job),
+        "running pause is a state request"
+    );
+
+    // The claimed sibling is parked on the global budget permit; its
+    // cancel lands at the NEXT checkpoint. Release the gate so A's op
+    // finishes (checkpoint → Paused, no row) and B's permit arrives
+    // (cancels before any op) — both settle asynchronously; poll for B's row.
+    fake.release(1);
+    let mut rows = sink.rows();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while rows.is_empty() && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        rows = sink.rows();
+    }
+    assert_eq!(rows[0].job_id, queued_job);
+    assert_eq!(rows[0].outcome, "cancelled");
+    assert_eq!(rows[0].remote_key, "hist-queued.bin");
+}
+
+#[tokio::test]
+async fn failed_jobs_carry_the_error_text_into_history() {
+    let fake = Fake::new(vec![crate::ConnectionError::B2 {
+        status: 401,
+        code: "unauthorized".to_string(),
+        message: "bad key for history".to_string(),
+        retry_after: None,
+    }]);
+    let sink = Arc::new(CaptureSink::default());
+    let engine = EngineHandle::start_with_history(
+        fake.clone(),
+        test_budgets(2, 1),
+        no_retry(),
+        256,
+        sink.clone(),
+    );
+    let id = engine.enqueue(upload_spec(1, "hist-fail.bin", b"payload"));
+    fake.release(1);
+    engine.settled(id).await;
+
+    let rows = sink.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].outcome, "failed");
+    assert_eq!(rows[0].job_id, id);
+    assert!(rows[0].error.as_deref().unwrap().contains("unauthorized"));
+}
+
+#[tokio::test]
+async fn requeued_jobs_record_every_run_engine_side() {
+    let fake = Fake::new(vec![crate::ConnectionError::Transport {
+        message: "disk hiccup".to_string(),
+    }]);
+    let sink = Arc::new(CaptureSink::default());
+    let engine = EngineHandle::start_with_history(
+        fake.clone(),
+        test_budgets(2, 1),
+        no_retry(),
+        256,
+        sink.clone(),
+    );
+    let id = engine.enqueue(upload_spec(1, "hist-retry.bin", b"again"));
+    fake.release(1);
+    engine.settled(id).await;
+    assert_eq!(sink.rows().len(), 1, "the failed run recorded");
+
+    assert!(engine.requeue(id), "failed jobs requeue");
+    fake.release(1);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+
+    let rows = sink.rows();
+    assert_eq!(
+        rows.len(),
+        2,
+        "each run records engine-side; the db layer dedupes by job_id (upsert)"
+    );
+    assert_eq!(rows[0].outcome, "failed");
+    assert_eq!(rows[1].outcome, "completed");
+    assert_eq!(rows[0].job_id, rows[1].job_id);
 }

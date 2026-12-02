@@ -339,12 +339,17 @@ class _EnqueueCard extends StatelessWidget {
       onFormError('File id is required for download.');
       return;
     }
+    if (state.selectedBucket == null) {
+      onFormError('Select a bucket first — downloads record their bucket.');
+      return;
+    }
     // T004 integrity law: the listing-provided digest verifies the download.
     // Rows the user copied give us the sha1 via the Storage page lookup;
     // manual ids fall back to 'none' (trust me — a dev form).
     final row = state.files.where((f) => f.fileId == id).firstOrNull;
     final remoteName = row?.fileName ?? id;
     await state.enqueueDownload(
+      bucketId: state.selectedBucket!.bucketId,
       fileId: id,
       fileName: remoteName,
       expectedSha1: row?.contentSha1 ?? _sha1OrNull() ?? 'none',

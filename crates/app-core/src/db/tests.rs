@@ -198,3 +198,134 @@ fn partial_down_to_two_keeps_the_first_two_batches() {
         "step-3 batch is gone; steps 1-2 remain",
     );
 }
+
+// ---------------------------------------------------- transfer bookkeeping
+
+fn history_row(job_id: u64, outcome: &str, error: Option<&str>) -> crate::db::HistoryRecord {
+    crate::db::HistoryRecord {
+        job_id,
+        kind: "upload".to_string(),
+        bucket_id: "bucket".to_string(),
+        remote_key: "hist.bin".to_string(),
+        local_path: "/tmp/hist.bin".to_string(),
+        total_bytes: 10,
+        outcome: outcome.to_string(),
+        error: error.map(str::to_string),
+    }
+}
+
+fn job_row(job_id: u64) -> crate::db::JobRecord {
+    crate::db::JobRecord {
+        job_id,
+        kind: "upload".to_string(),
+        bucket_id: "bucket".to_string(),
+        remote_key: "hist.bin".to_string(),
+        local_path: "/tmp/hist.bin".to_string(),
+        expected_sha1: "abc".to_string(),
+        acked_sha1: None,
+        parts_sent: 1,
+        parts_total: 1,
+        total_bytes: 10,
+    }
+}
+
+#[test]
+fn history_settles_upsert_last_run_wins_and_clears_the_live_job_row() {
+    let db = Database::open_in_memory().unwrap();
+    db.record_transfer_job(&job_row(7)).unwrap();
+    db.record_history(&history_row(7, "failed", Some("disk hiccup")))
+        .unwrap();
+    // T011 lives one table below this; the jobs row is the live ledger —
+    // settling must clear it so a relaunch sees only settled rows.
+    let live: i64 = {
+        let conn = db.conn().expect("unpoisoned in tests");
+        conn.query_row(
+            "SELECT COUNT(*) FROM transfer_jobs WHERE job_id = 7",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(live, 0, "settled job leaves the live table");
+
+    // A requeue + re-settle upserts: one row, last outcome wins, no error.
+    db.record_transfer_job(&job_row(7)).unwrap();
+    db.record_history(&history_row(7, "completed", None))
+        .unwrap();
+    let (outcome, error): (String, Option<String>) = {
+        let conn = db.conn().expect("unpoisoned in tests");
+        conn.query_row(
+            "SELECT outcome, error FROM transfer_history WHERE job_id = 7",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(outcome, "completed");
+    assert_eq!(
+        error, None,
+        "the failed run's error does not survive the upsert"
+    );
+    let count: i64 = {
+        let conn = db.conn().expect("unpoisoned in tests");
+        conn.query_row("SELECT COUNT(*) FROM transfer_history", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(count, 1, "job_id is the primary key — one row per job");
+}
+
+#[test]
+fn history_error_column_round_trips_only_for_failed_rows() {
+    let db = Database::open_in_memory().unwrap();
+    db.record_history(&history_row(1, "cancelled", None))
+        .unwrap();
+    db.record_history(&history_row(2, "failed", Some("sha1 drift")))
+        .unwrap();
+    let cancelled_err: Option<String> = {
+        let conn = db.conn().expect("unpoisoned in tests");
+        conn.query_row(
+            "SELECT error FROM transfer_history WHERE job_id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(cancelled_err, None, "clean outcomes carry NULL");
+    let failed_err: Option<String> = {
+        let conn = db.conn().expect("unpoisoned in tests");
+        conn.query_row(
+            "SELECT error FROM transfer_history WHERE job_id = 2",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(failed_err.as_deref(), Some("sha1 drift"));
+}
+
+#[test]
+fn jobs_rows_upsert_and_carry_the_ledger_fields() {
+    let db = Database::open_in_memory().unwrap();
+    db.record_transfer_job(&job_row(5)).unwrap();
+    let mut row = job_row(5);
+    row.parts_sent = 2;
+    row.acked_sha1 = Some("def".to_string());
+    row.total_bytes = 200;
+    db.record_transfer_job(&row).unwrap();
+    let (parts, acked, total, updated): (i64, Option<String>, i64, Option<String>) = {
+        let conn = db.conn().expect("unpoisoned in tests");
+        conn.query_row(
+            "SELECT parts_sent, acked_sha1, total_bytes, updated_at FROM transfer_jobs WHERE job_id = 5",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+        )
+        .unwrap()
+    };
+    assert_eq!(parts, 2, "conflict-update refreshes the ledger");
+    assert_eq!(acked.as_deref(), Some("def"));
+    assert_eq!(total, 200);
+    assert!(
+        updated.is_some(),
+        "the schema comment promises updated_at on conflict-updates"
+    );
+}

@@ -25,9 +25,10 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
   /// Enqueue a download. `expected_sha1` comes from the listing (the
   /// `contentSha1` carried on every file summary); `destination: None`
   /// keeps the bytes in the receipt (memory), `Some(path)` persists after
-  /// integrity.
+  /// integrity. `bucket_id` rides metadata into the history row.
   Future<BigInt> enqueueDownload({
     required BigInt engineConnectionId,
+    required String bucketId,
     required String fileId,
     required String fileName,
     required String expectedSha1,

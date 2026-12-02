@@ -134,6 +134,7 @@ abstract class RustLibApi extends BaseApi {
   Future<BigInt> crateApiTransferSurfaceTransferEngineHandleEnqueueDownload({
     required TransferEngineHandle that,
     required BigInt engineConnectionId,
+    required String bucketId,
     required String fileId,
     required String fileName,
     required String expectedSha1,
@@ -642,6 +643,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   Future<BigInt> crateApiTransferSurfaceTransferEngineHandleEnqueueDownload({
     required TransferEngineHandle that,
     required BigInt engineConnectionId,
+    required String bucketId,
     required String fileId,
     required String fileName,
     required String expectedSha1,
@@ -656,6 +658,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_u_64(engineConnectionId, serializer);
+          sse_encode_String(bucketId, serializer);
           sse_encode_String(fileId, serializer);
           sse_encode_String(fileName, serializer);
           sse_encode_String(expectedSha1, serializer);
@@ -676,6 +679,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         argValues: [
           that,
           engineConnectionId,
+          bucketId,
           fileId,
           fileName,
           expectedSha1,
@@ -693,6 +697,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         argNames: [
           "that",
           "engineConnectionId",
+          "bucketId",
           "fileId",
           "fileName",
           "expectedSha1",
@@ -3815,9 +3820,10 @@ class TransferEngineHandleImpl extends RustOpaque
   /// Enqueue a download. `expected_sha1` comes from the listing (the
   /// `contentSha1` carried on every file summary); `destination: None`
   /// keeps the bytes in the receipt (memory), `Some(path)` persists after
-  /// integrity.
+  /// integrity. `bucket_id` rides metadata into the history row.
   Future<BigInt> enqueueDownload({
     required BigInt engineConnectionId,
+    required String bucketId,
     required String fileId,
     required String fileName,
     required String expectedSha1,
@@ -3826,6 +3832,7 @@ class TransferEngineHandleImpl extends RustOpaque
       .crateApiTransferSurfaceTransferEngineHandleEnqueueDownload(
         that: this,
         engineConnectionId: engineConnectionId,
+        bucketId: bucketId,
         fileId: fileId,
         fileName: fileName,
         expectedSha1: expectedSha1,

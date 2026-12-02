@@ -77,10 +77,11 @@ impl TransferEngineHandle {
     /// Enqueue a download. `expected_sha1` comes from the listing (the
     /// `contentSha1` carried on every file summary); `destination: None`
     /// keeps the bytes in the receipt (memory), `Some(path)` persists after
-    /// integrity.
+    /// integrity. `bucket_id` rides metadata into the history row.
     pub fn enqueue_download(
         &self,
         engine_connection_id: u64,
+        bucket_id: String,
         file_id: String,
         file_name: String,
         expected_sha1: String,
@@ -88,6 +89,7 @@ impl TransferEngineHandle {
     ) -> Result<u64, BridgeError> {
         Ok(self.inner.enqueue_download(
             engine_connection_id,
+            bucket_id,
             file_id,
             file_name,
             expected_sha1,

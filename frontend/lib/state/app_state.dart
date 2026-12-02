@@ -417,7 +417,9 @@ class AppState extends ChangeNotifier {
 
   /// Enqueue a download. `expectedSha1` should come from the listing row
   /// (T004 integrity law); destination null keeps bytes in the receipt.
+  /// `bucketId` rides metadata into the engine's history row.
   Future<BigInt?> enqueueDownload({
+    required String bucketId,
     required String fileId,
     required String fileName,
     required String expectedSha1,
@@ -433,6 +435,7 @@ class AppState extends ChangeNotifier {
     try {
       final id = await engineHandle.enqueueDownload(
         engineConnectionId: engineId,
+        bucketId: bucketId,
         fileId: fileId,
         fileName: fileName,
         expectedSha1: expectedSha1,

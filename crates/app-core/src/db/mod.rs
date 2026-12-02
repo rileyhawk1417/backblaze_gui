@@ -25,6 +25,9 @@ pub mod schema;
 #[cfg(test)]
 mod tests;
 
+pub mod shared;
+pub use shared::{DbAccessError, SharedDb, shared_db};
+
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::{Connection, params};

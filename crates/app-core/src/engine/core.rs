@@ -28,6 +28,7 @@ use crate::ConnectionError;
 use super::budget::{BudgetPermit, Budgets};
 use super::events::{EventBus, TransferEvent};
 use super::executor::{OpReceipt, ProgressReporter, TransferOp, TransferOpExecutor};
+use super::history::{NoopHistory, TransferHistory, summary_of};
 use super::job::{JobId, JobOutcome, JobSnapshot, JobSpec, JobState, PayloadSource};
 use super::retry::RetryPolicy;
 
@@ -50,6 +51,10 @@ struct EngineInner<E: TransferOpExecutor> {
     seq: AtomicU64,
     /// Wake signal for the queue pump.
     pump: Notify,
+    /// Settled-job history sink (slice 4). Calls happen OUTSIDE the jobs
+    /// lock after settlement publishes — advisory only, never a state
+    /// carrier (see history.rs laws).
+    history: Arc<dyn TransferHistory>,
 }
 
 struct JobRecord {
@@ -89,12 +94,31 @@ struct LargeJobProgress {
 }
 
 impl<E: TransferOpExecutor + 'static> EngineHandle<E> {
-    /// Start the engine on the current tokio context.
+    /// Start the engine on the current tokio context. History defaults to
+    /// the no-op sink — hostless/test engines stay DB-free by default.
     pub fn start(
         executor: E,
         budgets: Budgets,
         retry: RetryPolicy,
         event_capacity: usize,
+    ) -> EngineHandle<E> {
+        Self::start_with_history(
+            executor,
+            budgets,
+            retry,
+            event_capacity,
+            Arc::new(NoopHistory),
+        )
+    }
+
+    /// Start with an explicit history sink (the app singleton wires
+    /// [`history::DbHistory`]).
+    pub fn start_with_history(
+        executor: E,
+        budgets: Budgets,
+        retry: RetryPolicy,
+        event_capacity: usize,
+        history: Arc<dyn TransferHistory>,
     ) -> EngineHandle<E> {
         let inner = Arc::new(EngineInner {
             executor: Arc::new(executor),
@@ -104,6 +128,7 @@ impl<E: TransferOpExecutor + 'static> EngineHandle<E> {
             jobs: Mutex::new(HashMap::new()),
             seq: AtomicU64::new(0),
             pump: Notify::new(),
+            history,
         });
         let handle = EngineHandle { inner };
         let pump_inner: Arc<EngineInner<E>> = handle.inner.clone();
@@ -281,6 +306,17 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
                 from: interim,
                 to: settled_state,
             }));
+        // A queued-cancel settles Done — history row. A queued-pause stays
+        // resumable: no row until it finally lands somewhere.
+        if cancelled {
+            let summary = summary_of(
+                &record.spec,
+                job_id,
+                record.outcome.as_ref().expect("cancelled outcome just set"),
+            );
+            drop(jobs);
+            self.inner.history.record(&summary);
+        }
         Some(())
     }
 
@@ -1058,7 +1094,7 @@ fn progress_reporter<E: TransferOpExecutor>(
 
 fn settle_completed<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: JobId) {
     let outcome = JobOutcome::Completed;
-    {
+    let summary = {
         let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
         let record = jobs
             .get_mut(&job_id)
@@ -1070,16 +1106,19 @@ fn settle_completed<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: 
         );
         record.state = JobState::Done;
         record.outcome = Some(outcome.clone());
+        let summary = summary_of(&record.spec, job_id, &outcome);
         self_publish(inner, job_id, from, JobState::Done);
-    }
+        summary
+    };
     inner
         .events
         .publish(Arc::new(TransferEvent::Completed { job_id, outcome }));
+    inner.history.record(&summary);
 }
 
 fn finish_cancelled<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: JobId) {
     let outcome = JobOutcome::Cancelled;
-    {
+    let summary = {
         let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
         let record = jobs.get_mut(&job_id);
         let Some(record) = record else {
@@ -1092,11 +1131,13 @@ fn finish_cancelled<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: 
         }
         record.state = JobState::Done;
         record.outcome = Some(outcome.clone());
-    }
+        summary_of(&record.spec, job_id, &outcome)
+    };
     self_publish(inner, job_id, JobState::Cancelling, JobState::Done);
     inner
         .events
         .publish(Arc::new(TransferEvent::Completed { job_id, outcome }));
+    inner.history.record(&summary);
 }
 
 /// Sync core of failure settlement. Returns `false` when the job was
@@ -1110,7 +1151,7 @@ fn finish_failed<E: TransferOpExecutor>(
     error: String,
 ) -> bool {
     let outcome = JobOutcome::Failed(error.clone());
-    {
+    let summary = {
         let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
         let Some(record) = jobs.get_mut(&job_id) else {
             return true; // reaped by the racer — nothing to publish
@@ -1126,11 +1167,14 @@ fn finish_failed<E: TransferOpExecutor>(
         );
         record.state = JobState::Failed;
         record.outcome = Some(outcome.clone());
+        let summary = summary_of(&record.spec, job_id, &outcome);
         self_publish(inner, job_id, from, JobState::Failed);
-    }
+        summary
+    };
     inner
         .events
         .publish(Arc::new(TransferEvent::Failed { job_id, error }));
+    inner.history.record(&summary);
     true
 }
 

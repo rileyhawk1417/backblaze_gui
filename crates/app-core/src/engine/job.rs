@@ -94,6 +94,9 @@ pub enum JobSpec {
     },
     Download {
         connection_id: ConnectionId,
+        /// Metadata for the history row (the history table records the
+        /// bucket even though the wire op goes by `file_id` alone).
+        bucket_id: String,
         file_id: String,
         file_name: String,
         /// Listing-provided sha1 — compared against the received payload.
