@@ -72,6 +72,23 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   int _index = 0;
+  bool _vaultBootstrapped = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Vault probe + saved list + single-connection auto-restore (T012
+    // slice 3). Once per shell; failures land in state.vaultError.
+    if (!_vaultBootstrapped) {
+      _vaultBootstrapped = true;
+      // The first initVault step touches notifyListeners — the call must
+      // start after the frame, never mid-build.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        AppStateScope.of(context, listen: false).initVault();
+      });
+    }
+  }
 
   static const _pages = [
     ConnectionPage(),

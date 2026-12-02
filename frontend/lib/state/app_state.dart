@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../src/rust/api/app_surface.dart';
 import '../src/rust/api/transfer_surface.dart' as transfer;
+import '../src/rust/api/vault_surface.dart' as vault;
 
 /// Slice-1 state: one live connection + the storage browser.
 ///
@@ -38,6 +39,15 @@ class AppState extends ChangeNotifier {
   bool watching = false;
   StreamSubscription<transfer.TransferEventDto>? _eventSub;
 
+  // --- T012 slice 3: the vault surface. One process handle, one backend
+  // probe, one saved list; banners carry the D4 loud-degraded notices.
+  vault.VaultHandle? _vault;
+  vault.VaultStatusDto? vaultStatus;
+  List<vault.SavedConnectionDto> savedConnections = const [];
+  String? vaultBanner; // restored-connection + degraded notices
+  String? vaultError; // save/restore/forget failures — always loud
+  bool vaultBusy = false;
+
   void toggleTheme() {
     themeMode = switch (themeMode) {
       ThemeMode.light => ThemeMode.dark,
@@ -49,9 +59,16 @@ class AppState extends ChangeNotifier {
 
   bool get isConnected => connection != null;
 
-  /// `connect` → authorize → refresh buckets. Creds are dev-env prefill or
-  /// manual entry here; the T009 vault replaces this handoff slice-3.
-  Future<void> connect(String keyId, String appKey) async {
+  /// `connect` → authorize → refresh buckets → (opt-in) persist. Creds are
+  /// dev-env prefill or manual entry; `save` hands the key material to the
+  /// vault (T009/T012 slice 3) after a successful authorize.
+  Future<void> connect(
+    String keyId,
+    String appKey, {
+    bool save = false,
+    String? connectionName,
+    String? fallbackPassphrase,
+  }) async {
     connecting = true;
     connectionError = null;
     notifyListeners();
@@ -62,6 +79,15 @@ class AppState extends ChangeNotifier {
       profile = await handle.profile();
       await refreshBuckets();
       await attachEngine();
+      if (save) {
+        await _persistConnection(
+          handle,
+          keyId: keyId,
+          appKey: appKey,
+          connectionName: connectionName,
+          fallbackPassphrase: fallbackPassphrase,
+        );
+      }
     } on BridgeError catch (e) {
       connectionError = describeError(e);
     } on Object catch (e) {
@@ -154,6 +180,121 @@ class AppState extends ChangeNotifier {
     } finally {
       notifyListeners();
     }
+  }
+
+  // --- vault surface (T012 slice 3) ---
+
+  Future<vault.VaultHandle> _vaultHandle() async => _vault ??= await vault.getVault();
+
+  /// Launch hook: probe the backend, list saved rows, and auto-restore when
+  /// exactly one saved connection exists and nothing is live (silent
+  /// re-auth per the T009 decision). A degraded backend banners before
+  /// anything is saved (D4: loud, never silent).
+  Future<void> initVault() async {
+    vaultBusy = true;
+    notifyListeners();
+    try {
+      vaultStatus = vault.vaultStatus();
+      savedConnections = await (await _vaultHandle()).listSavedConnections();
+      vaultError = null;
+      final candidate = autoRestoreCandidate(savedConnections, connected: isConnected);
+      if (candidate != null) {
+        await restoreSaved(
+          candidate.connectionId,
+          notice: 'Restored "${candidate.displayName}" from last launch',
+        );
+      }
+    } on Object catch (e) {
+      vaultError = e.toString();
+    } finally {
+      vaultBusy = false;
+      notifyListeners();
+    }
+  }
+
+  /// Pure decision seam (tested): auto-restore fires only for exactly one
+  /// saved connection while nothing is live.
+  static vault.SavedConnectionDto? autoRestoreCandidate(
+    List<vault.SavedConnectionDto> saved, {
+    required bool connected,
+  }) => (!connected && saved.length == 1) ? saved.first : null;
+
+  Future<void> _persistConnection(
+    ConnectionHandle handle, {
+    required String keyId,
+    required String appKey,
+    String? connectionName,
+    String? fallbackPassphrase,
+  }) async {
+    try {
+      final outcome = await (await _vaultHandle()).saveConnection(
+        handle: handle,
+        keyId: keyId,
+        appKey: appKey,
+        displayName: connectionName,
+        fallbackPassphrase: fallbackPassphrase,
+      );
+      // D4: the degraded notice rides the outcome when the fallback was
+      // used; the clean keyring path gets an explicit saved confirmation.
+      // Either way the user always sees what happened to their key.
+      vaultBanner = outcome.degraded ??
+          'Saved "${outcome.displayName}" — next launch will connect silently.';
+      vaultError = null;
+      await refreshSaved();
+    } on Object catch (e) {
+      // Save failure must stay loud: the live connection is kept, but the
+      // user is told it will not come back next launch.
+      vaultError = 'Saving failed: $e';
+    }
+  }
+
+  /// Re-authorize a saved connection (DB references + vault secret). The
+  /// returned handle takes the same path as a manual connect.
+  Future<bool> restoreSaved(String connectionId, {String? notice}) async {
+    vaultBusy = true;
+    vaultError = null;
+    notifyListeners();
+    try {
+      final handle = await (await _vaultHandle()).restoreConnection(connectionId: connectionId);
+      connection?.dispose();
+      connection = handle;
+      profile = await handle.profile();
+      await refreshBuckets();
+      await attachEngine();
+      await refreshSaved();
+      vaultBanner = notice;
+      return true;
+    } on BridgeError catch (e) {
+      vaultError = describeError(e);
+      return false;
+    } on Object catch (e) {
+      vaultError = e.toString();
+      return false;
+    } finally {
+      vaultBusy = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> refreshSaved() async {
+    try {
+      savedConnections = await (await _vaultHandle()).listSavedConnections();
+    } on Object catch (e) {
+      vaultError = e.toString();
+    }
+  }
+
+  /// Drop persistence for one connection (secret + metadata row). The
+  /// live session is untouched.
+  Future<void> forgetSaved(String connectionId) async {
+    try {
+      await (await _vaultHandle()).forgetConnection(connectionId: connectionId);
+      vaultError = null;
+      await refreshSaved();
+    } on Object catch (e) {
+      vaultError = e.toString();
+    }
+    notifyListeners();
   }
 
   /// Test/replay seam: run one engine event through the reducer without

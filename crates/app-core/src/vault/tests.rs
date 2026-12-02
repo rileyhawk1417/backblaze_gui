@@ -187,24 +187,53 @@ fn saved_credential_pairs_the_db_row_with_the_vault_secret() {
 /// Runs against the real default credential store (Secret Service on this
 /// desktop). The selftest namespace is delete-on-exit; nothing real is
 /// touched. Skipped (loudly) when the keyring probe says unavailable.
+/// Bounded retries absorb transient Secret Service contention when the
+/// whole binary runs parallel — the final attempt still fails loud.
 #[test]
 fn keyring_roundtrip_against_the_default_store() {
     if !KeyringVault::available() {
         eprintln!("live keyring unavailable — skipping roundtrip proof");
         return;
     }
+    let mut last_error: Option<VaultError> = None;
+    for attempt in 0..3 {
+        match keyring_roundtrip_once() {
+            Ok(()) => return,
+            Err(e) => {
+                eprintln!("keyring roundtrip attempt {attempt} hit: {e}");
+                last_error = Some(e);
+                std::thread::sleep(std::time::Duration::from_millis(150));
+            }
+        }
+    }
+    panic!(
+        "live keyring roundtrip failed 3 times: {:?}",
+        last_error.expect("loop ran at least once")
+    );
+}
+
+fn keyring_roundtrip_once() -> Result<(), VaultError> {
     let vault = KeyringVault;
     let id = "selftest-conn";
 
     vault.delete(id).ok(); // clean slate from earlier runs
-    assert_eq!(vault.fetch(id).unwrap(), None);
+    if vault.fetch(id)?.is_some() {
+        panic!("selftest entry survived deletion");
+    }
 
-    vault.store(id, APP_KEY_A).unwrap();
-    assert_eq!(vault.fetch(id).unwrap().as_deref(), Some(APP_KEY_A));
+    vault.store(id, APP_KEY_A)?;
+    if vault.fetch(id)?.as_deref() != Some(APP_KEY_A) {
+        panic!("stored secret did not read back");
+    }
 
-    vault.store(id, APP_KEY_B).unwrap();
-    assert_eq!(vault.fetch(id).unwrap().as_deref(), Some(APP_KEY_B));
+    vault.store(id, APP_KEY_B)?;
+    if vault.fetch(id)?.as_deref() != Some(APP_KEY_B) {
+        panic!("overwrite did not stick");
+    }
 
-    vault.delete(id).unwrap();
-    assert_eq!(vault.fetch(id).unwrap(), None);
+    vault.delete(id)?;
+    if vault.fetch(id)?.is_some() {
+        panic!("selftest entry survived final deletion");
+    }
+    Ok(())
 }
