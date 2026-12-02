@@ -372,11 +372,34 @@ fn claim_queued<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>) -> Vec<JobId
             .expect("engine: record existed a line ago");
         record.state = JobState::Running;
         record.owned = true;
+        // Re-entry law: a small job that re-enters the queue (resume or
+        // requeue) has already absorbed its full byte total on an earlier
+        // op — carrying `bytes_done == total` into the re-run is what made
+        // the UI read "58.7 MiB of 58.7 MiB" while the job was still
+        // working. Clear it at claim and publish a fresh zero Progress so
+        // attached surfaces reset to 0% for the re-run. `attempts` is
+        // intentionally untouched: dispatches stay monotonic
+        // (`tests.rs` pins `attempts == 2` on both re-entry paths).
+        // Multipart jobs are exempt: absorbed part bytes are the T011
+        // resume hook — a re-claimed large job continues at the NEXT part
+        // and its cumulative total must survive the claim.
+        let small = record.large.is_none();
+        if small {
+            record.bytes_done = 0;
+        }
         inner.events.publish(Arc::new(TransferEvent::StateChanged {
             job_id: id,
             from: JobState::Queued,
             to: JobState::Running,
         }));
+        if small {
+            let bytes_total = record.spec.bytes_total();
+            inner.events.publish(Arc::new(TransferEvent::Progress {
+                job_id: id,
+                bytes_done: 0,
+                bytes_total,
+            }));
+        }
         claimed.push(id);
     }
     claimed

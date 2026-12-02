@@ -859,6 +859,195 @@ async fn requeue_failed_job_runs_fresh() {
     )));
 }
 
+// ------------------------------------------------- claim-time byte reset
+//
+// Re-entry law: a small job that re-enters the queue (resume or requeue)
+// carries `bytes_done == total` from its absorbed run into the re-run —
+// which is what made the UI read "full of full" while the job was still
+// working. The claim clears small-job bytes and publishes a fresh zero
+// Progress so attached surfaces restart at 0%. Multipart claims are
+// exempt: absorbed part bytes are the resume hook (T011).
+
+#[tokio::test]
+async fn resumed_small_job_claim_resets_bytes_for_the_rerun() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(2, 1), no_retry(), 256);
+    let (_, mut rx) = engine.subscribe();
+
+    let payload = b"stale-check";
+    let id = engine.enqueue(upload_spec(1, "fresh", payload));
+    wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Running,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert!(engine.pause(id), "pause accepted at the next boundary");
+
+    fake.release(2);
+    let snap = wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Paused,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(
+        snap.bytes_done,
+        payload.len() as u64,
+        "pause-after-absorb carries the full total — the stale carrier this resets"
+    );
+
+    assert!(engine.resume(id), "resume a paused job");
+    fake.release(1);
+    assert!(
+        fake.wait_started(2, Duration::from_secs(3)).await,
+        "resume re-runs the op"
+    );
+
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+    assert_eq!(snap.attempts, 2, "resume re-issues the op (documented law)");
+    assert_eq!(
+        snap.bytes_done,
+        payload.len() as u64,
+        "completion re-absorbs the total"
+    );
+
+    let events = drain(&mut rx);
+    let zero_publishes = events
+        .iter()
+        .filter(|e| matches!(&***e, TransferEvent::Progress { bytes_done: 0, .. }))
+        .count();
+    assert_eq!(
+        zero_publishes, 2,
+        "claim publishes a fresh zero Progress per small-job run (enqueue claim + resume claim)"
+    );
+}
+
+#[tokio::test]
+async fn requeued_download_claim_resets_bytes_for_the_rerun() {
+    let dir = tmp_dir("dl-recycle");
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(2, 1), no_retry(), 256);
+    let (_, mut rx) = engine.subscribe();
+    fake.release(2);
+
+    let id = engine.enqueue(JobSpec::Download {
+        connection_id: 1,
+        file_id: "4_dl_recycle".into(),
+        file_name: "dl-recycle.bin".into(),
+        expected_sha1: sha1_hex(DOWNLOAD_BODY),
+        destination: Some(dir.clone()), // a directory → persist always fails loud
+    });
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Failed);
+    assert!(
+        matches!(snap.outcome, Some(crate::engine::JobOutcome::Failed(ref e)) if e.contains("persisting download")),
+        "the destination really is the failure"
+    );
+    assert_eq!(
+        snap.bytes_done,
+        DOWNLOAD_BODY.len() as u64,
+        "the wire succeeded and absorbed before the persist failed — the stale carrier"
+    );
+
+    assert!(engine.requeue(id), "Failed → Queued is the legal requeue");
+    assert!(
+        fake.wait_started(2, Duration::from_secs(3)).await,
+        "requeue re-runs the op"
+    );
+    let snap = engine.settled(id).await;
+    assert_eq!(
+        snap.state,
+        crate::engine::JobState::Failed,
+        "the destination is still unusable"
+    );
+    assert_eq!(snap.attempts, 2, "fresh run counted separately");
+
+    let events = drain(&mut rx);
+    let zero_publishes = events
+        .iter()
+        .filter(|e| matches!(&***e, TransferEvent::Progress { bytes_done: 0, .. }))
+        .count();
+    assert_eq!(
+        zero_publishes, 2,
+        "claim publishes a fresh zero Progress per small-job run (enqueue claim + requeue claim)"
+    );
+    std::fs::remove_dir_all(&dir).expect("tmp cleaned");
+}
+
+#[tokio::test]
+async fn claimed_multipart_job_keeps_absorbed_bytes_across_resume() {
+    // Scoping canary for the claim-time reset: a large job's absorbed part
+    // bytes are the resume hook (T011) — the cumulative counter must survive
+    // the claim untouched so the resumed job continues at the NEXT part and
+    // per-part progress reads the cumulative total.
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(8, 8), no_retry(), 256);
+    let (_, mut rx) = engine.subscribe();
+
+    let payload = vec![0x42u8; 1_000_000];
+    let spec = upload_large_spec(
+        1,
+        "cumulative.bin",
+        &payload,
+        500_000,
+        Some(sha1_hex(&payload)),
+    );
+    let id = engine.enqueue(spec);
+    wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Running,
+        Duration::from_secs(3),
+    )
+    .await;
+    fake.release(1);
+    tokio::task::yield_now().await;
+    assert!(engine.pause(id), "pause accepted while running");
+    fake.release(3);
+    let snap = wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Paused,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(
+        snap.bytes_done, 500_000,
+        "paused exactly after part 1 was absorbed"
+    );
+
+    assert!(engine.resume(id), "resume from Paused");
+    fake.release(2);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(
+        snap.bytes_done, 1_000_000,
+        "absorbed part bytes survived the claim; part 2 stacked on top"
+    );
+
+    let events = drain(&mut rx);
+    assert!(
+        !events
+            .iter()
+            .any(|e| matches!(&**e, TransferEvent::Progress { bytes_done: 0, .. })),
+        "a multipart claim never clears or publishes zero progress"
+    );
+    assert!(
+        events.iter().any(|e| matches!(
+            &**e,
+            TransferEvent::Progress {
+                bytes_done: 1_000_000,
+                ..
+            }
+        )),
+        "part-2's absorb published the cumulative total, not a part-local count"
+    );
+}
+
 #[tokio::test]
 async fn attach_sees_snapshot_then_tail() {
     let fake = Fake::new(vec![]);
