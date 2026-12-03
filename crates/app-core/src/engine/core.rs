@@ -26,10 +26,12 @@ use tokio::sync::Notify;
 use crate::ConnectionError;
 
 use super::budget::{BudgetPermit, Budgets};
+use super::checkpoint::{CheckpointSink, NoopCheckpoints, ledger_row_of, payload_of};
 use super::events::{EventBus, TransferEvent};
 use super::executor::{OpReceipt, ProgressReporter, TransferOp, TransferOpExecutor};
 use super::history::{NoopHistory, TransferHistory, summary_of};
 use super::job::{JobId, JobOutcome, JobSnapshot, JobSpec, JobState, PayloadSource};
+use super::recovery::{RecoveryOutcome, recover as recover_unfinished};
 use super::retry::RetryPolicy;
 
 /// Cheap shared control surface. State reads (`snapshot`, `subscribe`, …)
@@ -39,38 +41,46 @@ use super::retry::RetryPolicy;
 /// (connection.rs law 1 — one runtime per process once reqwest enters play
 /// in slice 2).
 pub struct EngineHandle<E: TransferOpExecutor + 'static> {
-    inner: Arc<EngineInner<E>>,
+    /// The single shared-control surface (`pub(super)` so sibling modules —
+    /// recovery.rs, the T011 sink wiring — reuse one inner without extra
+    /// plumbing).
+    pub(super) inner: Arc<EngineInner<E>>,
 }
 
-struct EngineInner<E: TransferOpExecutor> {
-    executor: Arc<E>,
-    budgets: Budgets,
-    events: EventBus,
-    retry: RetryPolicy,
-    jobs: Mutex<HashMap<JobId, JobRecord>>,
-    seq: AtomicU64,
+pub(super) struct EngineInner<E: TransferOpExecutor> {
+    pub(super) executor: Arc<E>,
+    pub(super) budgets: Budgets,
+    pub(super) events: EventBus,
+    pub(super) retry: RetryPolicy,
+    pub(super) jobs: Mutex<HashMap<JobId, JobRecord>>,
+    pub(super) seq: AtomicU64,
     /// Wake signal for the queue pump.
-    pump: Notify,
+    pub(super) pump: Notify,
     /// Settled-job history sink (slice 4). Calls happen OUTSIDE the jobs
     /// lock after settlement publishes — advisory only, never a state
     /// carrier (see history.rs laws).
-    history: Arc<dyn TransferHistory>,
+    pub(super) history: Arc<dyn TransferHistory>,
+    /// Durable-checkpoint sink (T011). Same calling discipline as
+    /// `history`: outside the jobs lock; a persist failure never blocks a
+    /// settle (initial-persist failure fails the job loud pre-op;
+    /// incremental failures are retried at the next part boundary).
+    pub(super) checkpoints: Arc<dyn CheckpointSink>,
 }
 
-struct JobRecord {
-    spec: JobSpec,
-    state: JobState,
-    outcome: Option<JobOutcome>,
-    bytes_done: u64,
+pub(super) struct JobRecord {
+    pub(super) spec: JobSpec,
+    pub(super) state: JobState,
+    pub(super) outcome: Option<JobOutcome>,
+    pub(super) bytes_done: u64,
     /// Total execute() calls for this job (original attempt + replays).
     /// Cleanup ops (best-effort server-side cancel for large jobs) are NOT
     /// attempts — they are not transfer work.
-    attempts: u32,
+    pub(super) attempts: u32,
     /// Multipart progress (`UploadLarge` only): the started file id, the
     /// completed part receipts (part number + server-acknowledged sha1, in
     /// plan order), and the finish flag. Absorbed BEFORE the post-Ok
     /// checkpoint so pause/resume keeps completed parts (T011 hook).
-    large: Option<LargeJobProgress>,
+    pub(super) large: Option<LargeJobProgress>,
     /// A task owns this job's lifecycle — either the run_job task (pump
     /// claim) or a settle-cancelled cleanup task (cancelling a paused job).
     /// Cancelled jobs with `owned == false` (paused-then-cancelled) are
@@ -78,19 +88,19 @@ struct JobRecord {
     /// best-effort server-side `b2_cancel_large_file`) — nothing else would
     /// ever settle them (slice-3 law). The flag is also the claim marker:
     /// one claim, one cleanup.
-    owned: bool,
+    pub(super) owned: bool,
 }
 
 /// Multipart progress for one `UploadLarge` job.
 #[derive(Debug, Clone, Default)]
-struct LargeJobProgress {
+pub struct LargeJobProgress {
     /// Set once `b2_start_large_file` is absorbed (the wire object exists).
-    file_id: Option<String>,
+    pub file_id: Option<String>,
     /// (part_number, server-acknowledged sha1) in plan order — strictly
     /// appended, out-of-order receipts are integrity violations.
-    completed: Vec<(u32, String)>,
+    pub completed: Vec<(u32, String)>,
     /// Set once the finish receipt is absorbed — the job is done wire-side.
-    finished: bool,
+    pub finished: bool,
 }
 
 impl<E: TransferOpExecutor + 'static> EngineHandle<E> {
@@ -120,6 +130,29 @@ impl<E: TransferOpExecutor + 'static> EngineHandle<E> {
         event_capacity: usize,
         history: Arc<dyn TransferHistory>,
     ) -> EngineHandle<E> {
+        Self::start_durable(
+            executor,
+            budgets,
+            retry,
+            event_capacity,
+            history,
+            Arc::new(NoopCheckpoints),
+        )
+    }
+
+    /// Start with durability wired (T011): every job persists its ledger
+    /// row + checkpoint shell through `checkpoints` before the first op and
+    /// after every multipart absorb. Settles clear both rows through the
+    /// same sink. A non-recovering engine (hostless tests) keeps
+    /// [`NoopCheckpoints`].
+    pub fn start_durable(
+        executor: E,
+        budgets: Budgets,
+        retry: RetryPolicy,
+        event_capacity: usize,
+        history: Arc<dyn TransferHistory>,
+        checkpoints: Arc<dyn CheckpointSink>,
+    ) -> EngineHandle<E> {
         let inner = Arc::new(EngineInner {
             executor: Arc::new(executor),
             budgets,
@@ -129,11 +162,36 @@ impl<E: TransferOpExecutor + 'static> EngineHandle<E> {
             seq: AtomicU64::new(0),
             pump: Notify::new(),
             history,
+            checkpoints,
         });
         let handle = EngineHandle { inner };
         let pump_inner: Arc<EngineInner<E>> = handle.inner.clone();
         tokio::spawn(pump_loop(pump_inner));
         handle
+    }
+
+    /// Recover durable unfinished work through the sink (T011 startup scan):
+    /// a fresh engine, then the ledger rebuilt as Paused jobs (resumable)
+    /// and interrupted ones (settled failed loud). Enqueue ids mint above
+    /// the recovery ceiling. `start_durable` never scans.
+    pub fn recover_durable(
+        executor: E,
+        budgets: Budgets,
+        retry: RetryPolicy,
+        event_capacity: usize,
+        history: Arc<dyn TransferHistory>,
+        checkpoints: Arc<dyn CheckpointSink>,
+    ) -> (EngineHandle<E>, Vec<RecoveryOutcome>) {
+        let handle = Self::start_durable(
+            executor,
+            budgets,
+            retry,
+            event_capacity,
+            history,
+            Arc::clone(&checkpoints),
+        );
+        let outcomes = recover_unfinished(&handle, checkpoints);
+        (handle, outcomes)
     }
 }
 
@@ -316,6 +374,9 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
             );
             drop(jobs);
             self.inner.history.record(&summary);
+            // T011 settled-clear law (queued-cancel: nothing was persisted
+            // for an unclaimed job, so this is a no-op defensive clear).
+            self.inner.checkpoints.clear(job_id);
         }
         Some(())
     }
@@ -556,6 +617,16 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
         return;
     };
 
+    // T011 persistence law: ledger row + initial shell land HERE, before
+    // the budget is even acquired — a process death while queued/budget-
+    // parked still leaves a resumable ledger row. Initial-persist failure
+    // settles the job failed loud: nothing has mutated server-side yet,
+    // and an unpersisted job cannot guarantee resumability.
+    if let Err(reason) = persist_checkpoint(&inner, job_id) {
+        settle_failed_with_cleanup(inner.clone(), job_id, reason).await;
+        return;
+    }
+
     // Budget order: conn first, then global (budget.rs law). The permit
     // pair lives in this scope; the scope ends exactly when the task does.
     let _budget: BudgetPermit = inner.budgets.acquire(spec.connection_id()).await;
@@ -619,6 +690,19 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                 if let Err(failure) = absorb_receipt(&inner, job_id, &spec, &receipt) {
                     settle_failed_with_cleanup(inner.clone(), job_id, failure).await;
                     return;
+                }
+                // 2.5) T011: multipart absorb persists the shell
+                // synchronously with the absorb (no await between them, so
+                // the process cannot die between absorb and persist).
+                // One-shot specs hold no incremental state. A failed write
+                // is LOGGED and retried at the next part boundary by
+                // overwriting the stale shell wholesale.
+                if matches!(spec, JobSpec::UploadLarge { .. })
+                    && let Err(reason) = persist_checkpoint(&inner, job_id)
+                {
+                    eprintln!(
+                        "engine: incremental checkpoint persist failed for job {job_id} (retried at next part boundary): {reason}"
+                    );
                 }
                 // 3) Persist AFTER integrity passes — corrupt bytes never
                 //    reach the destination. A failed write fails loud (local
@@ -1114,6 +1198,9 @@ fn settle_completed<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: 
         .events
         .publish(Arc::new(TransferEvent::Completed { job_id, outcome }));
     inner.history.record(&summary);
+    // T011 settled-clear law alongside the history write: no shell, no
+    // ledger row — a settled job is no longer resumable.
+    inner.checkpoints.clear(job_id);
 }
 
 fn finish_cancelled<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: JobId) {
@@ -1138,6 +1225,8 @@ fn finish_cancelled<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: 
         .events
         .publish(Arc::new(TransferEvent::Completed { job_id, outcome }));
     inner.history.record(&summary);
+    // T011 settled-clear law (mirrors settle_completed).
+    inner.checkpoints.clear(job_id);
 }
 
 /// Sync core of failure settlement. Returns `false` when the job was
@@ -1175,6 +1264,10 @@ fn finish_failed<E: TransferOpExecutor>(
         .events
         .publish(Arc::new(TransferEvent::Failed { job_id, error }));
     inner.history.record(&summary);
+    // T011 settled-clear law: a failed multipart's absorbed progress is
+    // FORGOTTEN (its cleanup already cancelled the wire object) — a requeue
+    // starts fresh and recovery never resurrects dead server state.
+    inner.checkpoints.clear(job_id);
     true
 }
 
@@ -1376,6 +1469,48 @@ fn verify_integrity(
             spec.kind()
         )),
     }
+}
+
+// ------------------------------------------------------------ checkpoints
+
+/// Serialize a job's current durable surface: ledger row + shell JSON.
+/// Laws (T011 slice 1):
+/// - The snapshot is read under the jobs lock and saved OUTSIDE it (the
+///   history-sink discipline applies to all sinks).
+/// - Shell JSON mirrors `PersistedSpec` PATHS exactly; multipart progress
+///   rides in the `large` field. `bytes_done` is NOT persisted — small
+///   jobs resume as re-runs (claim-time byte reset), multipart progress
+///   is recomputed from the completed part receipts.
+fn checkpoint_snapshot<E: TransferOpExecutor>(
+    inner: &Arc<EngineInner<E>>,
+    job_id: JobId,
+) -> Result<(crate::db::JobRecord, String), String> {
+    let (row, json) = {
+        let jobs = inner.jobs.lock().expect("engine: jobs lock");
+        let record = jobs.get(&job_id).ok_or_else(|| {
+            format!("checkpoint: job {job_id} already reaped (settled by a racer)")
+        })?;
+        let row = ledger_row_of(job_id, &record.spec, record.large.as_ref());
+        let payload = payload_of(&record.spec, record.large.as_ref());
+        let json = payload
+            .to_json()
+            .map_err(|e| format!("checkpoint: serializing shell for job {job_id}: {e}"))?;
+        (row, json)
+    };
+    Ok((row, json))
+}
+
+/// One save = ledger row + shell through the sink (upsert — every call
+/// overwrites the previous durable state wholesale).
+fn persist_checkpoint<E: TransferOpExecutor>(
+    inner: &Arc<EngineInner<E>>,
+    job_id: JobId,
+) -> Result<(), String> {
+    let (row, json) = checkpoint_snapshot(inner, job_id)?;
+    inner
+        .checkpoints
+        .save(&row, &json)
+        .map_err(|e| format!("checkpoint: persisting job {job_id}: {e}"))
 }
 
 fn retry_reason(err: &ConnectionError) -> String {

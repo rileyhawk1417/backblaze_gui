@@ -15,16 +15,22 @@
 //! 5. **Budgets per connection under one global semaphore** (budget.rs).
 
 mod budget;
+mod checkpoint;
 mod core;
 mod events;
 mod executor;
 mod history;
 mod job;
+mod recovery;
 mod retry;
 #[cfg(test)]
 mod tests;
 
 pub use budget::{BudgetConfig, BudgetPermit, Budgets};
+pub use checkpoint::{
+    CHECKPOINT_PAYLOAD_VERSION, CheckpointPayload, CheckpointSink, DbCheckpoints, LoadedLedger,
+    MemoryCheckpoints, NoopCheckpoints,
+};
 pub use core::EngineHandle;
 pub use events::{EventBus, TransferEvent};
 pub use executor::{OpFuture, OpReceipt, ProgressReporter, TransferOp, TransferOpExecutor};
@@ -33,4 +39,5 @@ pub use job::{
     ConnectionId, JobId, JobKind, JobOutcome, JobSnapshot, JobSpec, JobState, PartSlice,
     PayloadSource,
 };
+pub use recovery::{RecoveryAction, RecoveryOutcome};
 pub use retry::RetryPolicy;

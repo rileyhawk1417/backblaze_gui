@@ -10,6 +10,9 @@ sha1 = "0.11.0"
 hex = "0.4"
 rusqlite = { version = "0.37", features = ["bundled"] }
 unicode-normalization = "0.1"
+# T011 checkpoint payload: serde derives drive the durable resume shell
+# (serde_json was already in-tree; serde + its proc-macro ride the lock).
+serde = { version = "1", features = ["derive"] }
 # T009 vault: OS keyring (Linux Secret Service) + passphrase-encrypted file fallback.
 keyring = { version = "3", features = ["sync-secret-service"] }
 argon2 = "0.5"

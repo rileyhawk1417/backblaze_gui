@@ -329,3 +329,119 @@ fn jobs_rows_upsert_and_carry_the_ledger_fields() {
         "the schema comment promises updated_at on conflict-updates"
     );
 }
+
+// -----------------------------------------------------------------------
+// T011: durable checkpoint persistence — sink-level laws
+// -----------------------------------------------------------------------
+
+#[test]
+fn record_job_with_checkpoint_upserts_ledger_and_shell_in_one_tx() {
+    let db = Database::open_in_memory().unwrap();
+
+    db.record_job_with_checkpoint(&job_row(3), r#"{"payload_version":1}"#)
+        .unwrap();
+    assert_eq!(
+        db.read_checkpoint(3).unwrap().as_deref(),
+        Some(r#"{"payload_version":1}"#),
+    );
+    let count = db
+        .conn()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM transfer_jobs WHERE job_id = 3",
+            [],
+            |r| r.get::<_, u64>(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1, "ledger row landed alongside the shell");
+
+    // Upsert semantics: a newer run overwrites the shell wholesale.
+    db.record_job_with_checkpoint(&job_row(3), r#"{"payload_version":1,"updated":true}"#)
+        .unwrap();
+    assert_eq!(
+        db.read_checkpoint(3).unwrap().as_deref(),
+        Some(r#"{"payload_version":1,"updated":true}"#),
+        "saved shells overwrite (last durable state wins)"
+    );
+    let count = db
+        .conn()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM transfer_jobs WHERE job_id = 3",
+            [],
+            |r| r.get::<_, u64>(0),
+        )
+        .unwrap();
+    assert_eq!(count, 1, "the upsert never duplicates the ledger row");
+}
+
+#[test]
+fn load_unfinished_joins_shells_and_flags_missing_ones() {
+    let db = Database::open_in_memory().unwrap();
+    // 1: ledger + shell (the normal durable pair).
+    db.record_job_with_checkpoint(&job_row(1), r#"{"v":1}"#)
+        .unwrap();
+    // 2: ledger row with NO shell (corrupt persistence — recovery
+    // interrupts loud instead of guessing).
+    db.record_transfer_job(&job_row(2)).unwrap();
+    // 3: a settled job's rows NEVER survive (record_history clears both).
+    db.record_job_with_checkpoint(&job_row(3), r#"{"v":3}"#)
+        .unwrap();
+    db.record_history(&history_row(3, "completed", None))
+        .unwrap();
+
+    let rows = db.load_unfinished_jobs().unwrap();
+    let ids: Vec<u64> = rows.iter().map(|(r, _)| r.job_id).collect();
+    assert_eq!(ids, vec![1, 2], "sorted; settled jobs excluded");
+    assert_eq!(
+        rows[0].1.as_deref(),
+        Some(r#"{"v":1}"#),
+        "the shell rides the joined row"
+    );
+    assert_eq!(
+        rows[1].1, None,
+        "a shell-less ledger row is recognizable — recovery's Interrupted case"
+    );
+}
+
+#[test]
+fn delete_job_and_checkpoint_clears_both_rows() {
+    let db = Database::open_in_memory().unwrap();
+    db.record_job_with_checkpoint(&job_row(9), r#"{"v":9}"#)
+        .unwrap();
+    db.delete_job_and_checkpoint(9).unwrap();
+    assert_eq!(db.read_checkpoint(9).unwrap(), None);
+    let count = db
+        .conn()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM transfer_jobs WHERE job_id = 9",
+            [],
+            |r| r.get::<_, u64>(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[test]
+fn history_settle_also_clears_the_checkpoint_shell_t011() {
+    let db = Database::open_in_memory().unwrap();
+    db.record_job_with_checkpoint(&job_row(7), r#"{"v":7}"#)
+        .unwrap();
+    db.record_history(&history_row(7, "failed", Some("disk hiccup")))
+        .unwrap();
+    assert!(
+        db.read_checkpoint(7).unwrap().is_none(),
+        "T011 settled-clear law: a settled job leaves no resume shell"
+    );
+    let count = db
+        .conn()
+        .unwrap()
+        .query_row(
+            "SELECT COUNT(*) FROM transfer_jobs WHERE job_id = 7",
+            [],
+            |r| r.get::<_, u64>(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0, "and the ledger row is still cleared with it");
+}

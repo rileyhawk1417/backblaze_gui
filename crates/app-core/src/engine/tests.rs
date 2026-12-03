@@ -138,7 +138,20 @@ impl Fake {
             .collect()
     }
 
-    /// Finished finish_large_file sha1 arrays, in arrival order.
+    /// Seed the per-part byte table the fake's finish receipt computes
+    /// from — needed when a RESUMED job's executor never sees earlier
+    /// parts (the recovered shell carries their receipts): the finish
+    /// echoes the real whole-file size, which the engine plans against.
+    fn seed_part_bytes(&self, seeds: &[(u32, u64)]) {
+        let mut parts = self.shared.part_bytes.lock().expect("fake: part bytes");
+        for (number, bytes) in seeds {
+            match parts.iter_mut().find(|(n, _)| n == number) {
+                Some(entry) => entry.1 = *bytes,
+                None => parts.push((*number, *bytes)),
+            }
+        }
+    }
+
     fn finish_arrays(&self) -> Vec<Vec<String>> {
         self.shared
             .finish_arrays
@@ -2077,4 +2090,300 @@ async fn requeued_jobs_record_every_run_engine_side() {
     assert_eq!(rows[0].outcome, "failed");
     assert_eq!(rows[1].outcome, "completed");
     assert_eq!(rows[0].job_id, rows[1].job_id);
+}
+
+// ---------------------------------------------------------------------
+// T011 slice 1: durable checkpoints + in-process restart. Process death
+// is simulated by DROPPING the engine handle + executor and building a
+// fresh engine pair from the same checkpoint sink — zero in-memory
+// assumption: recovery reconciles purely from the sink.
+// ---------------------------------------------------------------------
+
+fn multipart_src(tag: &str, parts: usize, part_len: u64) -> (std::path::PathBuf, Vec<u8>) {
+    let dir = tmp_dir(tag);
+    let path = dir.join("big.bin");
+    let payload: Vec<u8> = (0..(parts as u64 * part_len) as usize)
+        .map(|i| (i % 251) as u8)
+        .collect();
+    std::fs::write(&path, &payload).expect("multipart source written");
+    (path, payload)
+}
+
+/// The money test of slice 1: a multipart upload whose process dies after
+/// part 1 was acknowledged and absorbed (part 2 parked, unreleased)
+/// recovers as Paused WITH its progress and resumes AT THE NEXT PART —
+/// no start, no re-roll of part 1 on the new engine's wire trace.
+#[tokio::test]
+async fn restarted_engine_resumes_multipart_at_the_next_part() {
+    use crate::engine::{MemoryCheckpoints, NoopHistory, RecoveryAction};
+    let history = Arc::new(CaptureSink::default());
+    let sink = Arc::new(MemoryCheckpoints::new());
+    let (path, payload) = multipart_src("t011-mid-kill", 3, 500);
+    let part1_digest = sha1_hex(&payload[..500]);
+
+    // Engine A: three parts planned. start + part 1 released; part 2's op
+    // enters but parks at the turnstile — never released, so the drop
+    // cannot complete anything further.
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(3, 3),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    let id = engine.enqueue(upload_large_spec_file(
+        1,
+        "big.bin",
+        &path,
+        payload.len() as u64,
+        500,
+        sha1_hex(&payload),
+    ));
+    fake.release(2); // start + part 1 only
+    assert!(
+        fake.wait_started(2, Duration::from_secs(5)).await,
+        "start + part 1 both entered"
+    );
+    // The absorb persists synchronously — poll until the shell carries the
+    // server-acknowledged part-1 digest (part-1 receipt is durable).
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if sink
+            .payload_of(id)
+            .as_deref()
+            .is_some_and(|shell| shell.contains(&part1_digest))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert!(
+        sink.payload_of(id)
+            .as_deref()
+            .is_some_and(|shell| shell.contains(&part1_digest)),
+        "part 1's receipt must be durable before the kill"
+    );
+    drop(engine); // process death mid-park on part 2
+
+    // Recover on new engine + fresh executor purely from the sink.
+    let fake2 = Fake::new(vec![]);
+    // The new executor never sees part 1 (it is IN the recovered shell):
+    // seed its byte table so the finish receipt echoes the real whole-file
+    // size (B2 echoes the assembled file's true size).
+    fake2.seed_part_bytes(&[(1, 500)]);
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        fake2.clone(),
+        test_budgets(3, 3),
+        no_retry(),
+        256,
+        history.clone(),
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 1, "exactly the killed job resurfaces");
+    assert!(
+        matches!(&outcomes[0].action, RecoveryAction::ResumedAsPaused),
+        "a disk-sourced killed multipart is resumable: {:?}",
+        outcomes[0].action
+    );
+    let snap = engine2.snapshot(id).expect("recovered into the jobs map");
+    assert_eq!(snap.state, crate::engine::JobState::Paused);
+    assert_eq!(
+        snap.bytes_done, 500,
+        "recovered progress = part 1's plan bytes"
+    );
+    assert_eq!(
+        history.rows().len(),
+        0,
+        "no history row: the job is not settled"
+    );
+    assert_eq!(
+        sink.len(),
+        1,
+        "the ledger row stays while the job is unfinished"
+    );
+
+    // Resume: initial persist upserts the same shell, then the task
+    // re-stages from part 2 (file id + part 1 ride the restored shell).
+    assert!(engine2.resume(id), "a recovered Paused job resumes");
+    fake2.release(3); // part 2 + part 3 + finish — NO start, NO part 1
+    let snap2 = engine2.settled(id).await;
+    assert_eq!(snap2.state, crate::engine::JobState::Done);
+    assert_eq!(snap2.outcome, Some(crate::engine::JobOutcome::Completed));
+    assert_eq!(
+        fake2.started_tags(),
+        vec![
+            "part:2:500".to_string(),
+            "part:3:500".to_string(),
+            "finish:4_zfake1:3".to_string(),
+        ],
+        "a resumed multipart continues AT the next part — start and part 1 never re-run"
+    );
+    assert_eq!(
+        fake2.finish_arrays(),
+        vec![vec![
+            part1_digest.clone(),
+            sha1_hex(&payload[500..1_000]),
+            sha1_hex(&payload[1_000..]),
+        ]],
+        "the finish carries the RESTORED part-1 digest from the shell"
+    );
+    assert_eq!(sink.len(), 0, "settled = ledger + shell cleared");
+    assert_eq!(
+        history
+            .rows()
+            .iter()
+            .map(|r| (r.job_id, r.outcome.clone()))
+            .collect::<Vec<_>>(),
+        vec![(id, "completed".to_owned())],
+        "the resumed job records exactly one history row"
+    );
+
+    // Fresh enqueue mints ABOVE the recovery ceiling: ids never reused.
+    let id_probe = engine2.enqueue(upload_spec(1, "probe.bin", b"probe"));
+    assert_eq!(id_probe, id + 1, "fresh ids continue above recovered ids");
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// The pre-op law: the initial checkpoint (ledger row + shell) lands
+/// BEFORE the first op runs — a process death with the op merely parked
+/// leaves resumable state, and the resumed job replays from the very
+/// start (no wire state existed to keep).
+#[tokio::test]
+async fn checkpoints_land_before_the_first_op_and_park_kills_resume_fully() {
+    use crate::engine::{MemoryCheckpoints, NoopHistory, RecoveryAction};
+    let sink = Arc::new(MemoryCheckpoints::new());
+    let (path, payload) = multipart_src("t011-park-kill", 2, 400);
+
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(2, 2),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    let id = engine.enqueue(upload_large_spec_file(
+        1,
+        "big.bin",
+        &path,
+        payload.len() as u64,
+        400,
+        sha1_hex(&payload),
+    ));
+    // Nothing released: the start op parks inside the executor, yet the
+    // initial persist is budget- and op-independent.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && sink.is_empty() {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert_eq!(
+        sink.len(),
+        1,
+        "initial checkpoint landed while still parked"
+    );
+    let shell = sink.payload_of(id).expect("shell landed");
+    assert!(
+        !shell.contains("4_zfake"),
+        "no wire state in the shell — the op never completed"
+    );
+    drop(engine);
+
+    let fake2 = Fake::new(vec![]);
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        fake2.clone(),
+        test_budgets(2, 2),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 1);
+    assert!(matches!(
+        outcomes[0].action,
+        RecoveryAction::ResumedAsPaused
+    ));
+    assert_eq!(
+        engine2.snapshot(id).unwrap().bytes_done,
+        0,
+        "nothing was durable yet — resumes from byte 0"
+    );
+    assert!(engine2.resume(id), "recovered job resumes");
+    fake2.release(4); // start + part 1 + part 2 + finish — the full replay
+    let snap = engine2.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(
+        fake2.started_tags(),
+        vec![
+            "start:big.bin".to_string(),
+            "part:1:400".to_string(),
+            "part:2:400".to_string(),
+            "finish:4_zfake1:2".to_string(),
+        ],
+        "a pre-op kill replays the whole op stream"
+    );
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// A memory-PAYLOAD spec (upload source in RAM) is structurally
+/// unresumable: recovery interrupts it loud — failed history row, both
+/// rows cleared, NO cancel op (no half-built wire state existed yet).
+#[tokio::test]
+async fn memory_spec_recovery_interrupts_loud_and_clears_the_ledger() {
+    use crate::engine::{MemoryCheckpoints, RecoveryAction};
+    let history = Arc::new(CaptureSink::default());
+    let sink = Arc::new(MemoryCheckpoints::new());
+
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(2, 2),
+        no_retry(),
+        256,
+        history.clone(),
+        sink.clone(),
+    );
+    let id = engine.enqueue(upload_spec(1, "ram.bin", b"ram-payload"));
+
+    // The initial persist happened (it is spec-level, not op-level), but
+    // the op never completed: kill before release.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline && sink.is_empty() {
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert_eq!(sink.len(), 1, "the memory spec too writes an initial shell");
+    drop(engine);
+
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        Fake::new(vec![]),
+        test_budgets(2, 2),
+        no_retry(),
+        256,
+        history.clone(),
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 1);
+    let RecoveryAction::Interrupted { reason } = &outcomes[0].action else {
+        panic!("memory payloads cannot resume: {:?}", outcomes[0].action);
+    };
+    assert!(
+        reason.contains("in-memory payload"),
+        "the reason explains WHY: {reason}"
+    );
+    assert!(
+        engine2.snapshot(id).is_none(),
+        "interrupted jobs do not enter the new engine's map"
+    );
+    assert_eq!(sink.len(), 0, "ledger + shell cleared at interruption");
+    assert_eq!(
+        history
+            .rows()
+            .iter()
+            .map(|r| (r.job_id, r.outcome.clone()))
+            .collect::<Vec<_>>(),
+        vec![(id, "failed".to_owned())],
+        "interrupted jobs settle failed loud"
+    );
 }

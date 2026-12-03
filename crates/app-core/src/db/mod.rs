@@ -28,12 +28,48 @@ mod tests;
 pub mod shared;
 pub use shared::{DbAccessError, SharedDb, shared_db};
 
+use std::ops::Deref;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use rusqlite::{Connection, params};
 
 use crate::db::schema::{DOWN_MIGRATIONS, MIGRATION_VERSION, MIGRATIONS};
 
+/// One source of truth for the ledger-row upsert — plain `Connection`
+/// callers and checkpoint transactions share it (Transaction derefs to
+/// `Connection`).
+fn upsert_job_row(conn: &rusqlite::Connection, row: &JobRecord) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO transfer_jobs
+            (job_id, kind, bucket_id, remote_key, local_path, expected_sha1,
+             acked_sha1, parts_sent, parts_total, total_bytes)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+         ON CONFLICT(job_id) DO UPDATE SET
+            kind = excluded.kind,
+            bucket_id = excluded.bucket_id,
+            remote_key = excluded.remote_key,
+            local_path = excluded.local_path,
+            expected_sha1 = excluded.expected_sha1,
+            acked_sha1 = excluded.acked_sha1,
+            parts_sent = excluded.parts_sent,
+            parts_total = excluded.parts_total,
+            total_bytes = excluded.total_bytes,
+            updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
+        params![
+            row.job_id,
+            row.kind,
+            row.bucket_id,
+            row.remote_key,
+            row.local_path,
+            row.expected_sha1,
+            row.acked_sha1,
+            row.parts_sent,
+            row.parts_total,
+            row.total_bytes
+        ],
+    )?;
+    Ok(())
+}
 /// Opaque handle over a single SQLite connection. Cloning shares the same
 /// connection; all access is mutex-serialized (the DB layer is deliberately
 /// not an async actor — statements are sub-millisecond and callers hold the
@@ -378,42 +414,12 @@ impl Database {
 
     /// Upsert the live-job mirror record.
     pub fn record_transfer_job(&self, row: &JobRecord) -> rusqlite::Result<()> {
-        let conn = self.conn_ref();
-        conn.execute(
-            "INSERT INTO transfer_jobs
-                (job_id, kind, bucket_id, remote_key, local_path, expected_sha1,
-                 acked_sha1, parts_sent, parts_total, total_bytes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
-             ON CONFLICT(job_id) DO UPDATE SET
-                kind = excluded.kind,
-                bucket_id = excluded.bucket_id,
-                remote_key = excluded.remote_key,
-                local_path = excluded.local_path,
-                expected_sha1 = excluded.expected_sha1,
-                acked_sha1 = excluded.acked_sha1,
-                parts_sent = excluded.parts_sent,
-                parts_total = excluded.parts_total,
-                total_bytes = excluded.total_bytes,
-                updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now')",
-            params![
-                row.job_id,
-                row.kind,
-                row.bucket_id,
-                row.remote_key,
-                row.local_path,
-                row.expected_sha1,
-                row.acked_sha1,
-                row.parts_sent,
-                row.parts_total,
-                row.total_bytes
-            ],
-        )?;
-        Ok(())
+        upsert_job_row(self.conn_ref().deref(), row)
     }
 
-    /// Settle a job: append to history and remove the live-job record in one
-    /// transaction. The checkpoint (if any) is intentionally left in place —
-    /// T011 decides its lifecycle.
+    /// Settle a job: append to history and remove the live-job record AND
+    /// its durable checkpoint in one transaction (T011 law: settled jobs
+    /// leave no resume shell — a ledger row means unfinished work exists).
     pub fn record_history(&self, row: &HistoryRecord) -> rusqlite::Result<()> {
         let conn = self.conn_ref();
         let tx = conn.unchecked_transaction()?;
@@ -443,6 +449,10 @@ impl Database {
         )?;
         tx.execute(
             "DELETE FROM transfer_jobs WHERE job_id = ?1",
+            params![row.job_id],
+        )?;
+        tx.execute(
+            "DELETE FROM transfer_checkpoints WHERE job_id = ?1",
             params![row.job_id],
         )?;
         tx.commit()
@@ -481,6 +491,76 @@ impl Database {
             "DELETE FROM transfer_checkpoints WHERE job_id = ?1",
             [job_id],
         )
+    }
+
+    /// Upsert the ledger row AND its durable shell in one transaction —
+    /// the checkpoint sink's `save` (T011: a part receipt on B2 exists in
+    /// the DB before the next op flies).
+    pub fn record_job_with_checkpoint(
+        &self,
+        row: &JobRecord,
+        payload_json: &str,
+    ) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        let tx = conn.unchecked_transaction()?;
+        upsert_job_row(&tx, row)?;
+        tx.execute(
+            "INSERT INTO transfer_checkpoints (job_id, payload_json) VALUES (?1, ?2)
+             ON CONFLICT(job_id) DO UPDATE SET payload_json = excluded.payload_json",
+            params![row.job_id, payload_json],
+        )?;
+        tx.commit()
+    }
+
+    /// Remove both the ledger row and the shell (the sink's `clear`; also
+    /// the recovery path's interrupted-settle cleanup).
+    pub fn delete_job_and_checkpoint(&self, job_id: u64) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM transfer_jobs WHERE job_id = ?1", [job_id])?;
+        tx.execute(
+            "DELETE FROM transfer_checkpoints WHERE job_id = ?1",
+            [job_id],
+        )?;
+        tx.commit()
+    }
+
+    /// Every unfinished ledger row joined with its shell. `payload_json` is
+    /// `None` for a ledger row whose shell vanished (recovery interrupts
+    /// such jobs loudly rather than guessing).
+    pub fn load_unfinished_jobs(
+        &self,
+    ) -> rusqlite::Result<Vec<(crate::db::JobRecord, Option<String>)>> {
+        use crate::db::JobRecord as Row;
+        let conn = self.conn_ref();
+        let mut stmt = conn.prepare(
+            "SELECT j.job_id, j.kind, j.bucket_id, j.remote_key, j.local_path,
+                    j.expected_sha1, j.acked_sha1, j.parts_sent, j.parts_total,
+                    j.total_bytes, c.payload_json
+             FROM transfer_jobs j
+             LEFT JOIN transfer_checkpoints c ON c.job_id = j.job_id
+             ORDER BY j.job_id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    Row {
+                        job_id: r.get(0)?,
+                        kind: r.get(1)?,
+                        bucket_id: r.get(2)?,
+                        remote_key: r.get(3)?,
+                        local_path: r.get(4)?,
+                        expected_sha1: r.get(5)?,
+                        acked_sha1: r.get(6)?,
+                        parts_sent: r.get(7)?,
+                        parts_total: r.get(8)?,
+                        total_bytes: r.get(9)?,
+                    },
+                    r.get(10)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     // -----------------------------------------------------------------------

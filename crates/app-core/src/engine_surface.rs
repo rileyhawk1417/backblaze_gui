@@ -87,30 +87,62 @@ impl TransferEngine {
         )
     }
 
-    /// Start with an explicit history sink — the app singleton wires the
-    /// shared-db sink so settled jobs land in `transfer_history`.
-    pub fn spawn_with_history(
+    /// Start with explicit sinks — the app singleton wires the shared-db
+    /// pair so settled jobs land in `transfer_history` and T011's durable
+    /// checkpoints (ledger row + payload shell) ride the same database.
+    pub fn spawn_with_sinks(
         retry: RetryPolicy,
         budgets: BudgetConfig,
         event_capacity: usize,
         history: std::sync::Arc<dyn crate::engine::TransferHistory>,
+        checkpoints: std::sync::Arc<dyn crate::engine::CheckpointSink>,
+        recover: bool,
     ) -> Arc<Self> {
         let connections = Arc::new(Connections::new());
         let executor = TransportExecutor::new(Arc::clone(&connections));
-        // EngineHandle::start needs a reactor context for its tokio::spawn —
-        // boot it inside the global runtime and hand the handle back through
-        // a channel (the spawned task ends immediately; the engine's own
-        // tasks keep the runtime alive).
+        // EngineHandle boot needs a reactor context for its tokio::spawn —
+        // boot it inside the global runtime and hand the handle back
+        // through a channel (the spawned task ends immediately; the
+        // engine's own tasks keep the runtime alive).
         let (tx, rx) = mpsc::channel::<EngineHandle<TransportExecutor>>();
         runtime().spawn(async move {
-            let handle = EngineHandle::start_with_history(
-                executor,
-                Budgets::new(budgets),
-                retry,
-                event_capacity,
-                history,
-            );
-            let _ = tx.send(handle);
+            // D2 (T011): the headless engine's durability contract — a fresh
+            // boot NEVER scans (queued-but-unclaimed work was never
+            // durable); an app boot SCANS the ledger so unfinished work
+            // reappears, resumable, before any client attaches.
+            let (ret, engine_boot) = if recover {
+                let (ret, outcomes) = EngineHandle::recover_durable(
+                    executor,
+                    Budgets::new(budgets),
+                    retry,
+                    event_capacity,
+                    history,
+                    checkpoints,
+                );
+                for outcome in &outcomes {
+                    if let crate::engine::RecoveryAction::Interrupted { reason } = &outcome.action {
+                        eprintln!(
+                            "engine recovery: interrupted job {} — {reason}",
+                            outcome.job_id
+                        );
+                    }
+                }
+                (ret, outcomes)
+            } else {
+                (
+                    EngineHandle::start_durable(
+                        executor,
+                        Budgets::new(budgets),
+                        retry,
+                        event_capacity,
+                        history,
+                        checkpoints,
+                    ),
+                    Vec::new(),
+                )
+            };
+            let _ = engine_boot;
+            let _ = tx.send(ret);
         });
         let inner = rx.recv().expect("engine boot task must send its handle");
         Arc::new(Self {
@@ -118,6 +150,23 @@ impl TransferEngine {
             connections,
             next_connection_id: AtomicU64::new(1),
         })
+    }
+
+    /// Start with an explicit history sink (no checkpoints — T010 tests).
+    pub fn spawn_with_history(
+        retry: RetryPolicy,
+        budgets: BudgetConfig,
+        event_capacity: usize,
+        history: std::sync::Arc<dyn crate::engine::TransferHistory>,
+    ) -> Arc<Self> {
+        Self::spawn_with_sinks(
+            retry,
+            budgets,
+            event_capacity,
+            history,
+            std::sync::Arc::new(crate::engine::NoopCheckpoints),
+            false,
+        )
     }
 
     /// Register a live session under a fresh engine connection id. The
@@ -323,11 +372,16 @@ static ENGINE: OnceLock<Arc<TransferEngine>> = OnceLock::new();
 
 pub fn engine() -> &'static Arc<TransferEngine> {
     ENGINE.get_or_init(|| {
-        TransferEngine::spawn_with_history(
+        // T011 law: the ONE real engine boots WITH durability + recovery —
+        // unfinished ledger rows (killed-mid-transfer work) reappear as
+        // Paused jobs on the very first attach, resumable from the UI.
+        TransferEngine::spawn_with_sinks(
             RetryPolicy::default(),
             BudgetConfig::default(),
             1024,
             std::sync::Arc::new(crate::engine::DbHistory),
+            std::sync::Arc::new(crate::engine::DbCheckpoints),
+            true,
         )
     })
 }
