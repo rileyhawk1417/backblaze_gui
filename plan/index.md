@@ -59,7 +59,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
 | ID | Task | Status | Depends on |
 |---|---|---|---|
-| [T012](tasks/T012-bridge-surface-app-shell.md) | Bridge surface completion + app shell | **slice-3 landed 2026-12-03** (vault wiring live-proven: opt-in save → keyring `service=backblaze-gui`, kill/relaunch auto-restore with zero env creds, degraded banners + passphrase field landed — degraded live proof deferred; **slice-2 + slice-3 gate reviews passed 2026-12-03**; slice-4 pending: Windows) | T003; T011 deferred to a slice |
+| [T012](tasks/T012-bridge-surface-app-shell.md) | Bridge surface completion + app shell | **landed — all 4 slices** (s1 DTO/data surface; s2 engine attach live + events + hot-restart proof + picker follow-up; s3 vault wiring live-proven; **s4 Windows dev build 2026-12-03** — win11 VM via git-pull route, build+launch green per [docs/build-windows.md](../docs/build-windows.md), runtime smoke rides T013+; s2/s3 gate reviews passed). Deferred: degraded-vault live proof; T011 resume UI follow-up | T003; T011 deferred to a slice |
 | [T013](tasks/T013-connection-management-ux.md) | Connection management UX | not-started | T012, T009, T006 |
 | [T014](tasks/T014-browse-ui-cache-rules.md) | Browse UI + cache/freshness rules + filename↔key mapping | not-started | T012, T007, T006 |
 | [T015](tasks/T015-transfer-ux-directory-transfers.md) | Transfer UX + directory up/down + error presentation | not-started | T014, T011 |
