@@ -53,7 +53,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 | ID | Task | Status | Depends on |
 |---|---|---|---|
 | [T010](tasks/T010-transfer-engine-core.md) | Transfer engine core (jobs, concurrency budgets, events, retry) | in-progress (slices 1–4 done — slice 4 = transfer history landed `9e75464`: engine-side sink trait + db-row sink over the new process-wide SharedDb, download specs carry bucket_id, rows only on final settle states, requeue re-records per run with db upsert last-wins; engine core complete, **T011 unblocked**; one live-keyring suite run deferred — idle desktop locked the ring) | T007, T008 |
-| [T011](tasks/T011-durable-checkpoints-resume.md) | Durable checkpoints + resume across process death | not-started | T010, T006 |
+| [T011](tasks/T011-durable-checkpoints-resume.md) | Durable checkpoints + resume across process death | in-progress (**slice 1 landed 2026-12-03 `5f12636`** — CheckpointSink seam + serde payload shell, initial persist pre-op, multipart absorb-persist, settle-clears-both-rows, recovery scan → Paused/no-run interrupt with best-effort wire cancel; singleton recovers; in-process restart proven mid-multipart) | T010, T006 |
 
 ### M3 — Phase 3: Flutter integration (desktop)
 
