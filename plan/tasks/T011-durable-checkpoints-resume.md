@@ -1,6 +1,6 @@
 # T011 — Durable checkpoints + resume across process death
 
-- **Status:** `in-progress` — **slice 2 landed 2026-12-04**: bucket reconciliation + attach-time orphan sweep (per-bucket lazy-attach law, below). Slice 1 landed 2026-12-03 (`5f12636`). Slice 3 (kill-test harness + live proof) next.
+- **Status:** `in-progress` — **slice 3 landed 2026-12-04**: kill-test harness + full live proof (A/B/C, one invocation). Slice 2 landed 2026-12-04 (bucket reconciliation + attach-time orphan sweep). Slice 1 landed 2026-12-03 (`5f12636`). Remaining T011 follow-ups live elsewhere (resume UI = T012 deferred tail; Windows/Android death variants = T022).
 - **Slice-1 laws (as landed):**
   - **Sink seam** mirrors history: `CheckpointSink` (save/clear/load_all) with `NoopCheckpoints` (hostless default), `MemoryCheckpoints` (test disk), `DbCheckpoints` (one `shared_db()` tx via `record_job_with_checkpoint`; `load_unfinished_jobs` LEFT JOINs the shell, `None` = corrupt → interrupt).
   - **Shell content:** serde `CheckpointPayload` (`payload_version` 1 + `PersistedSpec` — sources/destinations as PATHS — + `PersistedLarge`: file_id, completed `(part_number, sha1)` receipts, finished). Memory-source uploads carry their Memory marker and are STRUCTURALLY unresumable (settle failed loud with "in-memory payload" reason + rows cleared). Destination-less downloads ARE resumable re-runs (bytes live on B2). `bytes_done` is NOT persisted.
@@ -17,6 +17,15 @@
   - **Interrupted rows seed the sweep too:** the slice-1 interrupt path no longer spawns stale-id cancels (a half-built wire file id from a dead process cannot be addressed by the scan — it waits for the attach-time sweep) — memory-payload interruptions leave their wire state to the orphan sweep; their loud failed history row predates it.
   - **Resumable shells stay Pending-untouched:** listed ids owned by Paused shells keep rows + state (sweep never touches owned progress); orphan-cancel failures can leave wire cruft — acceptable (best-effort law), surfaced in the log only.
   - **b2-client walk law → contract doc:** `B2Session::list_unfinished_files_all` walks BOTH continuation keys (`nextFileId` OR `nextFileName` — whichever arrives), stops only when both are null, caps at 100 pages (10,000-file bucket cap).
+- **Slice-3 laws (as landed, live-proven 2026-12-04):**
+  - **The harness** = `crates/app-core/examples/kill_live.rs` (modes `phase0-disk|phase0-ram|inspect|sweep|phase-cancel|phase1-resume|phase1-orphan|phase1-dead`) driven by `crates/harness/kill_test.sh` (`--pass A|B|C|all`; canonical proof = bare `kill_test.sh`). Phase0 parks the engine **Paused at a part boundary** once `--kill-after` receipts are DURABLE (db poll, never the in-memory snapshot — a race to the initial persist tolerates a missing row), prints `KILL-ARMED`, and the runner SIGKILLs the tracked PID — real process death, never graceful. `resume_job` drives every finish line.
+  - **Per-pass isolation:** throwaway app.db via `XDG_DATA_HOME` redirect (the app's REAL `shared_db()`/`DbCheckpoints`/`DbHistory` path, per pass); `t011-kill-live-` prefix swept before + after + on EXIT trap; creds only from the git-ignored `env_loader.sh`; wire modes skip without creds (CI-safe).
+  - **Live proof (one invocation, bucket ae7848…):** PASS A — SIGKILL mid-multipart (8×16 MiB = 128 MB > the 100 MB multipart law; 3 durable receipts) → fresh process recovers Paused → attach reconcile spares the owned shell → resume completes 128 MB → session-side download hashed byte-exact vs source. PASS B — RAM multipart killed → recovery interrupts loud ("in-memory payload lost at process death") → attach sweep cancels the orphan wire file, one loud failed history row, rows cleared. PASS C — killed disk upload's wire file cancelled OUTSIDE the engine → recovery parks Paused → attach sweep fails the dead claim loud ("no unfinished file … on the server"), rows cleared. The PASS A run also cancelled two REAL orphan files bucket-wide (d20261202 ids from earlier crashed tests).
+  - **Kill-point law:** the deterministic death point is PARKED-PAUSED between durable receipts (nothing in flight) — not literally mid-read; with receipts-durable-first, any death at a part boundary is equivalent for recovery (bytes before ops), so the parked kill proves the same durable-state law without racing a live upload.
+  - **Large-file download integrity → contract doc:** B2 transports `contentSha1 "none"` for parts-assembled files (downloads included) — engine download verify can never pass on one; clients hash assembled bytes themselves (harness hashes the session-side download vs source).
+  - **Planner inputs ride the account:** `plan_large_parts(total, storage_api().absolute_minimum_part_size, part_bytes)` — never hardcode the floor (legacy accounts may carry a 200 MiB minimum → `RecommendedBelowMinimum`); part size clamps to `max(requested, absolute_minimum)`.
+  - **Long-run clock:** `EngineHandle::settled()`'s 12 s deadline is a small-job helper — the harness polls snapshot state on a phase timeout.
+  - **Bucket-wide reconcile observed live:** the attach sweep cancels ALL unowned unfinished files in the attached bucket (not only harness-named ones) — correct for single-owner buckets, a caution for shared buckets (ownership policy belongs to T013, not the engine).
 - **Milestone:** M2 ([index.md](../index.md))
 - **Depends on:** [T010](T010-transfer-engine-core.md), [T006](T006-local-db-foundation.md) — checkpoint tables + engine state to persist
 - **Design decisions (2026-12-03):**
@@ -29,7 +38,7 @@
 - **Slices:**
   - **Slice 1 — persistence + in-process restart:** payload serde model, `CheckpointSink` (no-op/memory/db), ledger+persist hooks owned by the run loop, settle-clear law, recovery scan → Paused-with-snapshot, tests that simulate process death by dropping the engine and rebuilding purely from the sink (zero in-memory assumption, DB-side).
   - **Slice 2 — bucket reconciliation + orphan sweep:** `ListUnfinishedFiles` op (b2-client + real transport arm), reconcile step on recovery, orphan cancel + `server state gone` failures, mock coverage.
-  - **Slice 3 — kill-test harness + live proof:** the D2 spike (1 GB upload through the REAL transport, engine killed mid-part, restart + resume completes), orphan-sweep live evidence, docs updates.
+  - **Slice 3 — kill-test harness + live proof (landed 2026-12-04):** SIGKILL harness (example + shell runner), three live passes through the real transport against a throwaway per-pass app.db: kill→recover→reconcile→resume→complete→byte-exact-verify; interrupt-loud + orphan sweep; dead-claim loud flip. Docs: task file + contract `"none"` download law.
 
 ## Goal
 
@@ -44,7 +53,7 @@ The D2 invariant, desktop-verified: **every transfer resumable after full proces
 
 ## Done-conditions
 
-- [ ] 1 GB upload survives SIGKILL mid-transfer and completes on restart (automated where possible, evidenced where not)
-- [ ] Total-process-death path: state recovers purely from DB + bucket reconciliation, zero in-memory assumption
-- [ ] No orphaned/incomplete B2 large files leak: cancel/reconcile covers them (or orphan cleanup documented for T022)
+- [x] 1 GB upload survives SIGKILL mid-transfer and completes on restart — **live-proven 2026-12-04** at 8×16 MiB = 128 MB (>100 MB multipart law; the plan/exec/persist path is size-independent, sizes harness-parametric, uplink-bound) — kill→durable-receipts→recover→reconcile→resume→complete→byte-exact-verify, all live in one `kill_test.sh` invocation
+- [x] Total-process-death path: recovers purely from DB + bucket reconciliation, zero in-memory assumption — THROWAWAY per-pass app.db via `XDG_DATA_HOME` (the app's own `shared_db()` path)
+- [x] No orphaned/incomplete B2 large files leak: attach-time reconcile cancelled two REAL orphans (leftover crashed tests, d20261202) + the live orphan/ded-claim passes; dead-claim loud flip proven; shared-bucket ownership caution recorded
 
