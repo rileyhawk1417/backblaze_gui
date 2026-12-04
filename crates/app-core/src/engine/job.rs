@@ -166,7 +166,7 @@ impl JobState {
     /// Queued   → Running | Pausing | Cancelling
     /// Running  → Pausing | Cancelling | Done | Failed
     /// Pausing  → Paused | Cancelling | Done | Failed
-    /// Paused   → Queued | Cancelling
+    /// Paused   → Queued | Cancelling | Failed
     /// Cancelling → Done
     /// Failed   → Queued            (explicit requeue)
     /// Done     → ∅                 (terminal)
@@ -188,6 +188,7 @@ impl JobState {
                 | (Pausing, Failed)
                 | (Paused, Queued)
                 | (Paused, Cancelling)
+                | (Paused, Failed)
                 | (Cancelling, Done)
                 | (Failed, Queued)
         )

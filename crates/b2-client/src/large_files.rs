@@ -251,6 +251,42 @@ impl B2Session {
         .await
     }
 
+    /// Every unfinished large file in one bucket, every page — the reconcile
+    /// input (T011 slice 2). Walks BOTH pagination keys: live v4 pages carry
+    /// `nextFileId` and `nextFileName`, and the response law is that EITHER
+    /// key may be non-null mid-listing — the walk advances with whichever
+    /// arrived and stops only when both are null. Single-page callers keep
+    /// `list_unfinished_large_files`.
+    ///
+    /// No `maxFileCount` override: the default page size is honored (the
+    /// walk is correct at any page size). Loop cap 100 — the bucket wire cap
+    /// is 10,000 unfinished large files and the default page is 100, so a
+    /// healthy walk never needs more; past it, pagination is not terminating
+    /// and the call fails loud (same law as `list_parts_all`).
+    pub async fn list_unfinished_files_all(
+        &self,
+        bucket_id: &str,
+    ) -> Result<Vec<FileInfo>, B2Error> {
+        let mut params = ListUnfinishedFilesParams::default();
+        let mut all = Vec::new();
+        for _ in 0..100 {
+            let page = self.list_unfinished_large_files(bucket_id, &params).await?;
+            all.extend(page.files);
+            match (page.next_file_id, page.next_file_name) {
+                (Some(id), Some(name)) => {
+                    params.start_file_id = Some(id);
+                    params.start_file_name = Some(name);
+                }
+                (Some(id), None) => params.start_file_id = Some(id),
+                (None, Some(name)) => params.start_file_name = Some(name),
+                (None, None) => return Ok(all),
+            }
+        }
+        Err(B2Error::InvalidResponse {
+            what: "b2_list_unfinished_large_files pagination exceeded the 10,000 unfinished-file bucket cap",
+        })
+    }
+
     /// `b2_list_unfinished_large_files` — in-progress large files of one
     /// bucket. Both `nextFileId` and `nextFileName` paginate (live: both keys
     /// arrive, both may be null on the last page).

@@ -24,6 +24,7 @@ use b2_client::session::B2Session;
 use crate::ConnectionError;
 use crate::engine::{
     ConnectionId, OpFuture, OpReceipt, ProgressReporter, TransferOp, TransferOpExecutor,
+    UnfinishedFile,
 };
 
 /// Registry of engine-visible sessions. Cheap clones out of the lock, no
@@ -228,6 +229,27 @@ impl TransferOpExecutor for TransportExecutor {
                         .await
                         .map_err(ConnectionError::from)?;
                     Ok(OpReceipt::Cancelled { acknowledged: true })
+                }
+                TransferOp::ListUnfinishedFiles {
+                    connection_id,
+                    bucket_id,
+                } => {
+                    // T011 slice 2 reconcile input: every unfinished large
+                    // file of the bucket, every page, through the freshly
+                    // attached session. Only the reconcile needs the rows.
+                    let session = executor.session(connection_id)?;
+                    let files = session
+                        .list_unfinished_files_all(&bucket_id)
+                        .await
+                        .map_err(ConnectionError::from)?
+                        .into_iter()
+                        .map(|f| UnfinishedFile {
+                            file_id: f.file_id,
+                            file_name: f.file_name,
+                            upload_timestamp: f.upload_timestamp,
+                        })
+                        .collect();
+                    Ok(OpReceipt::UnfinishedListed { files })
                 }
             }
         })

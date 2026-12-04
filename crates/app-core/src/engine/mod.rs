@@ -33,7 +33,9 @@ pub use checkpoint::{
 };
 pub use core::EngineHandle;
 pub use events::{EventBus, TransferEvent};
-pub use executor::{OpFuture, OpReceipt, ProgressReporter, TransferOp, TransferOpExecutor};
+pub use executor::{
+    OpFuture, OpReceipt, ProgressReporter, TransferOp, TransferOpExecutor, UnfinishedFile,
+};
 pub use history::{DbHistory, NoopHistory, TransferHistory, TransferSummary};
 pub use job::{
     ConnectionId, JobId, JobKind, JobOutcome, JobSnapshot, JobSpec, JobState, PartSlice,

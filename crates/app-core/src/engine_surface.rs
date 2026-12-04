@@ -172,9 +172,18 @@ impl TransferEngine {
     /// Register a live session under a fresh engine connection id. The
     /// engine and the shell's synchronous facade can ride the SAME session
     /// (re-auth lands once); detaching later only removes the engine's view.
+    ///
+    /// T011 slice 2: attaching is also the sweep's trigger — a recovery scan
+    /// cannot reconcile server state (no session at boot), so parked targets
+    /// sweep here against the freshly attached session. Spawn-on-runtime:
+    /// attach may run on a non-reactor caller thread (plain connect path).
     pub fn attach_session(&self, session: Arc<B2Session>) -> ConnectionId {
         let id = self.next_connection_id.fetch_add(1, Ordering::SeqCst);
         self.connections.register(id, session);
+        let engine = self.inner.clone();
+        runtime().spawn(async move {
+            engine.recovery_reconcile(id).await;
+        });
         id
     }
 

@@ -5,6 +5,7 @@
 //! waves and "running" counts are deterministic — no sleeps-in-the-assert,
 //! timeout waits are only used for NEGATIVE cap assertions.
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -17,6 +18,7 @@ use crate::engine::{BudgetConfig, Budgets};
 use crate::engine::{
     EngineHandle, JobSpec, OpFuture, OpReceipt, PartSlice, PayloadSource, ProgressReporter,
     RetryPolicy, TransferEvent, TransferHistory, TransferOp, TransferOpExecutor, TransferSummary,
+    UnfinishedFile,
 };
 
 const DOWNLOAD_BODY: &[u8] = b"engine-fake-download-body";
@@ -85,6 +87,10 @@ struct FakeShared {
     /// Part-local progress folds the fake fired for UploadPart ops —
     /// (folded byte count, started tag), in arrival order.
     reports: Mutex<Vec<(u64, String)>>,
+    /// Unfinished-bucket listings the fake answers ListUnfinishedFiles
+    /// with — keyed (connection_id, bucket_id); an unseeded call lists
+    /// nothing (empty page).
+    unfinished_listings: Mutex<HashMap<(u64, String), Vec<UnfinishedFile>>>,
 }
 
 impl Fake {
@@ -103,6 +109,7 @@ impl Fake {
                 running: AtomicU64::new(0),
                 next_id: AtomicU64::new(1),
                 reports: Mutex::new(Vec::new()),
+                unfinished_listings: Mutex::new(HashMap::new()),
             }),
         }
     }
@@ -175,6 +182,16 @@ impl Fake {
             .lock()
             .expect("fake: plans lock")
             .push(err);
+    }
+
+    /// Seed the unfinished listing a ListUnfinishedFiles call answers with
+    /// (T011 slice-2 reconcile tests).
+    fn seed_unfinished(&self, connection: u64, bucket: &str, files: Vec<UnfinishedFile>) {
+        self.shared
+            .unfinished_listings
+            .lock()
+            .expect("fake: listings lock")
+            .insert((connection, bucket.to_owned()), files);
     }
 
     /// Poll-wait until exactly `n` ops run concurrently. Only real
@@ -287,6 +304,10 @@ impl TransferOpExecutor for Fake {
                     connection_id,
                     file_id,
                 } => (*connection_id, format!("cancel:{file_id}")),
+                TransferOp::ListUnfinishedFiles {
+                    connection_id,
+                    bucket_id,
+                } => (*connection_id, format!("list-unfinished:{bucket_id}")),
             };
             shared
                 .started
@@ -368,6 +389,19 @@ impl TransferOpExecutor for Fake {
                     })
                 }
                 TransferOp::CancelUpload { .. } => Ok(OpReceipt::Cancelled { acknowledged: true }),
+                TransferOp::ListUnfinishedFiles {
+                    connection_id,
+                    bucket_id,
+                } => {
+                    let files = shared
+                        .unfinished_listings
+                        .lock()
+                        .expect("fake: listings")
+                        .get(&(*connection_id, bucket_id.clone()))
+                        .cloned()
+                        .unwrap_or_default();
+                    Ok(OpReceipt::UnfinishedListed { files })
+                }
             };
             shared.running.fetch_sub(1, Ordering::SeqCst);
             match plan {
@@ -2385,5 +2419,350 @@ async fn memory_spec_recovery_interrupts_loud_and_clears_the_ledger() {
             .collect::<Vec<_>>(),
         vec![(id, "failed".to_owned())],
         "interrupted jobs settle failed loud"
+    );
+}
+
+// ---------------------------------------------------------------- T011 slice 2
+
+/// Common setup for the reconcile tests: a disk-sourced multipart whose
+/// process dies after part 1 (the T011 slice-1 money setup), recovered on a
+/// fresh engine as Paused. Returns the recovered engine, its fake, the sink,
+/// the recovered job id, and the tmp dir to clean.
+async fn kill_midparts_recover(
+    tag: &str,
+    history: Arc<dyn TransferHistory>,
+) -> (
+    EngineHandle<Fake>,
+    Fake,
+    Arc<crate::engine::MemoryCheckpoints>,
+    u64,
+    std::path::PathBuf,
+) {
+    use crate::engine::{MemoryCheckpoints, NoopHistory, RecoveryAction};
+    let sink = Arc::new(MemoryCheckpoints::new());
+    let (path, payload) = multipart_src(tag, 3, 500);
+    let part1_digest = sha1_hex(&payload[..500]);
+
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(3, 3),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    let id = engine.enqueue(upload_large_spec_file(
+        1,
+        "big.bin",
+        &path,
+        payload.len() as u64,
+        500,
+        sha1_hex(&payload),
+    ));
+    fake.release(2); // start + part 1; part 2 parks forever
+    assert!(fake.wait_started(2, Duration::from_secs(5)).await);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if sink
+            .payload_of(id)
+            .as_deref()
+            .is_some_and(|shell| shell.contains(&part1_digest))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    drop(engine); // process death mid-park on part 2
+
+    let fake2 = Fake::new(vec![]);
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        fake2.clone(),
+        test_budgets(3, 3),
+        no_retry(),
+        256,
+        history,
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 1);
+    assert!(
+        matches!(&outcomes[0].action, RecoveryAction::ResumedAsPaused),
+        "the disk-sourced shell recovers Paused: {:?}",
+        outcomes[0].action
+    );
+    // Deterministic minted id from engine A's fake: the shell carries it.
+    let snap = engine2.snapshot(id).expect("recovered into the map");
+    assert_eq!(snap.state, crate::engine::JobState::Paused);
+    (engine2, fake2, sink, id, path)
+}
+
+/// The sweep at attach: a listed file id the Paused shell owns is SPARED
+/// (owned, not orphaned), the unlisted orphan is cancelled through the FRESH
+/// session id, and the shell's durable rows stay untouched.
+#[tokio::test]
+async fn reconcile_sweep_cancels_orphans_and_spares_owned_shells() {
+    use crate::engine::NoopHistory;
+    let (engine2, fake2, sink, id, path) =
+        kill_midparts_recover("t011-reconcile-spare", Arc::new(NoopHistory)).await;
+
+    // Server truth: the shell's file (4_zfake1) survived AND an orphan from
+    // a dead boot is still on the wire. Both arrive in the listing.
+    let orphan = UnfinishedFile {
+        file_id: "4_zorphan".into(),
+        file_name: "orphan.bin".into(),
+        upload_timestamp: 2,
+    };
+    fake2.seed_unfinished(
+        7,
+        "bucket",
+        vec![
+            UnfinishedFile {
+                file_id: "4_zfake1".into(),
+                file_name: "big.bin".into(),
+                upload_timestamp: 1,
+            },
+            orphan,
+        ],
+    );
+    // The sweep's two ops pass the turnstile: list (index 0) + orphan
+    // cancel (index 1) release together.
+    fake2.release(2);
+    engine2.recovery_reconcile(7).await;
+
+    assert_eq!(
+        fake2.started_tags(),
+        vec![
+            "list-unfinished:bucket".to_string(),
+            "cancel:4_zorphan".to_string(),
+        ],
+        "one listing, exactly the orphan cancelled — the Paused shell's file id is owned"
+    );
+    let snap = engine2.snapshot(id).expect("the job stays");
+    assert_eq!(
+        snap.state,
+        crate::engine::JobState::Paused,
+        "a listed file id stays Paused (resumable)"
+    );
+    assert_eq!(snap.bytes_done, 500, "the shell's progress is untouched");
+    assert_eq!(sink.len(), 1, "unfinished work keeps both durable rows");
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// Server state gone: the bucket no longer lists the shell's file id —
+/// the recovered Paused job settles FAILED loud (the Paused→Failed law),
+/// history row + both rows cleared, and NO cancel rides for the dead id
+/// (nothing exists server-side to cancel). Requeue after this failure
+/// starts fresh.
+#[tokio::test]
+async fn reconcile_fails_loud_when_the_bucket_no_longer_lists_the_shell() {
+    let history = Arc::new(CaptureSink::default());
+    let (engine2, fake2, sink, id, path) =
+        kill_midparts_recover("t011-reconcile-dead", history.clone()).await;
+    fake2.release(1); // the listing op only
+    engine2.recovery_reconcile(7).await; // nothing seeded → empty listing
+
+    let snap = engine2.snapshot(id).expect("the job stays (Failed)");
+    assert_eq!(snap.state, crate::engine::JobState::Failed);
+    assert!(
+        snap.has_failed_with("server state gone"),
+        "the reason names the missing server state: {:?}",
+        snap.outcome
+    );
+    assert!(
+        snap.has_failed_with("4_zfake1"),
+        "the reason carries the vanished file id: {:?}",
+        snap.outcome
+    );
+    assert_eq!(
+        fake2.started_tags(),
+        vec!["list-unfinished:bucket".to_string()],
+        "no cancel for the dead id — the server has nothing to cancel"
+    );
+    assert_eq!(
+        history
+            .rows()
+            .iter()
+            .map(|r| (r.job_id, r.outcome.clone()))
+            .collect::<Vec<_>>(),
+        vec![(id, "failed".to_owned())],
+        "the failure writes exactly one history row"
+    );
+    assert_eq!(sink.len(), 0, "both durable rows cleared at the flip");
+    // Id continuity across the failed job: fresh enqueues mint above it.
+    let id_probe = engine2.enqueue(upload_spec(1, "probe.bin", b"probe"));
+    assert_eq!(id_probe, id + 1);
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// A failed listing keeps the target pending for the NEXT attach — the
+/// reconcile is retried, never dropped (the user may first reconnect an
+/// unrelated bucket whose session cannot list this one).
+#[tokio::test]
+async fn reconcile_listing_failure_keeps_the_target_for_the_next_attach() {
+    let history = Arc::new(CaptureSink::default());
+    let (engine2, fake2, sink, id, path) =
+        kill_midparts_recover("t011-reconcile-retry", history.clone()).await;
+    let _ = history;
+
+    // First attach: the listing op fails loud (plan-staged).
+    fake2.stage_failure(ConnectionError::InvalidResponse {
+        what: "mock: listing rejected".into(),
+    });
+    fake2.release(1);
+    engine2.recovery_reconcile(7).await;
+    assert_eq!(
+        engine2.snapshot(id).unwrap().state,
+        crate::engine::JobState::Paused,
+        "no flip without a listing — the target is pending, not dead"
+    );
+    assert_eq!(sink.len(), 1, "the durable rows stay while unreconciled");
+    assert_eq!(
+        fake2.started_tags(),
+        vec!["list-unfinished:bucket".to_string()],
+        "the failed listing ran exactly once"
+    );
+
+    // Second attach (same sweep fn — the parked target retries): the empty
+    // listing flips the dead shell loud, and the pending set drains.
+    fake2.release(1);
+    engine2.recovery_reconcile(7).await;
+    let snap = engine2.snapshot(id).unwrap();
+    assert_eq!(
+        snap.state,
+        crate::engine::JobState::Failed,
+        "the retry swept the target and enforced server-state gone"
+    );
+    assert_eq!(
+        fake2.started_tags(),
+        vec!["list-unfinished:bucket".to_string(); 2],
+        "list + retried list"
+    );
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// The flip is strictly state-guarded: a job the user already RESUMED
+/// between the scan and the sweep is never flipped by it (Paused-only) —
+/// its own wire ops own any failure. Called directly on the engine's inner
+/// (the same fn the sweep uses) while the resumed job is Running at the
+/// gate — proof that a non-Paused record no-ops silently.
+#[tokio::test]
+async fn reconcile_flip_spares_already_resumed_jobs() {
+    use crate::engine::NoopHistory;
+    let (engine2, _fake2, sink, id, path) =
+        kill_midparts_recover("t011-reconcile-resume-guard", Arc::new(NoopHistory)).await;
+
+    // Resume FIRST: the job's task claims and parks on part 2 (Running).
+    assert!(engine2.resume(id), "a recovered Paused job resumes");
+    wait_state(
+        &engine2,
+        id,
+        crate::engine::JobState::Running,
+        Duration::from_secs(5),
+    )
+    .await;
+    assert_eq!(sink.len(), 1, "the resumed job re-persisted its shell");
+
+    // The sweep-side flip: Paused-only. The job is Running — no-op.
+    crate::engine::core::finish_paused_reconcile(
+        &engine2.inner,
+        id,
+        "4_zfake1",
+        "server state gone: test probe".to_owned(),
+    );
+    assert_eq!(
+        engine2.snapshot(id).unwrap().state,
+        crate::engine::JobState::Running,
+        "resumed work is never flipped by the reconcile"
+    );
+    std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+}
+
+/// Interrupted rows seed the sweep too: a memory-payload multipart
+/// (structurally unresumable) that already STARTED leaves half-built wire
+/// state the interrupt path does NOT cancel (a persisted connection id
+/// cannot address the wire after death) — the attach-time sweep cancels
+/// it as an orphan through the fresh session id.
+#[tokio::test]
+async fn reconcile_sweeps_the_interrupted_rows_wire_state() {
+    use crate::engine::{MemoryCheckpoints, NoopHistory, RecoveryAction};
+    let history = Arc::new(CaptureSink::default());
+    let sink = Arc::new(MemoryCheckpoints::new());
+    let payload: Vec<u8> = (0..1500usize).map(|i| (i % 251) as u8).collect();
+
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(3, 3),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    let id = engine.enqueue(upload_large_spec(
+        1,
+        "ram.bin",
+        &payload,
+        500,
+        Some(sha1_hex(&payload)),
+    ));
+    fake.release(2); // start + part 1 — wire state exists before the kill
+    assert!(fake.wait_started(2, Duration::from_secs(5)).await);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if !sink.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    drop(engine);
+
+    let fake2 = Fake::new(vec![]);
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        fake2.clone(),
+        test_budgets(3, 3),
+        no_retry(),
+        256,
+        history.clone(),
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 1);
+    let RecoveryAction::Interrupted { reason } = &outcomes[0].action else {
+        panic!("memory payloads cannot resume: {:?}", outcomes[0].action);
+    };
+    assert!(reason.contains("in-memory payload"), "{reason}");
+    assert!(
+        engine2.snapshot(id).is_none(),
+        "interrupted rows never enter the map"
+    );
+
+    // Server truth: the interrupted file is STILL unfinished — the sweep
+    // must cancel it (the interrupt path left it alone).
+    fake2.seed_unfinished(
+        7,
+        "bucket",
+        vec![UnfinishedFile {
+            file_id: "4_zfake1".into(),
+            file_name: "ram.bin".into(),
+            upload_timestamp: 1,
+        }],
+    );
+    fake2.release(2);
+    engine2.recovery_reconcile(7).await;
+    assert_eq!(
+        fake2.started_tags(),
+        vec![
+            "list-unfinished:bucket".to_string(),
+            "cancel:4_zfake1".into(),
+        ],
+        "the interrupted half-built file is swept as an orphan via the fresh session"
+    );
+    assert_eq!(
+        history
+            .rows()
+            .iter()
+            .map(|r| (r.job_id, r.outcome.clone()))
+            .collect::<Vec<_>>(),
+        vec![(id, "failed".to_owned())],
+        "the interrupt's own loud settle predates the sweep"
     );
 }

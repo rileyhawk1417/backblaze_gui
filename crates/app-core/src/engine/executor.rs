@@ -67,6 +67,16 @@ pub enum TransferOp {
         connection_id: ConnectionId,
         file_id: String,
     },
+    /// `b2_list_unfinished_large_files` — every unfinished large file of
+    /// one bucket, every page (T011 slice 2). Reconcile input only: the
+    /// recovery sweep lists a bucket through a freshly attached session and
+    /// matches the listing against recovered ledger work — orphans get a
+    /// server-side cancel, ledger file ids the bucket no longer knows fail
+    /// their jobs loud.
+    ListUnfinishedFiles {
+        connection_id: ConnectionId,
+        bucket_id: String,
+    },
 }
 
 /// What an op produced. `sha1` fields are the *server-acknowledged* digest
@@ -107,6 +117,21 @@ pub enum OpReceipt {
         /// `Done(Cancelled)`.
         acknowledged: bool,
     },
+    /// The bucket's unfinished listing (T011 slice 2). Not progress — the
+    /// reconcile sweep consumes the rows.
+    UnfinishedListed {
+        files: Vec<UnfinishedFile>,
+    },
+}
+
+/// One row of a bucket's unfinished large-file listing. Only what the
+/// reconcile needs — the rest of the wire row (account, retention, …) stays
+/// in the b2-client layer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnfinishedFile {
+    pub file_id: String,
+    pub file_name: String,
+    pub upload_timestamp: u64,
 }
 
 impl OpReceipt {
@@ -118,6 +143,7 @@ impl OpReceipt {
             OpReceipt::PartUploaded { bytes, .. } => *bytes,
             OpReceipt::LargeFileStarted { .. }
             | OpReceipt::LargeFileFinished { .. }
+            | OpReceipt::UnfinishedListed { .. }
             | OpReceipt::Cancelled { .. } => 0,
         }
     }
@@ -148,6 +174,9 @@ impl std::fmt::Display for OpReceipt {
             }
             OpReceipt::Cancelled { acknowledged } => {
                 write!(f, "cancelled (acknowledged={acknowledged})")
+            }
+            OpReceipt::UnfinishedListed { files } => {
+                write!(f, "listed {} unfinished file(s)", files.len())
             }
         }
     }

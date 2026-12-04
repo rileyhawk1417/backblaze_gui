@@ -30,8 +30,10 @@ use super::checkpoint::{CheckpointSink, NoopCheckpoints, ledger_row_of, payload_
 use super::events::{EventBus, TransferEvent};
 use super::executor::{OpReceipt, ProgressReporter, TransferOp, TransferOpExecutor};
 use super::history::{NoopHistory, TransferHistory, summary_of};
-use super::job::{JobId, JobOutcome, JobSnapshot, JobSpec, JobState, PayloadSource};
-use super::recovery::{RecoveryOutcome, recover as recover_unfinished};
+use super::job::{ConnectionId, JobId, JobOutcome, JobSnapshot, JobSpec, JobState, PayloadSource};
+use super::recovery::{
+    RecoveryOutcome, RecoveryReconcile, reconcile_pending, recover as recover_unfinished,
+};
 use super::retry::RetryPolicy;
 
 /// Cheap shared control surface. State reads (`snapshot`, `subscribe`, …)
@@ -45,6 +47,17 @@ pub struct EngineHandle<E: TransferOpExecutor + 'static> {
     /// recovery.rs, the T011 sink wiring — reuse one inner without extra
     /// plumbing).
     pub(super) inner: Arc<EngineInner<E>>,
+}
+
+/// Cheap handle clone — the Arc is all there is. Hand-implemented so the
+/// bound stays on the executor trait, not on `E: Clone` (a derive would
+/// wrongly demand the executor be clonable).
+impl<E: TransferOpExecutor> Clone for EngineHandle<E> {
+    fn clone(&self) -> Self {
+        EngineHandle {
+            inner: Arc::clone(&self.inner),
+        }
+    }
 }
 
 pub(super) struct EngineInner<E: TransferOpExecutor> {
@@ -65,6 +78,10 @@ pub(super) struct EngineInner<E: TransferOpExecutor> {
     /// settle (initial-persist failure fails the job loud pre-op;
     /// incremental failures are retried at the next part boundary).
     pub(super) checkpoints: Arc<dyn CheckpointSink>,
+    /// Recovery-collected reconcile targets (T011 slice 2). Empty until a
+    /// recovery scan parked seeds; consumed bucket-by-bucket at the attach-
+    /// kicked sweep, where a live session exists to list and cancel.
+    pub(super) recovery_reconcile: Mutex<RecoveryReconcile>,
 }
 
 pub(super) struct JobRecord {
@@ -163,6 +180,7 @@ impl<E: TransferOpExecutor + 'static> EngineHandle<E> {
             pump: Notify::new(),
             history,
             checkpoints,
+            recovery_reconcile: Mutex::new(RecoveryReconcile::default()),
         });
         let handle = EngineHandle { inner };
         let pump_inner: Arc<EngineInner<E>> = handle.inner.clone();
@@ -192,6 +210,15 @@ impl<E: TransferOpExecutor + 'static> EngineHandle<E> {
         );
         let outcomes = recover_unfinished(&handle, checkpoints);
         (handle, outcomes)
+    }
+
+    /// T011 slice 2 — sweep the recovery scan's pending reconcile targets
+    /// through the connection this id resolves to. Kick at `attach_session`
+    /// (a live session is the only way to list a bucket); safe to call any
+    /// number of times — raced runs pop distinct targets, and an empty
+    /// pending set returns immediately.
+    pub async fn recovery_reconcile(&self, connection_id: ConnectionId) {
+        reconcile_pending(&self.inner, connection_id).await;
     }
 }
 
@@ -1094,6 +1121,12 @@ fn absorb_receipt<E: TransferOpExecutor>(
             "Cancelled receipt cannot be absorbed (cleanup-only receipt got into a transfer loop)"
                 .to_string(),
         ),
+        // Reconcile-only receipt — consumed by the sweep, never routed
+        // through a job's transfer loop. Reaching here is a contract bug.
+        OpReceipt::UnfinishedListed { .. } => return Err(
+            "UnfinishedListed receipt cannot be absorbed (reconcile-only receipt got into a transfer loop)"
+                .to_string(),
+        ),
     };
     if bytes_new > 0 {
         record_progress(inner, job_id, bytes_new);
@@ -1269,6 +1302,51 @@ fn finish_failed<E: TransferOpExecutor>(
     // starts fresh and recovery never resurrects dead server state.
     inner.checkpoints.clear(job_id);
     true
+}
+
+/// T011 slice 2 — recovery-reconcile flip: a still-Paused recovered shell
+/// whose half-built wire file is gone from the bucket fails loud. Same
+/// settle shape as `finish_failed` but strictly state-guarded (no assert):
+/// the user may have resumed (or reaped) the job between the scan and the
+/// sweep — in that window the flip silently no-ops and the job's own wire
+/// ops own any failure. A requeue after this failure starts fresh (the
+/// server state that would have made resume possible is gone).
+pub(super) fn finish_paused_reconcile<E: TransferOpExecutor>(
+    inner: &Arc<EngineInner<E>>,
+    job_id: JobId,
+    file_id: &str,
+    error: String,
+) {
+    let outcome = JobOutcome::Failed(error.clone());
+    let summary = {
+        let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+        let Some(record) = jobs.get_mut(&job_id) else {
+            return; // interrupted row — job never lived in this boot
+        };
+        if record.state != JobState::Paused {
+            return; // resumed/raced — its own wire ops own failure now
+        }
+        let Some(large) = record.large.as_ref() else {
+            return;
+        };
+        if large.file_id.as_deref() != Some(file_id) {
+            return; // shell moved on — not this reconcile's claim anymore
+        }
+        record.state = JobState::Failed;
+        record.outcome = Some(outcome.clone());
+        let summary = summary_of(&record.spec, job_id, &outcome);
+        self_publish(inner, job_id, JobState::Paused, JobState::Failed);
+        summary
+    };
+    inner
+        .events
+        .publish(Arc::new(TransferEvent::Failed { job_id, error }));
+    inner.history.record(&summary);
+    // Both rows cleared (T011 settled-clear law) — nothing to resume.
+    inner.checkpoints.clear(job_id);
+    eprintln!(
+        "recovery reconcile: job {job_id} failed loud — no unfinished file {file_id} on the server"
+    );
 }
 
 /// Settle a failed job, after cleaning up any half-built server-side

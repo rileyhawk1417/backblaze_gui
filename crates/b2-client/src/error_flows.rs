@@ -728,3 +728,91 @@ async fn part_url_reacquire_after_failure_then_continue() {
         "session token never expired"
     );
 }
+
+// ---------------------------------------------------------------------------
+// T011 slice 2: b2_list_unfinished_large_files — pagination walk + contract
+// laws (the reconcile sweep's wire input).
+// ---------------------------------------------------------------------------
+
+/// The reconcile walk: both pagination keys feed the next page verbatim, and
+/// the walk ends when BOTH are null. Live v4 carries both keys (fixture law);
+/// the walk tolerates either arriving alone without inventing the other.
+#[tokio::test]
+async fn list_unfinished_files_all_walks_both_pagination_keys() {
+    let resp = fixture_value("list_unfinished_large_files_success")["response"].clone();
+    // Page 2 = the raw capture re-used as a second, named page; page 1 is the
+    // raw capture with both continuation keys patched in (in memory only).
+    let page1 = {
+        let mut v = resp.clone();
+        v.as_object_mut().unwrap().insert(
+            "nextFileId".into(),
+            serde_json::Value::String("4_zpage-one-end".into()),
+        );
+        v.as_object_mut().unwrap().insert(
+            "nextFileName".into(),
+            serde_json::Value::String("zz-last.txt".into()),
+        );
+        v.to_string()
+    };
+    let page2 = resp.to_string();
+
+    let server = MockServer::start(move |log| {
+        let cur = log.last().expect("log has current request");
+        match cur.path.rsplit('/').next().unwrap_or("") {
+            "b2_list_unfinished_large_files" => {
+                let page2_seen = log.iter().any(|r| {
+                    std::str::from_utf8(&r.body)
+                        .unwrap_or("")
+                        .contains("startFileId")
+                });
+                if page2_seen {
+                    Reply::json(200, page2.clone())
+                } else {
+                    Reply::json(200, page1.clone())
+                }
+            }
+            _ => authorize_reply(cur),
+        }
+    });
+
+    let session = session_for(&server.base_url);
+    let all = session
+        .list_unfinished_files_all("bucket-mock")
+        .await
+        .expect("both pages collected");
+    assert_eq!(all.len(), 2, "one file per mock page");
+    assert_eq!(all[0].file_name, "t007 slice4 probe2 1796205866595.bin");
+
+    // Page-1 request shape (contract law): no namePrefix default, no
+    // continuation keys — bucketId only.
+    let page1_req = &server.requests_with("/b2_list_unfinished_large_files")[0].body;
+    let body: serde_json::Value = serde_json::from_slice(page1_req).expect("json body");
+    assert_eq!(body["bucketId"], "bucket-mock");
+    assert!(
+        body.get("startFileId").is_none(),
+        "first page never continues"
+    );
+    assert!(body.get("namePrefix").is_none(), "no namePrefix by default");
+
+    // Page-2 request: BOTH keys verbatim.
+    let page2_req = &server.requests_with("/b2_list_unfinished_large_files")[1].body;
+    let body: serde_json::Value = serde_json::from_slice(page2_req).expect("json body");
+    assert_eq!(body["startFileId"], "4_zpage-one-end");
+    assert_eq!(body["startFileName"], "zz-last.txt");
+}
+
+/// The RAW capture decodes through the typed response — pinning that both
+/// continuation keys exist on the live shape (the old harness type dropped
+/// `nextFileName` silently; the typed law is both, Option).
+#[test]
+fn list_unfinished_fixture_decodes_both_pagination_keys() {
+    let raw = fixture_value("list_unfinished_large_files_success")["response"].to_string();
+    let page: crate::types::large_file::ListUnfinishedLargeFilesResponse =
+        serde_json::from_str(&raw).expect("RAW shape decodes");
+    assert_eq!(page.files.len(), 1);
+    assert_eq!(page.next_file_id, None, "last page: both keys null");
+    assert_eq!(page.next_file_name, None, "last page: both keys null");
+    assert_eq!(page.files[0].action.as_deref(), Some("start"));
+    assert_eq!(page.files[0].content_length, 0);
+    assert_eq!(page.files[0].upload_timestamp, 1_796_205_882_791);
+}

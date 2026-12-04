@@ -5,9 +5,22 @@
 //! from the durable shells, and lands unfinished work as **Paused** jobs
 //! (task-less; an explicit resume finishes them). Unresumable work —
 //! memory payloads, corrupt/missing shells, retired payload versions —
-//! settles `failed` loud: history row + both rows cleared, plus a
-//! best-effort server-side cancel when a half-built wire file existed.
+//! settles `failed` loud: history row + both rows cleared.
+//!
+//! T011 slice 2 — bucket reconciliation. Recovery cannot reconcile server
+//! state: no session exists at boot (connections attach lazily). The scan
+//! instead records **reconcile targets** — per bucket, the file ids shells
+//! claim are half-built on the wire — and [`reconcile_pending`] (kicked at
+//! `attach_session`) sweeps each target through the freshly attached
+//! session:
+//! - a still-Paused job whose file id the bucket no longer lists settles
+//!   **failed loud** (server state gone; requeue starts fresh),
+//! - orphans — listed file ids no live job owns — get a best-effort
+//!   server-side cancel through the fresh session (the stale persisted
+//!   connection id cannot address the wire after a process death; the
+//!   interrupt path spawns nothing).
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -16,10 +29,10 @@ use super::history::TransferSummary;
 use super::checkpoint::{
     CHECKPOINT_PAYLOAD_VERSION, CheckpointPayload, CheckpointSink, LoadedLedger, PersistedSpec,
 };
-use super::core::{EngineHandle, JobRecord, LargeJobProgress};
+use super::core::{EngineHandle, EngineInner, JobRecord, LargeJobProgress};
 use super::events::TransferEvent;
-use super::executor::TransferOp;
-use super::job::{JobSpec, JobState, PartSlice};
+use super::executor::{OpReceipt, ProgressReporter, TransferOp};
+use super::job::{ConnectionId, JobSpec, JobState, PartSlice};
 
 /// What the scan decided for one ledger row.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,6 +49,40 @@ pub struct RecoveryOutcome {
     pub action: RecoveryAction,
 }
 
+/// One bucket-level reconcile target parked by the scan: shells claiming
+/// half-built wire state `(job_id, file_id)` in this bucket. The sweep
+/// decides per claim — the ledger job is live (Paused) and its file id is
+/// unlisted → fail loud; the id is listed and unowned → orphan cancel.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PendingReconcile {
+    bucket_id: String,
+    checks: Vec<(u64, String)>,
+}
+
+/// Scan-collected reconcile targets (T011 slice 2), parked until a live
+/// session attaches. Empty on every engine boot without recovery work.
+#[derive(Debug, Default)]
+pub(super) struct RecoveryReconcile {
+    pending: Vec<PendingReconcile>,
+}
+
+impl RecoveryReconcile {
+    fn collect(&mut self, seeds: Vec<(String, u64, String)>) {
+        let mut grouped: HashMap<String, Vec<(u64, String)>> = HashMap::new();
+        for (bucket_id, job_id, file_id) in seeds {
+            grouped
+                .entry(bucket_id)
+                .or_default()
+                .push((job_id, file_id));
+        }
+        self.pending.extend(
+            grouped
+                .into_iter()
+                .map(|(bucket_id, checks)| PendingReconcile { bucket_id, checks }),
+        );
+    }
+}
+
 pub(crate) fn recover<E: super::executor::TransferOpExecutor>(
     handle: &EngineHandle<E>,
     checkpoints: Arc<dyn CheckpointSink>,
@@ -47,10 +94,23 @@ pub(crate) fn recover<E: super::executor::TransferOpExecutor>(
             return Vec::new();
         }
     };
+    let mut seeds = Vec::new();
     let outcomes: Vec<RecoveryOutcome> = loaded
         .iter()
-        .map(|ledger| recover_one(handle, &checkpoints, ledger))
+        .map(|ledger| {
+            let (outcome, seed) = recover_one(handle, &checkpoints, ledger);
+            if let Some(seed) = seed {
+                seeds.push(seed);
+            }
+            outcome
+        })
         .collect();
+    handle
+        .inner
+        .recovery_reconcile
+        .lock()
+        .expect("engine: reconcile lock")
+        .collect(seeds);
     // Job-id continuity: recovered jobs keep their ledger ids; fresh
     // enqueues mint above the recovery ceiling (history rows are keyed by
     // job_id — reuse would splice old rows into new runs).
@@ -66,9 +126,26 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
     handle: &EngineHandle<E>,
     checkpoints: &Arc<dyn CheckpointSink>,
     ledger: &LoadedLedger,
-) -> RecoveryOutcome {
+) -> (RecoveryOutcome, Option<(String, u64, String)>) {
     let job_id = ledger.record.job_id;
-    let interrupt = |reason: String| -> RecoveryOutcome {
+    // Reconcile seed from a parsed shell: an UploadLarge row whose shell
+    // carries a file id claims half-built wire state in the ledger's bucket.
+    // Resumable AND interrupted rows both seed it — interrupted rows' ids
+    // belong to reaped jobs; the sweep cancels them as orphans through a
+    // FRESH session id (a persisted connection id cannot address the wire
+    // after a process death, so the interrupt path spawns no cancel).
+    let seed = |payload: Option<&CheckpointPayload>| -> Option<(String, u64, String)> {
+        let payload = payload?;
+        let file_id = payload
+            .large
+            .as_ref()
+            .and_then(|l| l.file_id.clone())
+            .filter(|_| matches!(payload.spec, PersistedSpec::UploadLarge { .. }))?;
+        Some((ledger.record.bucket_id.clone(), job_id, file_id))
+    };
+    let interrupt = |reason: String,
+                     payload: Option<&CheckpointPayload>|
+     -> (RecoveryOutcome, Option<(String, u64, String)>) {
         // History row from the LEDGER fields (no spec needed — the row
         // already carries kind/bucket/key/path/total), both rows cleared.
         handle.inner.history.record(&TransferSummary {
@@ -82,50 +159,27 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
             error: Some(reason.clone()),
         });
         checkpoints.clear(job_id);
-        // Half-built wire files get the plan-§9 best-effort cancel (spawned
-        // — recovery itself stays sync). A failed cancel keeps the ledger
-        // cleared; slice 2's reconcile sweep re-finds orphans.
-        if let Some(payload) = ledger
-            .payload_json
-            .as_ref()
-            .and_then(|json| CheckpointPayload::from_json(json).ok())
-        {
-            let file_id = payload
-                .large
-                .as_ref()
-                .and_then(|l| l.file_id.clone())
-                .filter(|_| matches!(payload.spec, PersistedSpec::UploadLarge { .. }));
-            if let Some(file_id) = file_id {
-                let executor = Arc::clone(&handle.inner.executor);
-                let connection_id = persisted_connection_id(&payload);
-                tokio::spawn(async move {
-                    let _ = executor
-                        .execute(
-                            TransferOp::CancelUpload {
-                                connection_id,
-                                file_id,
-                            },
-                            super::executor::ProgressReporter::new(Arc::new(|_| {})),
-                        )
-                        .await;
-                });
-            }
-        }
         eprintln!("recovery: job {job_id} interrupted: {reason}");
-        RecoveryOutcome {
-            job_id,
-            action: RecoveryAction::Interrupted { reason },
-        }
+        (
+            RecoveryOutcome {
+                job_id,
+                action: RecoveryAction::Interrupted { reason },
+            },
+            seed(payload),
+        )
     };
 
     let Some(payload_json) = ledger.payload_json.as_ref() else {
-        return interrupt("ledger row has no checkpoint shell (corrupt persistence)".to_owned());
+        return interrupt(
+            "ledger row has no checkpoint shell (corrupt persistence)".to_owned(),
+            None,
+        );
     };
     let payload = match CheckpointPayload::from_json(payload_json) {
         Ok(payload) => payload,
         Err(err) => {
             let reason = format!("checkpoint shell does not parse: {err}");
-            return interrupt(reason);
+            return interrupt(reason, None);
         }
     };
     if payload.payload_version != CHECKPOINT_PAYLOAD_VERSION {
@@ -133,15 +187,18 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
             "checkpoint shell version {} unsupported (current {CHECKPOINT_PAYLOAD_VERSION}); not guessing",
             payload.payload_version
         );
-        return interrupt(reason);
+        return interrupt(reason, Some(&payload));
     }
     if !ledger_matches_shell(&ledger.record.kind, &payload) {
-        return interrupt("ledger row and checkpoint shell disagree on the job kind".to_owned());
+        return interrupt(
+            "ledger row and checkpoint shell disagree on the job kind".to_owned(),
+            Some(&payload),
+        );
     }
 
     let spec = match super::checkpoint::spec_from_persisted(&payload.spec) {
         Ok(spec) => spec,
-        Err(reason) => return interrupt(reason),
+        Err(reason) => return interrupt(reason, Some(&payload)),
     };
 
     // A resumed multipart continues AT the next part; progress rebuilds from
@@ -187,10 +244,116 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
             bytes_done,
             bytes_total: multipart_bytes_total(&payload),
         }));
-    RecoveryOutcome {
-        job_id,
-        action: RecoveryAction::ResumedAsPaused,
+    (
+        RecoveryOutcome {
+            job_id,
+            action: RecoveryAction::ResumedAsPaused,
+        },
+        seed(Some(&payload)),
+    )
+}
+
+/// T011 slice 2 — sweep ALL pending reconcile targets through one freshly
+/// attached session. A target whose listing fails stays pending (the next
+/// attach retries — the user may first reconnect an unrelated bucket); a
+/// target that lists is consumed even when individual cancels fail
+/// (best-effort law). Raced attaches each pop distinct targets.
+pub(super) async fn reconcile_pending<E: super::executor::TransferOpExecutor>(
+    inner: &Arc<EngineInner<E>>,
+    connection_id: ConnectionId,
+) {
+    let noop = ProgressReporter::new(Arc::new(|_| {}));
+    loop {
+        let Some(PendingReconcile { bucket_id, checks }) = inner
+            .recovery_reconcile
+            .lock()
+            .expect("engine: reconcile lock")
+            .pending
+            .pop()
+        else {
+            return;
+        };
+        let op = TransferOp::ListUnfinishedFiles {
+            connection_id,
+            bucket_id: bucket_id.clone(),
+        };
+        let Ok(receipt) = inner.executor.execute(op, noop.clone()).await else {
+            eprintln!(
+                "recovery reconcile: bucket {bucket_id} listing failed — target stays pending for the next attach"
+            );
+            put_back(inner, bucket_id, checks);
+            return;
+        };
+        let OpReceipt::UnfinishedListed { files } = receipt else {
+            // Executor contract violation — put the target back and stop.
+            eprintln!(
+                "recovery reconcile: executor answered a non-listing receipt for {bucket_id}"
+            );
+            put_back(inner, bucket_id, checks);
+            return;
+        };
+        let listed: HashSet<String> = files.iter().map(|f| f.file_id.clone()).collect();
+
+        // 1) Dead-file claims: still-Paused shells whose file id the bucket
+        //    no longer lists settle failed loud — server state gone.
+        for (job_id, file_id) in &checks {
+            if !listed.contains(file_id) {
+                let reason = format!(
+                    "server state gone: the bucket no longer lists unfinished file {file_id} (recovery scan claimed it)"
+                );
+                super::core::finish_paused_reconcile(inner, *job_id, file_id, reason);
+            }
+        }
+
+        // 2) Orphans: listed file ids no live job owns — best-effort cancel
+        //    through the fresh session. Any live shell's id (resumed,
+        //    running, finished-waiting) is owned; cancelling one would kill
+        //    real work.
+        let owned: HashSet<String> = {
+            let jobs = inner.jobs.lock().expect("engine: jobs lock");
+            jobs.values()
+                .filter_map(|record| record.large.as_ref().and_then(|l| l.file_id.clone()))
+                .collect()
+        };
+        for file in &files {
+            if owned.contains(&file.file_id) {
+                continue;
+            }
+            let result = inner
+                .executor
+                .execute(
+                    TransferOp::CancelUpload {
+                        connection_id,
+                        file_id: file.file_id.clone(),
+                    },
+                    noop.clone(),
+                )
+                .await;
+            match result {
+                Ok(_) => eprintln!(
+                    "recovery reconcile: orphan half-built file {} cancelled (bucket {bucket_id})",
+                    file.file_id
+                ),
+                Err(err) => eprintln!(
+                    "recovery reconcile: orphan {} cancel failed (best-effort): {err:?}",
+                    file.file_id
+                ),
+            }
+        }
     }
+}
+
+fn put_back<E: super::executor::TransferOpExecutor>(
+    inner: &Arc<EngineInner<E>>,
+    bucket_id: String,
+    checks: Vec<(u64, String)>,
+) {
+    inner
+        .recovery_reconcile
+        .lock()
+        .expect("engine: reconcile lock")
+        .pending
+        .push(PendingReconcile { bucket_id, checks });
 }
 
 fn ledger_matches_shell(kind: &str, payload: &CheckpointPayload) -> bool {
@@ -237,12 +400,4 @@ fn into_parts(plan: &[super::checkpoint::PersistedPart]) -> Vec<PartSlice> {
             len: p.len,
         })
         .collect()
-}
-
-fn persisted_connection_id(payload: &CheckpointPayload) -> u64 {
-    match &payload.spec {
-        PersistedSpec::Upload { connection_id, .. }
-        | PersistedSpec::UploadLarge { connection_id, .. }
-        | PersistedSpec::Download { connection_id, .. } => *connection_id,
-    }
 }
