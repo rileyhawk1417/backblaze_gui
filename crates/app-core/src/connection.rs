@@ -28,6 +28,8 @@ use b2_client::types::buckets::BucketInfo;
 use b2_client::types::files::{FileInfo, ListFileNamesResponse, ListFilesParams};
 use tokio::runtime::Runtime;
 
+use crate::engine_surface::TransferEngine;
+
 static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 pub(crate) fn runtime() -> &'static Runtime {
     RUNTIME.get_or_init(|| {
@@ -215,9 +217,170 @@ impl Connection {
     }
 }
 
+/// What one `forget_connection` did, step by step. Partial failure is LOUD:
+/// `warnings` carries what could not complete; the best-effort sequence
+/// still continues (detach → vault → db), so a half-forgotten state is
+/// visible instead of half-silent.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ForgetOutcome {
+    /// An engine session was attached under this connection id and is now
+    /// unregistered (in-flight jobs on it fail loud by the detach law).
+    pub detached_session: bool,
+    /// No secret remains for this connection (vault “absent = success”).
+    pub secret_gone: bool,
+    /// Saved-profile rows removed from the db (0 = already absent — quiet).
+    pub rows_deleted: usize,
+    /// Per-step failures the UI must surface; empty = clean forget.
+    pub warnings: Vec<String>,
+}
+
+/// The T013 forget seam (design law, `2f9bd78`): ONE rust op = detach (if
+/// attached) → vault delete → db row delete. The UI never orchestrates
+/// cross-store deletes (a crash between three dart calls would leave a
+/// half-forgotten connection).
+///
+/// Deletion is DEVICE-LOCAL: this never calls a B2 key-deletion API —
+/// Backblaze keeps the key, the device forgets it, so restricted keys stay
+/// manageable from the UI.
+///
+/// `engine`/`attached` are both-optional on purpose: forgetting an
+/// unattached connection (fresh boot) skips step 1 quietly.
+pub fn forget_connection(
+    engine: Option<&Arc<TransferEngine>>,
+    attached: Option<crate::engine::ConnectionId>,
+    vault: &dyn crate::vault::SecretVault,
+    db: &crate::db::Database,
+    connection_id: &str,
+) -> ForgetOutcome {
+    let mut out = ForgetOutcome::default();
+    if let (Some(engine), Some(id)) = (engine, attached) {
+        out.detached_session = engine.detach_session(id).is_some();
+    }
+    match vault.delete(connection_id) {
+        Ok(()) => out.secret_gone = true,
+        Err(e) => out.warnings.push(format!(
+            "the key could not be removed from this device's secure storage: {e}"
+        )),
+    }
+    match db.delete_connection(connection_id) {
+        Ok(n) => out.rows_deleted = n,
+        Err(e) => out
+            .warnings
+            .push(format!("the saved profile could not be removed: {e}")),
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::ConnectionRow;
+    use crate::engine_surface::TransferEngine;
+    use crate::test_support::auth_shell;
+    use crate::vault::NullVault;
+
+    use b2_client::session::B2Session;
+
+    fn row(id: &str) -> ConnectionRow {
+        ConnectionRow {
+            id: id.into(),
+            display_name: "Main account".into(),
+            key_id: "0024a1b3c9d7e5f8".into(),
+            api_url: "https://api000.backblazeb2.com".into(),
+            download_url: "https://f000.backblazeb2.com".into(),
+            bucket_id: "4_zfake1".into(),
+            bucket_name: "dev-bucket".into(),
+            last_authorized: "2026-12-05T00:00:00Z".into(),
+        }
+    }
+
+    fn engine_with_attached() -> (Arc<TransferEngine>, crate::engine::ConnectionId) {
+        let engine = TransferEngine::spawn(
+            crate::engine::RetryPolicy {
+                max_attempts: 1,
+                ..crate::engine::RetryPolicy::default()
+            },
+            crate::engine::BudgetConfig::default(),
+            64,
+        );
+        let auth = auth_shell();
+        let id = engine.attach_session(Arc::new(B2Session::from_auth(
+            "test-key",
+            "test-app-key",
+            auth,
+        )));
+        (engine, id)
+    }
+
+    /// Clean forget of a loose connection: vault gone, row gone, no noise.
+    #[test]
+    fn forget_loose_connection_is_quiet_and_complete() {
+        let db = crate::db::Database::open_in_memory().expect("db");
+        db.upsert_connection(&row("conn-1")).expect("row");
+        let out = forget_connection(None, None, &NullVault, &db, "conn-1");
+        assert!(out.secret_gone);
+        assert_eq!(out.rows_deleted, 1);
+        assert!(out.warnings.is_empty());
+        assert!(!out.detached_session);
+        assert!(db.list_connections().expect("list").is_empty());
+    }
+
+    /// Forgetting an ATTACHED connection detaches first — the session is
+    /// unregistered and a second detach finds nothing.
+    #[test]
+    fn forget_detaches_attached_session_first() {
+        let db = crate::db::Database::open_in_memory().expect("db");
+        db.upsert_connection(&row("conn-1")).expect("row");
+        let (engine, id) = engine_with_attached();
+        let out = forget_connection(Some(&engine), Some(id), &NullVault, &db, "conn-1");
+        assert!(out.detached_session);
+        assert!(out.secret_gone);
+        assert_eq!(out.rows_deleted, 1);
+        assert!(out.warnings.is_empty());
+        assert!(engine.detach_session(id).is_none(), "already unregistered");
+        // An UNATTACHED id detaches quietly (absence is not a warning).
+        let out2 = forget_connection(Some(&engine), None, &NullVault, &db, "conn-1");
+        assert!(!out2.detached_session);
+        assert!(out2.warnings.is_empty());
+        assert_eq!(out2.rows_deleted, 0, "row already gone — still quiet");
+    }
+
+    /// Loud-on-partial law: a vault failure carries a warning AND the
+    /// sequence still continues (the db row is still removed — best-effort
+    /// order detach → vault → db).
+    #[test]
+    fn forget_is_loud_when_vault_fails_but_still_best_effort() {
+        struct FailingVault;
+        impl crate::vault::SecretVault for FailingVault {
+            fn store(&self, _: &str, _: &str) -> Result<(), crate::vault::VaultError> {
+                Err(crate::vault::VaultError::Unavailable)
+            }
+            fn fetch(&self, _: &str) -> Result<Option<String>, crate::vault::VaultError> {
+                Ok(None)
+            }
+            fn delete(&self, _: &str) -> Result<(), crate::vault::VaultError> {
+                Err(crate::vault::VaultError::Keyring("locked".into()))
+            }
+        }
+        let db = crate::db::Database::open_in_memory().expect("db");
+        db.upsert_connection(&row("conn-1")).expect("row");
+        let out = forget_connection(None, None, &FailingVault, &db, "conn-1");
+        assert!(!out.secret_gone);
+        assert_eq!(out.warnings.len(), 1);
+        assert!(out.warnings[0].contains("secure storage"));
+        assert_eq!(out.rows_deleted, 1, "db step still ran");
+    }
+
+    /// Forgetting something never saved: everything absent — quiet success,
+    /// no warnings, zero rows (the UI can call without pre-checking).
+    #[test]
+    fn forget_absent_everything_is_still_quiet_success() {
+        let db = crate::db::Database::open_in_memory().expect("db");
+        let out = forget_connection(None, None, &NullVault, &db, "ghost");
+        assert!(out.secret_gone);
+        assert_eq!(out.rows_deleted, 0);
+        assert!(out.warnings.is_empty());
+    }
 
     /// Law 1: the runtime is a process singleton (same handle twice).
     /// (Network behavior is the live gate — slice evidence via the running
