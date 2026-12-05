@@ -6,6 +6,7 @@
 //! framework (plan §4; D2 core-as-a-service invariant lives in the engine).
 
 pub mod app_dirs;
+pub mod browse;
 pub mod capabilities;
 pub mod connection;
 pub mod db;

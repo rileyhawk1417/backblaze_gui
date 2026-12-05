@@ -8,6 +8,7 @@
 
 import 'api/app_surface.dart';
 import 'api/boundary_lab.dart';
+import 'api/browse_surface.dart';
 import 'api/simple.dart';
 import 'api/transfer_surface.dart';
 import 'api/vault_surface.dart';
@@ -162,10 +163,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EntryDto dco_decode_entry_dto(dynamic raw);
 
   @protected
+  FileEntryDto dco_decode_file_entry_dto(dynamic raw);
+
+  @protected
   FileListingDto dco_decode_file_listing_dto(dynamic raw);
 
   @protected
   FileSummaryDto dco_decode_file_summary_dto(dynamic raw);
+
+  @protected
+  FolderListingDto dco_decode_folder_listing_dto(dynamic raw);
 
   @protected
   ForgetOutcomeDto dco_decode_forget_outcome_dto(dynamic raw);
@@ -199,6 +206,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EntryDto> dco_decode_list_entry_dto(dynamic raw);
+
+  @protected
+  List<FileEntryDto> dco_decode_list_file_entry_dto(dynamic raw);
 
   @protected
   List<FileSummaryDto> dco_decode_list_file_summary_dto(dynamic raw);
@@ -399,10 +409,16 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   EntryDto sse_decode_entry_dto(SseDeserializer deserializer);
 
   @protected
+  FileEntryDto sse_decode_file_entry_dto(SseDeserializer deserializer);
+
+  @protected
   FileListingDto sse_decode_file_listing_dto(SseDeserializer deserializer);
 
   @protected
   FileSummaryDto sse_decode_file_summary_dto(SseDeserializer deserializer);
+
+  @protected
+  FolderListingDto sse_decode_folder_listing_dto(SseDeserializer deserializer);
 
   @protected
   ForgetOutcomeDto sse_decode_forget_outcome_dto(SseDeserializer deserializer);
@@ -436,6 +452,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<EntryDto> sse_decode_list_entry_dto(SseDeserializer deserializer);
+
+  @protected
+  List<FileEntryDto> sse_decode_list_file_entry_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<FileSummaryDto> sse_decode_list_file_summary_dto(
@@ -669,6 +690,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_entry_dto(EntryDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_file_entry_dto(FileEntryDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_file_listing_dto(
     FileListingDto self,
     SseSerializer serializer,
@@ -677,6 +701,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_file_summary_dto(
     FileSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_folder_listing_dto(
+    FolderListingDto self,
     SseSerializer serializer,
   );
 
@@ -721,6 +751,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_entry_dto(List<EntryDto> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_file_entry_dto(
+    List<FileEntryDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_file_summary_dto(

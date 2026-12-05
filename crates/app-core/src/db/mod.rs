@@ -137,6 +137,22 @@ pub fn display_name_of(original_key: &str) -> String {
     names::sanitize_windows_name(&names::nfc_normalize(original_key))
 }
 
+/// Turn a verbatim key prefix into a LIKE pattern with ESCAPE `'\'`:
+/// metacharacters in the key (`%`, `_`, `\`) are escaped, then `%` is
+/// appended. `"docs/a%b_"` → `"docs/a\%b\_%"` — matches exactly the keys
+/// under that prefix, nothing else (readers in `browse`).
+pub(crate) fn like_prefix(prefix: &str) -> String {
+    let mut out = String::with_capacity(prefix.len() * 2 + 1);
+    for c in prefix.chars() {
+        if c == '\\' || c == '%' || c == '_' {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out.push('%');
+    out
+}
+
 /// A row of the `connections` table. Carries **no secret material** — the
 /// vault (T009) keys secrets by `id`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -373,6 +389,20 @@ impl Database {
         Ok(())
     }
 
+    /// Test seam (browse TTL tests): set the bucket's freshness stamp —
+    /// UPSERT so a bucket with no cache row yet also gets one (the real
+    /// stamp rides object writes, which always have a bucket row).
+    #[cfg(test)]
+    pub fn backdate_last_listed(&self, bucket_id: &str, stamp: &str) -> rusqlite::Result<()> {
+        self.conn_ref().execute(
+            "INSERT INTO bucket_cache (bucket_id, bucket_name, bucket_type, revision, last_listed)
+             VALUES (?2, '', '', 0, ?1)
+             ON CONFLICT(bucket_id) DO UPDATE SET last_listed = excluded.last_listed",
+            params![stamp, bucket_id],
+        )?;
+        Ok(())
+    }
+
     pub fn list_objects(&self, bucket_id: &str) -> rusqlite::Result<Vec<ObjectCacheRow>> {
         let conn = self.conn_ref();
         let mut stmt = conn.prepare(
@@ -393,6 +423,82 @@ impl Database {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(rows)
+    }
+
+    /// Cached rows under `prefix` (T014 folder views). `prefix` is a remote
+    /// key prefix VERBATIM — LIKE metacharacters (`%`, `_`, `\`) are escaped
+    /// so a verbatim key never mis-matches. `prefix = ""` selects the whole
+    /// bucket.
+    pub fn list_objects_under_prefix(
+        &self,
+        bucket_id: &str,
+        prefix: &str,
+    ) -> rusqlite::Result<Vec<ObjectCacheRow>> {
+        let conn = self.conn_ref();
+        let mut stmt = conn.prepare(
+            "SELECT original_key, file_id, content_length, content_sha1, content_type,
+                    upload_timestamp
+             FROM object_cache WHERE bucket_id = ?1 AND original_key LIKE ?2
+             ESCAPE '\\' ORDER BY original_key",
+        )?;
+        let rows = stmt
+            .query_map(params![bucket_id, like_prefix(prefix)], |r| {
+                Ok(ObjectCacheRow {
+                    original_key: r.get(0)?,
+                    file_id: r.get(1)?,
+                    content_length: r.get(2)?,
+                    content_sha1: r.get(3)?,
+                    content_type: r.get(4)?,
+                    upload_timestamp: r.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Folder-scoped listing refresh (T014): delete rows UNDER `prefix`
+    /// (verbatim-escaped), insert the fresh page set, stamp freshness — one
+    /// transaction, so readers never see a half-listing. Prefix-scoped so a
+    /// "docs/" refresh never touches "other/" rows; wholesale bucket walks
+    /// use [`Self::replace_objects`] (prefix "" = same scope).
+    pub fn replace_objects_under_prefix(
+        &self,
+        bucket_id: &str,
+        prefix: &str,
+        rows: &[ObjectCacheRow],
+    ) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute(
+            "DELETE FROM object_cache WHERE bucket_id = ?1 AND original_key LIKE ?2
+             ESCAPE '\\'",
+            params![bucket_id, like_prefix(prefix)],
+        )?;
+        for row in rows {
+            tx.execute(
+                "INSERT INTO object_cache
+                    (bucket_id, original_key, file_id, content_length, content_sha1,
+                     content_type, upload_timestamp)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+                 ON CONFLICT(bucket_id, original_key) DO UPDATE SET
+                    file_id = excluded.file_id,
+                    content_length = excluded.content_length,
+                    content_sha1 = excluded.content_sha1,
+                    content_type = excluded.content_type,
+                    upload_timestamp = excluded.upload_timestamp",
+                params![
+                    bucket_id,
+                    row.original_key,
+                    row.file_id,
+                    row.content_length,
+                    row.content_sha1,
+                    row.content_type,
+                    row.upload_timestamp
+                ],
+            )?;
+        }
+        Self::stamp_last_listed(&tx, bucket_id)?;
+        tx.commit()
     }
 
     pub fn bucket_last_listed(&self, bucket_id: &str) -> rusqlite::Result<Option<String>> {

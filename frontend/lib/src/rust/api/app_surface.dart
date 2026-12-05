@@ -4,6 +4,7 @@
 // ignore_for_file: invalid_use_of_internal_member, unused_import, unnecessary_import
 
 import '../frb_generated.dart';
+import 'browse_surface.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'transfer_surface.dart';
@@ -45,6 +46,23 @@ abstract class ConnectionHandle implements RustOpaqueInterface {
     String? prefix,
     String? startFileName,
     int? maxFileCount,
+  });
+
+  /// One folder view of one bucket, per the T014 freshness rules:
+  ///
+  /// - `prefix` sits on a `/` boundary (`""` = bucket root, `"docs/"`).
+  ///   Non-boundary prefixes are undefined — the build law for every UI
+  ///   is to append `/` before descending.
+  /// - `force_refresh = false` still walks when the cached listing is
+  ///   staler than `LISTING_TTL` (auto-refresh-on-stale); a fresh cache is
+  ///   served as-is. `true` walks unconditionally (explicit refresh).
+  /// - The walk (≤ `MAX_WALK_PAGES` × `PAGE_SIZE` = 50×1000 keys) replaces
+  ///   the cached rows under the prefix in one transaction and drops
+  ///   remote-deleted keys + soft-hidden names (`action: "hide"`).
+  Future<FolderListingDto> listFolder({
+    required String bucketId,
+    required String prefix,
+    required bool forceRefresh,
   });
 
   /// Display/decision snapshot of the succeeded authorize.
