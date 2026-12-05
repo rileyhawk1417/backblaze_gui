@@ -5,13 +5,14 @@ import 'package:flutter_test/flutter_test.dart';
 /// T012 slice 3 — the pure launch-decision seam. Offline by construction:
 /// no Rust calls, no FFI.
 vault.SavedConnectionDto _saved(String id) => vault.SavedConnectionDto(
-      connectionId: id,
-      displayName: 'conn $id',
-      keyId: 'key-$id',
-      apiUrl: 'https://api.example.test',
-      downloadUrl: 'https://dl.example.test',
-      lastAuthorized: '2026-12-02T00:00:00Z',
-    );
+  connectionId: id,
+  displayName: 'conn $id',
+  keyId: 'key-$id',
+  apiUrl: 'https://api.example.test',
+  downloadUrl: 'https://dl.example.test',
+  bucketName: '',
+  lastAuthorized: '2026-12-02T00:00:00Z',
+);
 
 void main() {
   test('auto-restore fires only for exactly one saved connection, cold', () {

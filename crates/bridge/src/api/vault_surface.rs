@@ -25,7 +25,9 @@ use std::sync::OnceLock;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use app_core::app_dirs::app_data_dir;
+use app_core::connection::{ForgetOutcome, forget_connection as core_forget};
 use app_core::db::{ConnectionRow, DbAccessError, shared_db};
+use app_core::engine_surface::engine as engine_singleton;
 use app_core::vault::{
     FileVault, KeyringVault, RestoreError, SecretVault, VaultError, VaultOpen, open_vault,
     restore_connection as core_restore_connection,
@@ -169,6 +171,7 @@ impl VaultHandle {
                 api_url: row.api_url,
                 download_url: row.download_url,
                 last_authorized: row.last_authorized,
+                bucket_name: row.bucket_name,
             })
             .collect())
     }
@@ -210,19 +213,63 @@ impl VaultHandle {
         Ok(ConnectionHandle { inner: connection })
     }
 
-    /// Delete the saved secret + metadata row. The live in-memory session
-    /// is untouched; only persistence is dropped.
-    pub fn forget_connection(&self, connection_id: String) -> Result<(), BridgeError> {
+    /// Forget one saved connection — the T013 SEAM as one rust op:
+    /// detach (if this connection is the live one) → vault delete → row
+    /// delete, best-effort order, LOUD on partial failure (the returned
+    /// outcome carries per-step warnings). Deletion is device-local: it
+    /// never calls a B2 key-deletion API — Backblaze keeps the key, this
+    /// device forgets it.
+    ///
+    /// `engine_connection_id` arrives only when Dart knows this saved
+    /// connection is the live one (the attach call returned that id to
+    /// Dart). A stale/absent id detaches quietly — absence is fine.
+    pub fn forget_connection(
+        &self,
+        connection_id: String,
+        engine_connection_id: Option<u64>,
+    ) -> Result<ForgetOutcomeDto, BridgeError> {
         let opened_guard = ensure_opened(&self.core, None)?;
         let opened = opened_guard.as_ref().expect("opened vault just ensured");
-        opened
-            .vault
-            .delete(&connection_id)
-            .map_err(map_vault_error)?;
-        let _ = shared_db()
-            .with_sql(|db| db.delete_connection(&connection_id))
+        let vault_ref = opened.vault.as_ref();
+        let engine = engine_connection_id.is_some().then(|| engine_singleton());
+        let outcome = shared_db()
+            .with(|db| {
+                Ok::<_, String>(core_forget(
+                    engine,
+                    engine_connection_id,
+                    vault_ref,
+                    db,
+                    &connection_id,
+                ))
+            })
             .map_err(db_access)?;
-        Ok(())
+        Ok(ForgetOutcomeDto::from(outcome))
+    }
+}
+
+/// What one forget did (bridge mirror of the app-core seam outcome).
+/// Partial failure is LOUD: `warnings` names each step that could not
+/// complete; empty = clean forget.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ForgetOutcomeDto {
+    /// The engine registration for this connection was dropped (it was
+    /// the live connection).
+    pub detached_session: bool,
+    /// No secret remains (vault "absent = success").
+    pub secret_gone: bool,
+    /// Saved-profile rows removed (0 = already absent — quiet).
+    pub rows_deleted: u64,
+    pub warnings: Vec<String>,
+}
+
+impl From<ForgetOutcome> for ForgetOutcomeDto {
+    fn from(o: ForgetOutcome) -> Self {
+        ForgetOutcomeDto {
+            detached_session: o.detached_session,
+            secret_gone: o.secret_gone,
+            rows_deleted: o.rows_deleted as u64,
+            warnings: o.warnings,
+        }
     }
 }
 
@@ -242,6 +289,9 @@ pub struct SavedConnectionDto {
     pub api_url: String,
     pub download_url: String,
     pub last_authorized: String,
+    /// The bound bucket's name — the S3 typed-confirmation word when a
+    /// bucket is bound (friendly-name fallback otherwise).
+    pub bucket_name: String,
 }
 
 fn db_local<D: std::fmt::Display>(e: D) -> BridgeError {
@@ -414,6 +464,28 @@ mod tests {
             }
             other => panic!("expected Local, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn forget_outcome_dtos_mirror_the_seam_loudly() {
+        let dto = ForgetOutcomeDto::from(ForgetOutcome {
+            detached_session: true,
+            secret_gone: false,
+            rows_deleted: 1,
+            warnings: vec!["vault would not release the key".to_string()],
+        });
+        assert!(dto.detached_session);
+        assert!(!dto.secret_gone);
+        assert_eq!(dto.rows_deleted, 1);
+        assert_eq!(dto.warnings, vec!["vault would not release the key"]);
+        let clean = ForgetOutcomeDto::from(ForgetOutcome::default());
+        assert_eq!(clean.rows_deleted, 0);
+        assert!(!clean.detached_session);
+        assert!(clean.warnings.is_empty());
+        assert!(
+            !clean.secret_gone,
+            "default = nothing attempted, not a clean forget"
+        );
     }
 
     #[test]

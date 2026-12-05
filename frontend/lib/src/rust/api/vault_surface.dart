@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `db_access`, `db_local`, `ensure_opened`, `map_restore_error`, `map_vault_error`, `mutex_poisoned`, `rfc3339_now`, `rfc3339_utc`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `OpenedVault`, `VaultCore`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `from`
 
 Future<VaultHandle> getVault() =>
     RustLib.instance.api.crateApiVaultSurfaceGetVault();
@@ -21,9 +21,20 @@ VaultStatusDto vaultStatus() =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<VaultHandle>>
 abstract class VaultHandle implements RustOpaqueInterface {
-  /// Delete the saved secret + metadata row. The live in-memory session
-  /// is untouched; only persistence is dropped.
-  Future<void> forgetConnection({required String connectionId});
+  /// Forget one saved connection — the T013 SEAM as one rust op:
+  /// detach (if this connection is the live one) → vault delete → row
+  /// delete, best-effort order, LOUD on partial failure (the returned
+  /// outcome carries per-step warnings). Deletion is device-local: it
+  /// never calls a B2 key-deletion API — Backblaze keeps the key, this
+  /// device forgets it.
+  ///
+  /// `engine_connection_id` arrives only when Dart knows this saved
+  /// connection is the live one (the attach call returned that id to
+  /// Dart). A stale/absent id detaches quietly — absence is fine.
+  Future<ForgetOutcomeDto> forgetConnection({
+    required String connectionId,
+    BigInt? engineConnectionId,
+  });
 
   /// Saved rows (metadata only — secrets are never listed).
   Future<List<SavedConnectionDto>> listSavedConnections();
@@ -43,6 +54,46 @@ abstract class VaultHandle implements RustOpaqueInterface {
     String? displayName,
     String? fallbackPassphrase,
   });
+}
+
+/// What one forget did (bridge mirror of the app-core seam outcome).
+/// Partial failure is LOUD: `warnings` names each step that could not
+/// complete; empty = clean forget.
+class ForgetOutcomeDto {
+  /// The engine registration for this connection was dropped (it was
+  /// the live connection).
+  final bool detachedSession;
+
+  /// No secret remains (vault "absent = success").
+  final bool secretGone;
+
+  /// Saved-profile rows removed (0 = already absent — quiet).
+  final BigInt rowsDeleted;
+  final List<String> warnings;
+
+  const ForgetOutcomeDto({
+    required this.detachedSession,
+    required this.secretGone,
+    required this.rowsDeleted,
+    required this.warnings,
+  });
+
+  @override
+  int get hashCode =>
+      detachedSession.hashCode ^
+      secretGone.hashCode ^
+      rowsDeleted.hashCode ^
+      warnings.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ForgetOutcomeDto &&
+          runtimeType == other.runtimeType &&
+          detachedSession == other.detachedSession &&
+          secretGone == other.secretGone &&
+          rowsDeleted == other.rowsDeleted &&
+          warnings == other.warnings;
 }
 
 class SaveOutcomeDto {
@@ -80,6 +131,10 @@ class SavedConnectionDto {
   final String downloadUrl;
   final String lastAuthorized;
 
+  /// The bound bucket's name — the S3 typed-confirmation word when a
+  /// bucket is bound (friendly-name fallback otherwise).
+  final String bucketName;
+
   const SavedConnectionDto({
     required this.connectionId,
     required this.displayName,
@@ -87,6 +142,7 @@ class SavedConnectionDto {
     required this.apiUrl,
     required this.downloadUrl,
     required this.lastAuthorized,
+    required this.bucketName,
   });
 
   @override
@@ -96,7 +152,8 @@ class SavedConnectionDto {
       keyId.hashCode ^
       apiUrl.hashCode ^
       downloadUrl.hashCode ^
-      lastAuthorized.hashCode;
+      lastAuthorized.hashCode ^
+      bucketName.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -108,7 +165,8 @@ class SavedConnectionDto {
           keyId == other.keyId &&
           apiUrl == other.apiUrl &&
           downloadUrl == other.downloadUrl &&
-          lastAuthorized == other.lastAuthorized;
+          lastAuthorized == other.lastAuthorized &&
+          bucketName == other.bucketName;
 }
 
 class VaultStatusDto {

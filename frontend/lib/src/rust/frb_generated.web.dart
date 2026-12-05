@@ -168,6 +168,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   FileSummaryDto dco_decode_file_summary_dto(dynamic raw);
 
   @protected
+  ForgetOutcomeDto dco_decode_forget_outcome_dto(dynamic raw);
+
+  @protected
   int dco_decode_i_32(dynamic raw);
 
   @protected
@@ -400,6 +403,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   FileSummaryDto sse_decode_file_summary_dto(SseDeserializer deserializer);
+
+  @protected
+  ForgetOutcomeDto sse_decode_forget_outcome_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_i_32(SseDeserializer deserializer);
@@ -671,6 +677,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_file_summary_dto(
     FileSummaryDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_forget_outcome_dto(
+    ForgetOutcomeDto self,
     SseSerializer serializer,
   );
 

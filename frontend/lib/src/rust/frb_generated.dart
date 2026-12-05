@@ -181,9 +181,10 @@ abstract class RustLibApi extends BaseApi {
     required TransferEngineHandle that,
   });
 
-  Future<void> crateApiVaultSurfaceVaultHandleForgetConnection({
+  Future<ForgetOutcomeDto> crateApiVaultSurfaceVaultHandleForgetConnection({
     required VaultHandle that,
     required String connectionId,
+    BigInt? engineConnectionId,
   });
 
   Future<List<SavedConnectionDto>>
@@ -1015,9 +1016,10 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
-  Future<void> crateApiVaultSurfaceVaultHandleForgetConnection({
+  Future<ForgetOutcomeDto> crateApiVaultSurfaceVaultHandleForgetConnection({
     required VaultHandle that,
     required String connectionId,
+    BigInt? engineConnectionId,
   }) {
     return handler.executeNormal(
       NormalTask(
@@ -1028,6 +1030,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             serializer,
           );
           sse_encode_String(connectionId, serializer);
+          sse_encode_opt_box_autoadd_u_64(engineConnectionId, serializer);
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
@@ -1036,11 +1039,11 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           );
         },
         codec: SseCodec(
-          decodeSuccessData: sse_decode_unit,
+          decodeSuccessData: sse_decode_forget_outcome_dto,
           decodeErrorData: sse_decode_bridge_error,
         ),
         constMeta: kCrateApiVaultSurfaceVaultHandleForgetConnectionConstMeta,
-        argValues: [that, connectionId],
+        argValues: [that, connectionId, engineConnectionId],
         apiImpl: this,
       ),
     );
@@ -1049,7 +1052,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TaskConstMeta get kCrateApiVaultSurfaceVaultHandleForgetConnectionConstMeta =>
       const TaskConstMeta(
         debugName: "VaultHandle_forget_connection",
-        argNames: ["that", "connectionId"],
+        argNames: ["that", "connectionId", "engineConnectionId"],
       );
 
   @override
@@ -1870,6 +1873,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ForgetOutcomeDto dco_decode_forget_outcome_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 4)
+      throw Exception('unexpected arr length: expect 4 but see ${arr.length}');
+    return ForgetOutcomeDto(
+      detachedSession: dco_decode_bool(arr[0]),
+      secretGone: dco_decode_bool(arr[1]),
+      rowsDeleted: dco_decode_u_64(arr[2]),
+      warnings: dco_decode_list_String(arr[3]),
+    );
+  }
+
+  @protected
   int dco_decode_i_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
@@ -2062,8 +2079,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   SavedConnectionDto dco_decode_saved_connection_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 6)
-      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    if (arr.length != 7)
+      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
     return SavedConnectionDto(
       connectionId: dco_decode_String(arr[0]),
       displayName: dco_decode_String(arr[1]),
@@ -2071,6 +2088,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       apiUrl: dco_decode_String(arr[3]),
       downloadUrl: dco_decode_String(arr[4]),
       lastAuthorized: dco_decode_String(arr[5]),
+      bucketName: dco_decode_String(arr[6]),
     );
   }
 
@@ -2533,6 +2551,21 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  ForgetOutcomeDto sse_decode_forget_outcome_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_detachedSession = sse_decode_bool(deserializer);
+    var var_secretGone = sse_decode_bool(deserializer);
+    var var_rowsDeleted = sse_decode_u_64(deserializer);
+    var var_warnings = sse_decode_list_String(deserializer);
+    return ForgetOutcomeDto(
+      detachedSession: var_detachedSession,
+      secretGone: var_secretGone,
+      rowsDeleted: var_rowsDeleted,
+      warnings: var_warnings,
+    );
+  }
+
+  @protected
   int sse_decode_i_32(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getInt32();
@@ -2814,6 +2847,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_apiUrl = sse_decode_String(deserializer);
     var var_downloadUrl = sse_decode_String(deserializer);
     var var_lastAuthorized = sse_decode_String(deserializer);
+    var var_bucketName = sse_decode_String(deserializer);
     return SavedConnectionDto(
       connectionId: var_connectionId,
       displayName: var_displayName,
@@ -2821,6 +2855,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       apiUrl: var_apiUrl,
       downloadUrl: var_downloadUrl,
       lastAuthorized: var_lastAuthorized,
+      bucketName: var_bucketName,
     );
   }
 
@@ -3298,6 +3333,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_forget_outcome_dto(
+    ForgetOutcomeDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_bool(self.detachedSession, serializer);
+    sse_encode_bool(self.secretGone, serializer);
+    sse_encode_u_64(self.rowsDeleted, serializer);
+    sse_encode_list_String(self.warnings, serializer);
+  }
+
+  @protected
   void sse_encode_i_32(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putInt32(self);
@@ -3555,6 +3602,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.apiUrl, serializer);
     sse_encode_String(self.downloadUrl, serializer);
     sse_encode_String(self.lastAuthorized, serializer);
+    sse_encode_String(self.bucketName, serializer);
   }
 
   @protected
@@ -3916,13 +3964,24 @@ class VaultHandleImpl extends RustOpaque implements VaultHandle {
         RustLib.instance.api.rust_arc_decrement_strong_count_VaultHandlePtr,
   );
 
-  /// Delete the saved secret + metadata row. The live in-memory session
-  /// is untouched; only persistence is dropped.
-  Future<void> forgetConnection({required String connectionId}) =>
-      RustLib.instance.api.crateApiVaultSurfaceVaultHandleForgetConnection(
-        that: this,
-        connectionId: connectionId,
-      );
+  /// Forget one saved connection — the T013 SEAM as one rust op:
+  /// detach (if this connection is the live one) → vault delete → row
+  /// delete, best-effort order, LOUD on partial failure (the returned
+  /// outcome carries per-step warnings). Deletion is device-local: it
+  /// never calls a B2 key-deletion API — Backblaze keeps the key, this
+  /// device forgets it.
+  ///
+  /// `engine_connection_id` arrives only when Dart knows this saved
+  /// connection is the live one (the attach call returned that id to
+  /// Dart). A stale/absent id detaches quietly — absence is fine.
+  Future<ForgetOutcomeDto> forgetConnection({
+    required String connectionId,
+    BigInt? engineConnectionId,
+  }) => RustLib.instance.api.crateApiVaultSurfaceVaultHandleForgetConnection(
+    that: this,
+    connectionId: connectionId,
+    engineConnectionId: engineConnectionId,
+  );
 
   /// Saved rows (metadata only — secrets are never listed).
   Future<List<SavedConnectionDto>> listSavedConnections() => RustLib

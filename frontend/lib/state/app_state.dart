@@ -19,6 +19,12 @@ class AppState extends ChangeNotifier {
   String? connectionError;
   bool connecting = false;
 
+  /// Which saved row is currently live (its connection id, set by
+  /// connect/restore, cleared by disconnect). The forget flow needs it to
+  /// tell the bridge which engine registration to drop in the SAME rust
+  /// op — Dart never orchestrates the cross-store delete itself.
+  String? liveConnectionId;
+
   List<BucketDto> buckets = const [];
   BucketDto? selectedBucket;
 
@@ -73,9 +79,13 @@ class AppState extends ChangeNotifier {
     connectionError = null;
     notifyListeners();
     try {
-      final handle = await ConnectionHandle.connect(keyId: keyId, appKey: appKey);
+      final handle = await ConnectionHandle.connect(
+        keyId: keyId,
+        appKey: appKey,
+      );
       connection?.dispose();
       connection = handle;
+      liveConnectionId = keyId;
       profile = await handle.profile();
       await refreshBuckets();
       await attachEngine();
@@ -114,6 +124,7 @@ class AppState extends ChangeNotifier {
     _eventSub = null;
     watching = false;
     engineConnectionId = null;
+    liveConnectionId = null;
     jobs.clear();
     retryNotes.clear();
     connection?.dispose();
@@ -155,7 +166,9 @@ class AppState extends ChangeNotifier {
       }
       jobs
         ..clear()
-        ..addEntries([for (final s in await engineHandle.snapshots()) MapEntry(s.jobId, s)]);
+        ..addEntries([
+          for (final s in await engineHandle.snapshots()) MapEntry(s.jobId, s),
+        ]);
       engineError = null;
     } on BridgeError catch (e) {
       engineError = describeError(e);
@@ -173,7 +186,9 @@ class AppState extends ChangeNotifier {
     try {
       jobs
         ..clear()
-        ..addEntries([for (final s in await engine!.snapshots()) MapEntry(s.jobId, s)]);
+        ..addEntries([
+          for (final s in await engine!.snapshots()) MapEntry(s.jobId, s),
+        ]);
       engineError = null;
     } on BridgeError catch (e) {
       engineError = describeError(e);
@@ -184,7 +199,8 @@ class AppState extends ChangeNotifier {
 
   // --- vault surface (T012 slice 3) ---
 
-  Future<vault.VaultHandle> _vaultHandle() async => _vault ??= await vault.getVault();
+  Future<vault.VaultHandle> _vaultHandle() async =>
+      _vault ??= await vault.getVault();
 
   /// Launch hook: probe the backend, list saved rows, and auto-restore when
   /// exactly one saved connection exists and nothing is live (silent
@@ -197,7 +213,10 @@ class AppState extends ChangeNotifier {
       vaultStatus = vault.vaultStatus();
       savedConnections = await (await _vaultHandle()).listSavedConnections();
       vaultError = null;
-      final candidate = autoRestoreCandidate(savedConnections, connected: isConnected);
+      final candidate = autoRestoreCandidate(
+        savedConnections,
+        connected: isConnected,
+      );
       if (candidate != null) {
         await restoreSaved(
           candidate.connectionId,
@@ -237,7 +256,8 @@ class AppState extends ChangeNotifier {
       // D4: the degraded notice rides the outcome when the fallback was
       // used; the clean keyring path gets an explicit saved confirmation.
       // Either way the user always sees what happened to their key.
-      vaultBanner = outcome.degraded ??
+      vaultBanner =
+          outcome.degraded ??
           'Saved "${outcome.displayName}" — next launch will connect silently.';
       vaultError = null;
       await refreshSaved();
@@ -255,9 +275,12 @@ class AppState extends ChangeNotifier {
     vaultError = null;
     notifyListeners();
     try {
-      final handle = await (await _vaultHandle()).restoreConnection(connectionId: connectionId);
+      final handle = await (await _vaultHandle()).restoreConnection(
+        connectionId: connectionId,
+      );
       connection?.dispose();
       connection = handle;
+      liveConnectionId = connectionId;
       profile = await handle.profile();
       await refreshBuckets();
       await attachEngine();
@@ -284,16 +307,70 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  /// Drop persistence for one connection (secret + metadata row). The
-  /// live session is untouched.
-  Future<void> forgetSaved(String connectionId) async {
+  /// Re-validate a saved key WITHOUT making it live (row verb "Re-check
+  /// key", T013 law: edit = re-validate + re-save). The bridge does the
+  /// full authorize round-trip and stamps last-used; the temporary handle
+  /// is disposed — live state is untouched.
+  Future<bool> recheckSaved(String connectionId) async {
+    vaultBusy = true;
+    vaultError = null;
+    notifyListeners();
     try {
-      await (await _vaultHandle()).forgetConnection(connectionId: connectionId);
-      vaultError = null;
+      final handle = await (await _vaultHandle()).restoreConnection(
+        connectionId: connectionId,
+      );
+      await handle.profile();
+      handle.dispose();
       await refreshSaved();
+      vaultBanner =
+          'Re-checked "${_savedName(connectionId)}" — the key still works.';
+      return true;
+    } on BridgeError catch (e) {
+      vaultError = describeError(e);
+      return false;
+    } on Object catch (e) {
+      vaultError = e.toString();
+      return false;
+    } finally {
+      vaultBusy = false;
+      notifyListeners();
+    }
+  }
+
+  String _savedName(String connectionId) {
+    for (final saved in savedConnections) {
+      if (saved.connectionId == connectionId) return saved.displayName;
+    }
+    return connectionId;
+  }
+
+  /// Drop persistence for one connection through the bridge's SINGLE rust
+  /// op (the T013 seam): detach-if-live → vault delete → row delete,
+  /// device-local by law (Backblaze keeps the key — only this device
+  /// forgets it). Partial failure is loud; clean forget gets the honest
+  /// banner. Forgetting the live connection also unwinds the shell's
+  /// attach state — selection only ever moves by explicit user action.
+  Future<void> forgetSaved(String connectionId) async {
+    final wasLive = liveConnectionId == connectionId;
+    final name = _savedName(connectionId);
+    try {
+      final outcome = await (await _vaultHandle()).forgetConnection(
+        connectionId: connectionId,
+        engineConnectionId: wasLive ? engineConnectionId : null,
+      );
+      if (outcome.warnings.isEmpty) {
+        vaultError = null;
+        vaultBanner =
+            'Forgotten "$name" — Backblaze keeps the key; this device forgets it.';
+      } else {
+        vaultError =
+            'Forget had partial failures: ${outcome.warnings.join(' — ')}';
+      }
     } on Object catch (e) {
       vaultError = e.toString();
     }
+    await refreshSaved();
+    if (wasLive) await disconnect();
     notifyListeners();
   }
 
@@ -494,7 +571,8 @@ class AppState extends ChangeNotifier {
       final fresh = await handle.listBuckets();
       buckets = fresh;
       final stillThere =
-          selectedBucket != null && fresh.any((b) => b.bucketId == selectedBucket!.bucketId);
+          selectedBucket != null &&
+          fresh.any((b) => b.bucketId == selectedBucket!.bucketId);
       if (!stillThere) {
         selectedBucket = null;
         _clearFiles();
@@ -549,21 +627,29 @@ class AppState extends ChangeNotifier {
   /// One place turns the taxonomy into user-facing text. Per-variant so the
   /// b2 code and Retry-After never get flattened into a wall of text.
   static String describeError(BridgeError e) => switch (e) {
-        BridgeError_B2(:final status, :final code, :final message, :final retryAfter) =>
-          "B2 $status $code: $message"
-              "${retryAfter != null ? " (retry after ${retryAfter}s)" : ""}",
-        BridgeError_Transport(:final message) => "Network failure: $message",
-        BridgeError_InvalidResponse(:final what) =>
-          "Malformed B2 response ($what) — this is a bug, please report it",
-        BridgeError_Local(:final message) => "Local error: $message",
-      };
+    BridgeError_B2(
+      :final status,
+      :final code,
+      :final message,
+      :final retryAfter,
+    ) =>
+      "B2 $status $code: $message"
+          "${retryAfter != null ? " (retry after ${retryAfter}s)" : ""}",
+    BridgeError_Transport(:final message) => "Network failure: $message",
+    BridgeError_InvalidResponse(:final what) =>
+      "Malformed B2 response ($what) — this is a bug, please report it",
+    BridgeError_Local(:final message) => "Local error: $message",
+  };
 }
 
 /// InheritedNotifier plumbing so pages read [AppState] either listening or
 /// read-only without an extra dependency.
 class AppStateScope extends InheritedNotifier<AppState> {
-  const AppStateScope({super.key, required AppState notifier, required super.child})
-      : super(notifier: notifier);
+  const AppStateScope({
+    super.key,
+    required AppState notifier,
+    required super.child,
+  }) : super(notifier: notifier);
 
   static AppState of(BuildContext context, {bool listen = true}) {
     final scope = listen

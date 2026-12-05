@@ -1021,6 +1021,7 @@ fn wire__crate__api__vault_surface__VaultHandle_forget_connection_impl(
                 flutter_rust_bridge::for_generated::RustAutoOpaqueInner<VaultHandle>,
             >>::sse_decode(&mut deserializer);
             let api_connection_id = <String>::sse_decode(&mut deserializer);
+            let api_engine_connection_id = <Option<u64>>::sse_decode(&mut deserializer);
             deserializer.end();
             move |context| {
                 transform_result_sse::<_, crate::api::app_surface::BridgeError>((move || {
@@ -1041,6 +1042,7 @@ fn wire__crate__api__vault_surface__VaultHandle_forget_connection_impl(
                     let output_ok = crate::api::vault_surface::VaultHandle::forget_connection(
                         &*api_that_guard,
                         api_connection_id,
+                        api_engine_connection_id,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })(
@@ -1966,6 +1968,22 @@ impl SseDecode for crate::api::app_surface::FileSummaryDto {
     }
 }
 
+impl SseDecode for crate::api::vault_surface::ForgetOutcomeDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_detachedSession = <bool>::sse_decode(deserializer);
+        let mut var_secretGone = <bool>::sse_decode(deserializer);
+        let mut var_rowsDeleted = <u64>::sse_decode(deserializer);
+        let mut var_warnings = <Vec<String>>::sse_decode(deserializer);
+        return crate::api::vault_surface::ForgetOutcomeDto {
+            detached_session: var_detachedSession,
+            secret_gone: var_secretGone,
+            rows_deleted: var_rowsDeleted,
+            warnings: var_warnings,
+        };
+    }
+}
+
 impl SseDecode for i32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -2285,6 +2303,7 @@ impl SseDecode for crate::api::vault_surface::SavedConnectionDto {
         let mut var_apiUrl = <String>::sse_decode(deserializer);
         let mut var_downloadUrl = <String>::sse_decode(deserializer);
         let mut var_lastAuthorized = <String>::sse_decode(deserializer);
+        let mut var_bucketName = <String>::sse_decode(deserializer);
         return crate::api::vault_surface::SavedConnectionDto {
             connection_id: var_connectionId,
             display_name: var_displayName,
@@ -2292,6 +2311,7 @@ impl SseDecode for crate::api::vault_surface::SavedConnectionDto {
             api_url: var_apiUrl,
             download_url: var_downloadUrl,
             last_authorized: var_lastAuthorized,
+            bucket_name: var_bucketName,
         };
     }
 }
@@ -2916,6 +2936,29 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::app_surface::FileSummaryDto>
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::vault_surface::ForgetOutcomeDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.detached_session.into_into_dart().into_dart(),
+            self.secret_gone.into_into_dart().into_dart(),
+            self.rows_deleted.into_into_dart().into_dart(),
+            self.warnings.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::vault_surface::ForgetOutcomeDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::vault_surface::ForgetOutcomeDto>
+    for crate::api::vault_surface::ForgetOutcomeDto
+{
+    fn into_into_dart(self) -> crate::api::vault_surface::ForgetOutcomeDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::transfer_surface::JobKindDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -3119,6 +3162,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::vault_surface::SavedConnectio
             self.api_url.into_into_dart().into_dart(),
             self.download_url.into_into_dart().into_dart(),
             self.last_authorized.into_into_dart().into_dart(),
+            self.bucket_name.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3494,6 +3538,16 @@ impl SseEncode for crate::api::app_surface::FileSummaryDto {
     }
 }
 
+impl SseEncode for crate::api::vault_surface::ForgetOutcomeDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <bool>::sse_encode(self.detached_session, serializer);
+        <bool>::sse_encode(self.secret_gone, serializer);
+        <u64>::sse_encode(self.rows_deleted, serializer);
+        <Vec<String>>::sse_encode(self.warnings, serializer);
+    }
+}
+
 impl SseEncode for i32 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -3758,6 +3812,7 @@ impl SseEncode for crate::api::vault_surface::SavedConnectionDto {
         <String>::sse_encode(self.api_url, serializer);
         <String>::sse_encode(self.download_url, serializer);
         <String>::sse_encode(self.last_authorized, serializer);
+        <String>::sse_encode(self.bucket_name, serializer);
     }
 }
 
