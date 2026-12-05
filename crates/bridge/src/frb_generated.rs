@@ -32,7 +32,7 @@ use crate::api::boundary_lab::*;
 use crate::api::transfer_surface::*;
 use crate::api::vault_surface::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
 
 // Section: boilerplate
@@ -1897,12 +1897,18 @@ impl SseDecode for crate::api::app_surface::ConnectionProfileDto {
         let mut var_s3ApiUrl = <String>::sse_decode(deserializer);
         let mut var_downloadUrl = <String>::sse_decode(deserializer);
         let mut var_allowedCapabilities = <Vec<String>>::sse_decode(deserializer);
+        let mut var_allowedBucketId = <Option<String>>::sse_decode(deserializer);
+        let mut var_allowedBucketName = <Option<String>>::sse_decode(deserializer);
+        let mut var_allowedBucketIds = <Vec<String>>::sse_decode(deserializer);
         return crate::api::app_surface::ConnectionProfileDto {
             account_id: var_accountId,
             api_url: var_apiUrl,
             s3_api_url: var_s3ApiUrl,
             download_url: var_downloadUrl,
             allowed_capabilities: var_allowedCapabilities,
+            allowed_bucket_id: var_allowedBucketId,
+            allowed_bucket_name: var_allowedBucketName,
+            allowed_bucket_ids: var_allowedBucketIds,
         };
     }
 }
@@ -2830,6 +2836,9 @@ impl flutter_rust_bridge::IntoDart for crate::api::app_surface::ConnectionProfil
             self.s3_api_url.into_into_dart().into_dart(),
             self.download_url.into_into_dart().into_dart(),
             self.allowed_capabilities.into_into_dart().into_dart(),
+            self.allowed_bucket_id.into_into_dart().into_dart(),
+            self.allowed_bucket_name.into_into_dart().into_dart(),
+            self.allowed_bucket_ids.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3497,6 +3506,9 @@ impl SseEncode for crate::api::app_surface::ConnectionProfileDto {
         <String>::sse_encode(self.s3_api_url, serializer);
         <String>::sse_encode(self.download_url, serializer);
         <Vec<String>>::sse_encode(self.allowed_capabilities, serializer);
+        <Option<String>>::sse_encode(self.allowed_bucket_id, serializer);
+        <Option<String>>::sse_encode(self.allowed_bucket_name, serializer);
+        <Vec<String>>::sse_encode(self.allowed_bucket_ids, serializer);
     }
 }
 
@@ -3954,7 +3966,7 @@ mod io {
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
-    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate
@@ -4038,7 +4050,7 @@ mod web {
     };
     use flutter_rust_bridge::for_generated::wasm_bindgen;
     use flutter_rust_bridge::for_generated::wasm_bindgen::prelude::*;
-    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate

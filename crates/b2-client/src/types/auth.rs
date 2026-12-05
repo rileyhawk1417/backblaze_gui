@@ -9,8 +9,14 @@ use serde::{Deserialize, Serialize};
 #[derive(Deserialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct AllowedPermissions {
+    /// Legacy wire field for the grant scope; current responses carry the
+    /// single `bucketId`/`bucketName` pair below instead. Both tolerated.
     pub buckets: Option<Vec<String>>,
     pub capabilities: Vec<String>,
+    /// Restricted-key scope: the one bucket this key grants. `None` (and
+    /// `bucket_name: None`) = an all-buckets key.
+    pub bucket_id: Option<String>,
+    pub bucket_name: Option<String>,
     pub name_prefix: Option<String>,
 }
 

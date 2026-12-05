@@ -263,6 +263,36 @@ mod tests {
         assert_eq!(auth.account_id, "acc123");
     }
 
+    /// Restricted-key grant scope: current B2 wire shape is the single
+    /// `bucketId`/`bucketName` pair (T013 result card) — `buckets` stays a
+    /// tolerated legacy shape, and serde ignores only what it never modeled.
+    #[tokio::test]
+    async fn restricted_key_allowed_maps_bucket() {
+        let json = r#"{
+            "accountId": "acc123",
+            "authorizationToken": "tok_abc",
+            "applicationKeyExpirationTimestamp": null,
+            "apiInfo": { "storageApi": {
+                "apiUrl": "https://api003.backblazeb2.com",
+                "downloadUrl": "https://f003.backblazeb2.com",
+                "s3ApiUrl": "https://s3.api003.backblazeb2.com",
+                "absoluteMinimumPartSize": 5000000,
+                "recommendedPartSize": 100000000,
+                "allowed": {
+                    "capabilities": ["listFiles", "writeFiles", "listBuckets"],
+                    "bucketId": "ae78481125250795aa29091a",
+                    "bucketName": "backups-only",
+                    "namePrefix": null
+                }
+            }}
+        }"#;
+        let auth: AuthAccount = serde_json::from_str(json).expect("restricted scope must decode");
+        let allowed = &auth.api_info.storage_api.allowed;
+        assert_eq!(allowed.bucket_id.as_deref(), Some("ae78481125250795aa29091a"));
+        assert_eq!(allowed.bucket_name.as_deref(), Some("backups-only"));
+        assert!(allowed.buckets.is_none()); // legacy field absent on modern wire
+    }
+
     /// u64 law check: an expiring key's ms-epoch must decode (would fail with
     /// the harness's old `Option<u32>`).
     #[tokio::test]

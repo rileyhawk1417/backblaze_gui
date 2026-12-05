@@ -1,5 +1,8 @@
 use harness::session::B2Session;
 use harness::types::errors::HarnessError;
+use harness::utils::constants::{BACK_BLAZE_API, BACK_BLAZE_API_VERSION};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use reqwest::header::AUTHORIZATION;
 use serde_json::{Value, json};
 use sha1::Digest;
 use sha1::Sha1;
@@ -9,7 +12,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// Capture-time redaction law: credentials and identifiers never pass a fixture
 /// verbatim (crates/harness/fixtures/README.md). Extend this list when a new
 /// bearer or identifier field appears in a response.
-const REDACT_KEYS: [&str; 7] = [
+const REDACT_KEYS: [&str; 10] = [
     "accountId",
     "bucketId",
     "fileId",
@@ -17,6 +20,9 @@ const REDACT_KEYS: [&str; 7] = [
     "uploadAuthToken",
     "uploadUrl",
     "downloadUrl",
+    "apiUrl",
+    "s3ApiUrl",
+    "bucketName",
 ];
 
 fn redact(value: &mut Value) {
@@ -45,6 +51,117 @@ fn envelope(call: &str, note: &str, captured_at_unix_ms: u64, response: Value) -
     })
 }
 
+/// T004-fold captures riding T013 slice 2 (connect/attach validation): the
+/// authorize round-trip's RAW bodies per the batch-3 custody law. Nothing
+/// here mutates the account: authorize is read-only, and the bad-bucket
+/// probe only ASKS for upload credentials for a bucket id that points at
+/// nothing.
+async fn s2_captures(
+    key_id: &str,
+    app_key: &str,
+    bucket_id: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
+    let url = format!(
+        "{}/{}/b2_authorize_account",
+        BACK_BLAZE_API, BACK_BLAZE_API_VERSION
+    );
+
+    // Authorize success: raw body through redaction (the fixture's api URLs
+    // collapse to "(redacted)" — it is a shape capture, never a session
+    // playback source).
+    let ok = reqwest::Client::new()
+        .get(&url)
+        .header(AUTHORIZATION, basic_auth(key_id, app_key))
+        .send()
+        .await?
+        .error_for_status()?;
+    let body: Value = ok.json().await?;
+    capture_fixture(
+        "authorize_success",
+        "b2_authorize_account",
+        "T013 S2 result card source: raw authorize body — allowed.capabilities \
+         = the RAW chips; allowed.bucketId/bucketName = 'This key works with'. \
+         apiUrls redacted: shape capture, not session playback.",
+        now_ms,
+        body,
+    )
+    .await?;
+
+    // Authorize rejected: same request with one mutated app-key character —
+    // the friendly 'key was rejected' card's fixture (401 body verbatim).
+    let wrong_key = flip_last_char(app_key);
+    let rejected = reqwest::Client::new()
+        .get(&url)
+        .header(AUTHORIZATION, basic_auth(key_id, &wrong_key))
+        .send()
+        .await?;
+    let rejected_status = rejected.status();
+    let rejected_body: Value = rejected.json().await?;
+    capture_fixture(
+        "authorize_bad_key",
+        "b2_authorize_account",
+        "T013 S2 rejected card: 401 body for a wrong application key (one \
+         mutated char); code + message feed the plain-translation line",
+        now_ms,
+        json!({ "httpStatus": rejected_status.as_u16(), "response": rejected_body }),
+    )
+    .await?;
+
+    // Bad bucket: valid session, upload credentials requested for a bucket
+    // id that points at nothing (one mutated char). The 'unauthorized for \
+    // THIS bucket' 401 variant needs a restricted key created on the B2 site
+    // — that capture is still user-side.
+    let session = reqwest::Client::new()
+        .get(&url)
+        .header(AUTHORIZATION, basic_auth(key_id, app_key))
+        .send()
+        .await?
+        .error_for_status()?;
+    let session_body: Value = session.json().await?;
+    let api_url = session_body["apiInfo"]["storageApi"]["apiUrl"]
+        .as_str()
+        .ok_or("apiUrl missing from authorize body")?
+        .to_string();
+    let token = session_body["authorizationToken"]
+        .as_str()
+        .ok_or("authorizationToken missing from authorize body")?
+        .to_string();
+    let bad_bucket = flip_last_char(bucket_id);
+    let res = reqwest::Client::new()
+        .post(format!("{api_url}/b2api/v4/b2_get_upload_url"))
+        .bearer_auth(&token)
+        .json(&json!({ "bucketId": bad_bucket }))
+        .send()
+        .await?;
+    let bucket_status = res.status();
+    let bucket_body: Value = res.json().await?;
+    capture_fixture(
+        "get_upload_url_bad_bucket",
+        "b2_get_upload_url",
+        "bucket-scoped call denied: nonexistent bucket id (one mutated char) \
+         on an otherwise valid session — the connect/attach validation error \
+         shape",
+        now_ms,
+        json!({ "httpStatus": bucket_status.as_u16(), "response": bucket_body }),
+    )
+    .await?;
+    Ok(())
+}
+
+fn basic_auth(key: &str, value: &str) -> String {
+    format!("Basic {}", STANDARD.encode(format!("{key}:{value}")))
+}
+
+/// Same-length, same-charset single-character tail flip — a deterministically
+/// wrong value that keeps the field's real shape. Never prints.
+fn flip_last_char(s: &str) -> String {
+    let mut bytes = s.as_bytes().to_vec();
+    let last = bytes.len() - 1;
+    bytes[last] = if bytes[last] == b'0' { b'1' } else { b'0' };
+    String::from_utf8(bytes).expect("tail flip stays UTF-8")
+}
+
 /// Redact + write one fixture. Redaction runs over the whole envelope — response
 /// keys in REDACT_KEYS collapse to "(redacted)".
 async fn capture_fixture(
@@ -68,6 +185,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let b2_app_key = env::var("B2_APP_KEY")?;
     // bucket id lives in env, never in the repo (repo is going public)
     let b2_bucket_id = env::var("B2_BUCKET_ID")?;
+    // T004-fold captures for T013 slice 2: authorize + rejected + bad bucket.
+    if env::args().nth(1).as_deref() == Some("s2") {
+        return s2_captures(&b2_key_id, &b2_app_key, &b2_bucket_id).await;
+    }
     let client = B2Session::authorize(&b2_key_id, &b2_app_key).await?;
     let now_ms = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as u64;
     let file_read = tokio::fs::read(std::path::Path::new("Cargo.toml"))

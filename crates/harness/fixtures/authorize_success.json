@@ -1,0 +1,55 @@
+{
+  "call": "b2_authorize_account",
+  "captured_at_unix_ms": 1796493759283,
+  "method": "harness live run (native reqwest)",
+  "note": "T013 S2 result card source: raw authorize body — allowed.capabilities = the RAW chips; allowed.bucketId/bucketName = 'This key works with'. apiUrls redacted: shape capture, not session playback.",
+  "response": {
+    "accountId": "(redacted)",
+    "apiInfo": {
+      "storageApi": {
+        "absoluteMinimumPartSize": 5000000,
+        "allowed": {
+          "buckets": null,
+          "capabilities": [
+            "bypassGovernance",
+            "deleteKeys",
+            "writeBucketReplications",
+            "readBucketNotifications",
+            "readFileRetentions",
+            "deleteFiles",
+            "writeBuckets",
+            "writeFiles",
+            "writeBucketRetentions",
+            "writeKeys",
+            "readBucketLifecycleRules",
+            "writeBucketLifecycleRules",
+            "shareFiles",
+            "deleteBuckets",
+            "listFiles",
+            "readBucketEncryption",
+            "readBucketReplications",
+            "readFiles",
+            "writeBucketEncryption",
+            "writeBucketLogging",
+            "readBucketRetentions",
+            "listKeys",
+            "readBucketLogging",
+            "listBuckets",
+            "writeFileRetentions",
+            "writeFileLegalHolds",
+            "readBuckets",
+            "writeBucketNotifications",
+            "readFileLegalHolds"
+          ],
+          "namePrefix": null
+        },
+        "apiUrl": "(redacted)",
+        "downloadUrl": "(redacted)",
+        "recommendedPartSize": 100000000,
+        "s3ApiUrl": "(redacted)"
+      }
+    },
+    "applicationKeyExpirationTimestamp": null,
+    "authorizationToken": "(redacted)"
+  }
+}

@@ -157,12 +157,23 @@ class ConnectionProfileDto {
   final String downloadUrl;
   final List<String> allowedCapabilities;
 
+  /// Restricted-key scope: `Some`/non-empty = the bucket(s) this key works
+  /// with; empty = the key reaches every bucket on the account. `ids` is
+  /// the live v4 wire shape (`allowed.buckets`); `id`/`name` are the
+  /// documented single-bucket fields, kept as shape tolerance.
+  final String? allowedBucketId;
+  final String? allowedBucketName;
+  final List<String> allowedBucketIds;
+
   const ConnectionProfileDto({
     required this.accountId,
     required this.apiUrl,
     required this.s3ApiUrl,
     required this.downloadUrl,
     required this.allowedCapabilities,
+    this.allowedBucketId,
+    this.allowedBucketName,
+    required this.allowedBucketIds,
   });
 
   @override
@@ -171,7 +182,10 @@ class ConnectionProfileDto {
       apiUrl.hashCode ^
       s3ApiUrl.hashCode ^
       downloadUrl.hashCode ^
-      allowedCapabilities.hashCode;
+      allowedCapabilities.hashCode ^
+      allowedBucketId.hashCode ^
+      allowedBucketName.hashCode ^
+      allowedBucketIds.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -182,7 +196,10 @@ class ConnectionProfileDto {
           apiUrl == other.apiUrl &&
           s3ApiUrl == other.s3ApiUrl &&
           downloadUrl == other.downloadUrl &&
-          allowedCapabilities == other.allowedCapabilities;
+          allowedCapabilities == other.allowedCapabilities &&
+          allowedBucketId == other.allowedBucketId &&
+          allowedBucketName == other.allowedBucketName &&
+          allowedBucketIds == other.allowedBucketIds;
 }
 
 class DownloadDto {

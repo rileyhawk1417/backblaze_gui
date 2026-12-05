@@ -94,6 +94,14 @@ pub struct ConnectionProfile {
     /// `allowed.capabilities` from the authorize response — the b2-side grant
     /// set. This is what the connection can actually DO; display it.
     pub allowed_capabilities: Vec<String>,
+    /// Restricted-key scope from `allowed`: the one bucket this key works
+    /// with. `None` = the key reaches every bucket on the account.
+    /// `allowed_bucket_ids` mirrors the live v4 wire shape (`allowed.buckets`
+    /// array, null for an unscoped key); `bucket_id`/`bucket_name` are the
+    /// documented single-bucket fields, kept as shape tolerance.
+    pub allowed_bucket_id: Option<String>,
+    pub allowed_bucket_name: Option<String>,
+    pub allowed_bucket_ids: Vec<String>,
 }
 
 /// Page of file names in a bucket + the two-cursor... no: names list uses
@@ -152,6 +160,9 @@ impl Connection {
             s3_api_url: api.s3_api_url.clone(),
             download_url: api.download_url.clone(),
             allowed_capabilities: api.allowed.capabilities.clone(),
+            allowed_bucket_id: api.allowed.bucket_id.clone(),
+            allowed_bucket_name: api.allowed.bucket_name.clone(),
+            allowed_bucket_ids: api.allowed.buckets.clone().unwrap_or_default(),
         })
     }
 

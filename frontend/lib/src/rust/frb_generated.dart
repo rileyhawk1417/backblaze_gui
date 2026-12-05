@@ -1807,14 +1807,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   ConnectionProfileDto dco_decode_connection_profile_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 5)
-      throw Exception('unexpected arr length: expect 5 but see ${arr.length}');
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
     return ConnectionProfileDto(
       accountId: dco_decode_String(arr[0]),
       apiUrl: dco_decode_String(arr[1]),
       s3ApiUrl: dco_decode_String(arr[2]),
       downloadUrl: dco_decode_String(arr[3]),
       allowedCapabilities: dco_decode_list_String(arr[4]),
+      allowedBucketId: dco_decode_opt_String(arr[5]),
+      allowedBucketName: dco_decode_opt_String(arr[6]),
+      allowedBucketIds: dco_decode_list_String(arr[7]),
     );
   }
 
@@ -2492,12 +2495,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_s3ApiUrl = sse_decode_String(deserializer);
     var var_downloadUrl = sse_decode_String(deserializer);
     var var_allowedCapabilities = sse_decode_list_String(deserializer);
+    var var_allowedBucketId = sse_decode_opt_String(deserializer);
+    var var_allowedBucketName = sse_decode_opt_String(deserializer);
+    var var_allowedBucketIds = sse_decode_list_String(deserializer);
     return ConnectionProfileDto(
       accountId: var_accountId,
       apiUrl: var_apiUrl,
       s3ApiUrl: var_s3ApiUrl,
       downloadUrl: var_downloadUrl,
       allowedCapabilities: var_allowedCapabilities,
+      allowedBucketId: var_allowedBucketId,
+      allowedBucketName: var_allowedBucketName,
+      allowedBucketIds: var_allowedBucketIds,
     );
   }
 
@@ -3290,6 +3299,9 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.s3ApiUrl, serializer);
     sse_encode_String(self.downloadUrl, serializer);
     sse_encode_list_String(self.allowedCapabilities, serializer);
+    sse_encode_opt_String(self.allowedBucketId, serializer);
+    sse_encode_opt_String(self.allowedBucketName, serializer);
+    sse_encode_list_String(self.allowedBucketIds, serializer);
   }
 
   @protected

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../src/rust/api/app_surface.dart';
 import '../src/rust/api/vault_surface.dart' as vault;
 import '../state/app_state.dart';
 
@@ -33,6 +34,12 @@ class _ConnectionPageState extends State<ConnectionPage> {
   bool showKey = false;
   bool saveConnection = false;
 
+  /// S2 edit mode: the connection id being edited (null = add mode). The
+  /// key id is the row's identity (locked); the friendly name is shown
+  /// locked; a typed app key re-validates + re-stashes, an empty one just
+  /// re-checks the stored key.
+  String? _editingConnectionId;
+
   @override
   void dispose() {
     keyId.dispose();
@@ -42,6 +49,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
     super.dispose();
   }
 
+  /// S2 add mode: fresh authorize round-trip → optional persist.
   void _connect(BuildContext context) {
     final state = AppStateScope.of(context, listen: false);
     final status = state.vaultStatus;
@@ -64,6 +72,58 @@ class _ConnectionPageState extends State<ConnectionPage> {
     );
   }
 
+  /// S2 edit mode: re-validate the edited row (typed key → authorize +
+  /// re-stash; empty key → stored-key re-check), then leave edit mode.
+  void _revalidate(BuildContext context) {
+    final state = AppStateScope.of(context, listen: false);
+    final row = _editingRow(state);
+    if (row == null) return;
+    final status = state.vaultStatus;
+    final passphrase =
+        (status?.passphraseRequired ?? false) &&
+            fallbackPassphrase.text.trim().isNotEmpty
+        ? fallbackPassphrase.text.trim()
+        : null;
+    unawaited(
+      state
+          .revalidateSaved(
+            row,
+            appKey: appKey.text.trim(),
+            fallbackPassphrase: passphrase,
+          )
+          .then((ok) {
+            if (ok && mounted) _exitEdit(keepDevPrefill: true);
+          }),
+    );
+  }
+
+  vault.SavedConnectionDto? _editingRow(AppState state) {
+    final id = _editingConnectionId;
+    if (id == null) return null;
+    for (final saved in state.savedConnections) {
+      if (saved.connectionId == id) return saved;
+    }
+    return null;
+  }
+
+  void _enterEdit(vault.SavedConnectionDto saved) {
+    setState(() {
+      _editingConnectionId = saved.connectionId;
+      keyId.text = saved.keyId; // locked identity, shown read-only
+      connectionName.text = saved.displayName; // locked name
+      appKey.clear();
+    });
+  }
+
+  void _exitEdit({required bool keepDevPrefill}) {
+    setState(() {
+      _editingConnectionId = null;
+      keyId.text = keepDevPrefill ? _envKeyId : '';
+      appKey.clear();
+      connectionName.clear();
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final state = AppStateScope.of(context, listen: true);
@@ -80,11 +140,13 @@ class _ConnectionPageState extends State<ConnectionPage> {
               children: [
                 Expanded(
                   child: Text(
-                    'Connect to Backblaze B2',
+                    _editingConnectionId == null
+                        ? 'Connect to Backblaze B2'
+                        : 'Edit connection',
                     style: Theme.of(context).textTheme.titleLarge,
                   ),
                 ),
-                if (_envKeyId.isNotEmpty)
+                if (_envKeyId.isNotEmpty && _editingConnectionId == null)
                   const Chip(
                     label: Text('dev prefill'),
                     visualDensity: VisualDensity.compact,
@@ -92,10 +154,11 @@ class _ConnectionPageState extends State<ConnectionPage> {
               ],
             ),
             const SizedBox(height: 8),
-            const Text(
-              'Dev mode: values are prefilled from --dart-define when present. '
-              'Connections are memory-only unless you tick "save for next launch".',
-            ),
+            if (_editingConnectionId == null)
+              const Text(
+                'Dev mode: values are prefilled from --dart-define when present. '
+                'Connections are memory-only unless you tick "save for next launch".',
+              ),
             if (status?.degraded != null) ...[
               const SizedBox(height: 16),
               _NoticeCard(
@@ -114,9 +177,10 @@ class _ConnectionPageState extends State<ConnectionPage> {
             const SizedBox(height: 16),
             TextField(
               controller: keyId,
+              enabled: _editingConnectionId == null, // locked identity
               decoration: const InputDecoration(
                 border: OutlineInputBorder(),
-                labelText: 'Key ID',
+                labelText: 'Account key ID',
                 prefixIcon: Icon(Icons.person_outline),
               ),
             ),
@@ -142,82 +206,147 @@ class _ConnectionPageState extends State<ConnectionPage> {
                 ),
               ),
             ),
-            const SizedBox(height: 12),
-            SwitchListTile(
-              value: saveConnection,
-              onChanged: (value) => setState(() => saveConnection = value),
-              title: const Text('Save for next launch'),
-              subtitle: Text(
-                (status?.passphraseRequired ?? false)
-                    ? 'Encrypts to a local file guarded by the fallback passphrase below.'
-                    : 'Stores the app key in the OS keyring — next launch connects silently.',
-                style: Theme.of(context).textTheme.bodySmall,
+            if (_editingConnectionId != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  'Leave the key empty to re-check the stored key; type it to '
+                  're-check and save a replacement.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
               ),
-            ),
-            if (saveConnection) ...[
-              const SizedBox(height: 4),
+            if (_editingConnectionId == null) ...[
+              const SizedBox(height: 12),
+              SwitchListTile(
+                value: saveConnection,
+                onChanged: (value) => setState(() => saveConnection = value),
+                title: const Text('Save for next launch'),
+                subtitle: Text(
+                  (status?.passphraseRequired ?? false)
+                      ? 'Encrypts to a local file guarded by the fallback passphrase below.'
+                      : 'Stores the app key in the OS keyring — next launch connects silently.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              if (saveConnection) ...[
+                const SizedBox(height: 4),
+                TextField(
+                  controller: connectionName,
+                  decoration: InputDecoration(
+                    border: const OutlineInputBorder(),
+                    labelText: 'Connection name',
+                    hintText: keyId.text.isEmpty
+                        ? 'e.g. Main account'
+                        : keyId.text,
+                    prefixIcon: const Icon(Icons.label_outline),
+                  ),
+                ),
+              ],
+            ] else ...[
+              const SizedBox(height: 12),
               TextField(
                 controller: connectionName,
-                decoration: InputDecoration(
-                  border: const OutlineInputBorder(),
+                enabled: false, // edit law: friendly name locked
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(),
                   labelText: 'Connection name',
-                  hintText: keyId.text.isEmpty
-                      ? 'e.g. Main account'
-                      : keyId.text,
-                  prefixIcon: const Icon(Icons.label_outline),
+                  prefixIcon: Icon(Icons.lock_outline),
                 ),
               ),
             ],
             if (status?.passphraseRequired ?? false) ...[
               const SizedBox(height: 8),
-              TextField(
-                controller: fallbackPassphrase,
-                obscureText: true,
-                inputFormatters: [
-                  FilteringTextInputFormatter.singleLineFormatter,
-                ],
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(),
-                  labelText: 'Fallback vault passphrase',
-                  helperText:
-                      'Only used when no OS keyring is available. '
-                      'Losing it means re-entering keys.',
-                  prefixIcon: Icon(Icons.enhanced_encryption_outlined),
+              Theme(
+                data: Theme.of(
+                  context,
+                ).copyWith(dividerColor: Colors.transparent),
+                child: ExpansionTile(
+                  title: const Text('Advanced'),
+                  controlAffinity: ListTileControlAffinity.leading,
+                  childrenPadding: const EdgeInsets.symmetric(horizontal: 8),
+                  children: [
+                    TextField(
+                      controller: fallbackPassphrase,
+                      obscureText: true,
+                      inputFormatters: [
+                        FilteringTextInputFormatter.singleLineFormatter,
+                      ],
+                      decoration: const InputDecoration(
+                        border: OutlineInputBorder(),
+                        labelText: 'Fallback vault passphrase',
+                        helperText:
+                            'Only used when no OS keyring is available. '
+                            'Losing it means re-entering keys.',
+                        prefixIcon: Icon(Icons.enhanced_encryption_outlined),
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
             const SizedBox(height: 16),
             Row(
               children: [
-                FilledButton.icon(
-                  icon: state.connecting
-                      ? const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.link),
-                  label: Text(state.isConnected ? 'Reconnect' : 'Connect'),
-                  onPressed: state.connecting ? null : () => _connect(context),
-                ),
-                const SizedBox(width: 12),
-                if (state.isConnected)
-                  OutlinedButton.icon(
-                    icon: const Icon(Icons.link_off),
-                    label: const Text('Disconnect'),
+                if (_editingConnectionId != null) ...[
+                  FilledButton.icon(
+                    icon: state.vaultBusy
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.key_outlined),
+                    label: const Text('Re-check key'),
+                    onPressed: state.vaultBusy
+                        ? null
+                        : () => _revalidate(context),
+                  ),
+                  const SizedBox(width: 12),
+                  OutlinedButton(
+                    onPressed: state.vaultBusy
+                        ? null
+                        : () => _exitEdit(keepDevPrefill: true),
+                    child: const Text('Cancel'),
+                  ),
+                ] else ...[
+                  FilledButton.icon(
+                    icon: state.connecting
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.link),
+                    label: Text(state.isConnected ? 'Reconnect' : 'Connect'),
                     onPressed: state.connecting
                         ? null
-                        : () => state.disconnect(),
+                        : () => _connect(context),
                   ),
+                  const SizedBox(width: 12),
+                  if (state.isConnected)
+                    OutlinedButton.icon(
+                      icon: const Icon(Icons.link_off),
+                      label: const Text('Disconnect'),
+                      onPressed: state.connecting
+                          ? null
+                          : () => state.disconnect(),
+                    ),
+                ],
               ],
             ),
             if (state.connectionError != null) ...[
               const SizedBox(height: 16),
-              _ErrorCard(text: state.connectionError!),
+              if (state.authRejected)
+                _RejectedKeyCard(detail: state.connectionError!)
+              else
+                _ErrorCard(text: state.connectionError!),
             ],
             if (state.vaultError != null) ...[
               const SizedBox(height: 12),
-              _ErrorCard(text: state.vaultError!),
+              if (state.authRejected)
+                _RejectedKeyCard(detail: state.vaultError!)
+              else
+                _ErrorCard(text: state.vaultError!),
             ],
             if (profile != null) ...[
               const SizedBox(height: 24),
@@ -238,6 +367,8 @@ class _ConnectionPageState extends State<ConnectionPage> {
                       Text('download: ${profile.downloadUrl}'),
                       Text('s3: ${profile.s3ApiUrl}'),
                       const SizedBox(height: 4),
+                      Text(_worksWith(state, profile)),
+                      const Text('What it can do here:'),
                       Wrap(
                         spacing: 6,
                         runSpacing: 4,
@@ -249,6 +380,11 @@ class _ConnectionPageState extends State<ConnectionPage> {
                               ),
                             )
                             .toList(),
+                      ),
+                      Text(
+                        'These words come from Backblaze — they describe '
+                        'what this key is allowed to do.',
+                        style: Theme.of(context).textTheme.bodySmall,
                       ),
                     ],
                   ),
@@ -266,6 +402,9 @@ class _ConnectionPageState extends State<ConnectionPage> {
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.vpn_key_outlined),
+                    onTap: state.vaultBusy || state.connecting
+                        ? null
+                        : () => _enterEdit(saved),
                     title: Text(
                       state.liveConnectionId == saved.connectionId
                           ? '${saved.displayName} (in use here)'
@@ -311,6 +450,35 @@ class _ConnectionPageState extends State<ConnectionPage> {
         ),
       ),
     );
+  }
+
+  /// The S2 "This key works with" line. Scope lives on the profile
+  /// (`allowed.buckets` ids + the documented single-bucket fields); names
+  /// resolve against the fetched bucket list — a restricted key only ever
+  /// sees its own bucket there. Raw ids stay visible when the key grants a
+  /// bucket the listing does not show (deleted or renamend).
+  String _worksWith(AppState state, ConnectionProfileDto profile) {
+    if (profile.allowedBucketName != null) {
+      return 'This key works with: ${profile.allowedBucketName}';
+    }
+    final ids = [
+      ...profile.allowedBucketIds,
+      if (profile.allowedBucketId != null) profile.allowedBucketId!,
+    ];
+    final names = ids
+        .map((id) {
+          for (final bucket in state.buckets) {
+            if (bucket.bucketId == id) return bucket.bucketName;
+          }
+          return id; // not in the listing — the raw id is the honest fallback
+        })
+        .toSet()
+        .toList();
+    if (names.isEmpty) {
+      return 'This key works with: every bucket on this Backblaze account';
+    }
+    if (names.length == 1) return 'This key works with: ${names.single}';
+    return 'This key works with: ${names.join(', ')}';
   }
 
   String _rowSubtitle(AppState state, vault.SavedConnectionDto saved) {
@@ -418,6 +586,25 @@ class _ErrorCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _NoticeCard(text: text, error: true, icon: Icons.error_outline);
+  }
+}
+
+/// T013 S2: B2 itself rejected the key (401 on authorize). The headline is
+/// the law; the detail line keeps the exact B2 code for the record.
+class _RejectedKeyCard extends StatelessWidget {
+  const _RejectedKeyCard({required this.detail});
+  final String detail;
+
+  @override
+  Widget build(BuildContext context) {
+    return _NoticeCard(
+      text:
+          'That key was rejected. '
+          'Re-copy it from the Backblaze website.\n'
+          '$detail',
+      error: true,
+      icon: Icons.key_off_outlined,
+    );
   }
 }
 

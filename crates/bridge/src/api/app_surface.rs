@@ -110,6 +110,9 @@ impl ConnectionHandle {
             s3_api_url: p.s3_api_url,
             download_url: p.download_url,
             allowed_capabilities: p.allowed_capabilities,
+            allowed_bucket_id: p.allowed_bucket_id,
+            allowed_bucket_name: p.allowed_bucket_name,
+            allowed_bucket_ids: p.allowed_bucket_ids,
         })
     }
 
@@ -195,6 +198,13 @@ pub struct ConnectionProfileDto {
     pub s3_api_url: String,
     pub download_url: String,
     pub allowed_capabilities: Vec<String>,
+    /// Restricted-key scope: `Some`/non-empty = the bucket(s) this key works
+    /// with; empty = the key reaches every bucket on the account. `ids` is
+    /// the live v4 wire shape (`allowed.buckets`); `id`/`name` are the
+    /// documented single-bucket fields, kept as shape tolerance.
+    pub allowed_bucket_id: Option<String>,
+    pub allowed_bucket_name: Option<String>,
+    pub allowed_bucket_ids: Vec<String>,
 }
 
 /// Buckets as the sidebar/list needs them. Deliberately NOT the full

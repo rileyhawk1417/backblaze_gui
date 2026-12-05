@@ -1,0 +1,14 @@
+{
+  "call": "b2_get_upload_url",
+  "captured_at_unix_ms": 1796493759283,
+  "method": "harness live run (native reqwest)",
+  "note": "bucket-scoped call denied: nonexistent bucket id (one mutated char) on an otherwise valid session — the connect/attach validation error shape",
+  "response": {
+    "httpStatus": 401,
+    "response": {
+      "code": "bad_auth_token",
+      "message": "",
+      "status": 401
+    }
+  }
+}

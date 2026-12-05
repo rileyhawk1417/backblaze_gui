@@ -19,6 +19,11 @@ class AppState extends ChangeNotifier {
   String? connectionError;
   bool connecting = false;
 
+  /// True when the last connect attempt was rejected by B2 itself (401 on
+  /// authorize) — the friendly "key was rejected" card instead of raw code
+  /// text (T013 S2).
+  bool authRejected = false;
+
   /// Which saved row is currently live (its connection id, set by
   /// connect/restore, cleared by disconnect). The forget flow needs it to
   /// tell the bridge which engine registration to drop in the SAME rust
@@ -77,6 +82,7 @@ class AppState extends ChangeNotifier {
   }) async {
     connecting = true;
     connectionError = null;
+    authRejected = false;
     notifyListeners();
     try {
       final handle = await ConnectionHandle.connect(
@@ -99,6 +105,7 @@ class AppState extends ChangeNotifier {
         );
       }
     } on BridgeError catch (e) {
+      if (e is BridgeError_B2 && e.status == 401) authRejected = true;
       connectionError = describeError(e);
     } on Object catch (e) {
       connectionError = e.toString();
@@ -314,6 +321,7 @@ class AppState extends ChangeNotifier {
   Future<bool> recheckSaved(String connectionId) async {
     vaultBusy = true;
     vaultError = null;
+    authRejected = false;
     notifyListeners();
     try {
       final handle = await (await _vaultHandle()).restoreConnection(
@@ -326,12 +334,65 @@ class AppState extends ChangeNotifier {
           'Re-checked "${_savedName(connectionId)}" — the key still works.';
       return true;
     } on BridgeError catch (e) {
+      if (e is BridgeError_B2 && e.status == 401) authRejected = true;
       vaultError = describeError(e);
       return false;
     } on Object catch (e) {
       vaultError = e.toString();
       return false;
     } finally {
+      vaultBusy = false;
+      notifyListeners();
+    }
+  }
+
+  /// T013 S2 edit mode: re-validate a saved row and re-stash its key —
+  /// WITHOUT changing the live connection (selection law: only an explicit
+  /// "Use here" moves it). An empty [appKey] re-checks the stored key via
+  /// [recheckSaved]; a typed key authorizes FRESH (temp handle, disposed),
+  /// saved through the existing bridge op with the row's locked name on it
+  /// (row-first, then secret — the op owns that order and stamps last-used).
+  /// The key id is the row's identity and stays locked: retargeting a row to
+  /// new credentials is forget + re-add, not an edit.
+  Future<bool> revalidateSaved(
+    vault.SavedConnectionDto row, {
+    String? appKey,
+    String? fallbackPassphrase,
+  }) async {
+    final empty = appKey == null || appKey.isEmpty;
+    if (empty) return recheckSaved(row.connectionId);
+    vaultBusy = true;
+    vaultError = null;
+    authRejected = false;
+    notifyListeners();
+    ConnectionHandle? temp;
+    try {
+      // Validate first: the round-trip decides before anything is stored.
+      temp = await ConnectionHandle.connect(keyId: row.keyId, appKey: appKey);
+      await (await _vaultHandle()).saveConnection(
+        handle: temp,
+        keyId: row.keyId,
+        appKey: appKey,
+        displayName: row.displayName, // edit law: locked
+        fallbackPassphrase: fallbackPassphrase,
+      );
+      await refreshSaved();
+      vaultBanner = 'Key re-checked and saved for "${row.displayName}".';
+      vaultError = null;
+      return true;
+    } on BridgeError catch (e) {
+      if (e is BridgeError_B2 && e.status == 401) authRejected = true;
+      vaultError = describeError(e);
+      return false;
+    } on Object catch (e) {
+      vaultError = e.toString();
+      return false;
+    } finally {
+      try {
+        temp?.dispose();
+      } on Object {
+        // Dispose is best-effort; validation outcome is what matters.
+      }
       vaultBusy = false;
       notifyListeners();
     }

@@ -1,0 +1,14 @@
+{
+  "call": "b2_authorize_account",
+  "captured_at_unix_ms": 1796493759283,
+  "method": "harness live run (native reqwest)",
+  "note": "T013 S2 rejected card: 401 body for a wrong application key (one mutated char); code + message feed the plain-translation line",
+  "response": {
+    "httpStatus": 401,
+    "response": {
+      "code": "unauthorized",
+      "message": "",
+      "status": 401
+    }
+  }
+}
