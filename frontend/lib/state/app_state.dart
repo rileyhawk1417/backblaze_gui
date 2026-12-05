@@ -127,7 +127,13 @@ class AppState extends ChangeNotifier {
         // detached already, or the engine is gone — nothing to do
       }
     }
-    await _eventSub?.cancel();
+    // FRB 2.13 law: the engine event stream is an async* generator parked on
+    // the next ReceivePort event after its last delivery. Awaiting cancel()
+    // while the stream is idle never completes — the generator can only honor
+    // the cancel by waking for a next event, and an idle engine never sends
+    // one (this was the forget hang). Cancel is fire-and-forget; the rust
+    // forwarder exits on its next add-failure, or goes down with the engine.
+    unawaited(_eventSub?.cancel());
     _eventSub = null;
     watching = false;
     engineConnectionId = null;
@@ -412,27 +418,41 @@ class AppState extends ChangeNotifier {
   /// banner. Forgetting the live connection also unwinds the shell's
   /// attach state — selection only ever moves by explicit user action.
   Future<void> forgetSaved(String connectionId) async {
+    // Loud guard: two forgets in flight would double-delete the same seams
+    // (row gone from under the second, detach both sides) — surface instead
+    // of silently racing.
+    if (vaultBusy) {
+      vaultError ??= 'A vault action is still running — wait for it to finish.';
+      notifyListeners();
+      return;
+    }
     final wasLive = liveConnectionId == connectionId;
     final name = _savedName(connectionId);
-    try {
-      final outcome = await (await _vaultHandle()).forgetConnection(
-        connectionId: connectionId,
-        engineConnectionId: wasLive ? engineConnectionId : null,
-      );
-      if (outcome.warnings.isEmpty) {
-        vaultError = null;
-        vaultBanner =
-            'Forgotten "$name" — Backblaze keeps the key; this device forgets it.';
-      } else {
-        vaultError =
-            'Forget had partial failures: ${outcome.warnings.join(' — ')}';
-      }
-    } on Object catch (e) {
-      vaultError = e.toString();
-    }
-    await refreshSaved();
-    if (wasLive) await disconnect();
+    vaultBusy = true;
     notifyListeners();
+    try {
+      try {
+        final outcome = await (await _vaultHandle()).forgetConnection(
+          connectionId: connectionId,
+          engineConnectionId: wasLive ? engineConnectionId : null,
+        );
+        if (outcome.warnings.isEmpty) {
+          vaultError = null;
+          vaultBanner =
+              'Forgotten "$name" — Backblaze keeps the key; this device forgets it.';
+        } else {
+          vaultError =
+              'Forget had partial failures: ${outcome.warnings.join(' — ')}';
+        }
+      } on Object catch (e) {
+        vaultError = e.toString();
+      }
+      await refreshSaved();
+      if (wasLive) await disconnect();
+    } finally {
+      vaultBusy = false;
+      notifyListeners();
+    }
   }
 
   /// Test/replay seam: run one engine event through the reducer without
