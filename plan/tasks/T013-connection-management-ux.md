@@ -1,6 +1,6 @@
 # T013 — Connection management UX
 
-- **Status:** `slice 1a landed 2026-12-05` — `forget_connection` seam (`1ed2d54`): detach → vault → db in one rust op, best-effort, loud-on-partial, device-local; 4 offline tests (suite 109). Design approved (below); remaining impl: S1 list UI, S2 validation + result card, S3 dialogs (bridge + flutter)
+- **Status:** `slice 1b landed 2026-12-05` — slice 1a seam (`1ed2d54`) + slice 1b bridge/UI (`fbc6115`): bridge `VaultHandle::forget_connection(connection_id, engine_connection_id)` replaces the older swallowing forget — one rust op = detach-if-live → vault → db, `ForgetOutcomeDto` (detached/secret/rows/warnings) rides to dart, `SavedConnectionDto` gains `bucket_name`; flutter rows = locked verb menu (Use here / Re-check key / Forget…), live-row marker + disabled Use-here, boot-law footer, dev-prefill badge, two-step forget dialogs (typed word = bucket name first, friendly-name fallback), `liveConnectionId` tracked in AppState; 5 new page widget tests, offline everywhere. Remaining impl: S2 live-authorize form + result card (first live run captures the T004-fold authorize + bad-bucket fixtures), S3 polish + keyring-dependent live gate
 - **Milestone:** M3 ([index.md](../index.md))
 - **Depends on:** [T012](T012-bridge-surface-app-shell.md), [T009](T009-credential-vault.md), [T006](T006-local-db-foundation.md)
 
