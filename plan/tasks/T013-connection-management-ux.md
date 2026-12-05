@@ -1,6 +1,6 @@
 # T013 — Connection management UX
 
-- **Status:** `design pass started` (2026-12-04 — user-locked decisions below; implementation slices next)
+- **Status:** `design pass APPROVED 2026-12-05` — S1/S2/S3 as sketched (mock rendered, not committed); implementation next: slice 1 = `forget_connection` seam + S1 list
 - **Milestone:** M3 ([index.md](../index.md))
 - **Depends on:** [T012](T012-bridge-surface-app-shell.md), [T009](T009-credential-vault.md), [T006](T006-local-db-foundation.md)
 
@@ -46,11 +46,12 @@ Non-technical rule throughout (brief §40, §325): no S3/API jargon without an e
 - Authorize round-trip captures the T004-fold fixtures at first live run.
 - No new vault surface: keyring-only + placeholder (decision 4); D4 banner law stands.
 
-### Review checklist (yours)
-- [ ] Row-menu verbs: "Use here" vs "Connect"?
-- [ ] Capability-chip explainer wording
-- [ ] Step-2 confirmation word: bucket-name-first, friendly-name fallback — happy with that reading?
-- [ ] Any copy above that still smells like jargon?
+### Review checklist — APPROVED (user 2026-12-05, "seems alright" on the mock)
+- [x] Row-menu verbs: **Use here / Re-check key / Forget…** as sketched
+- [x] Capability-chip explainer wording as sketched
+- [x] Step-2 confirmation word: **bucket-name-first, friendly-name fallback** (no veto → law)
+- [x] Jargon pass OK as sketched
+- **New law from mock review — forget is DEVICE-LOCAL:** the flow never calls B2 key-deletion APIs; Backblaze keeps the key, the device forgets it (the step-2 disclaimer bullet). Restricted keys therefore stay manageable from the UI.
 
 ## Goal
 
