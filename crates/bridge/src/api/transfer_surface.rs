@@ -9,7 +9,9 @@
 //! Job ids and engine connection ids are `u64` → `BigInt` on the Dart side —
 //! the numbers law applies to identifiers just as much as sizes.
 
-use app_core::engine::{JobKind, JobOutcome, JobSnapshot, JobState, TransferEvent};
+use app_core::engine::{
+    BatchKind, BatchSnapshot, BatchState, JobKind, JobOutcome, JobSnapshot, JobState, TransferEvent,
+};
 use app_core::engine_surface::{EngineFacadeError, TransferEngine, engine as engine_singleton};
 use std::sync::Arc;
 
@@ -121,9 +123,84 @@ impl TransferEngineHandle {
         Ok(())
     }
 
-    /// The live event stream (T002 sink-param shape). Dart detaches by
-    /// cancelling the stream subscription — the forwarding task exits
-    /// quietly and the engine never notices (attach/detach law).
+    // --- directory fan-out (T015) -----------------------------------------
+
+    /// Enqueue a directory upload (files only; symlinks skipped; empty dir
+    /// and permission errors fail loud BEFORE any job exists). Children are
+    /// normal engine jobs; returns the batch id for [`Self::batch_snapshot`]
+    /// and the batch controls. `key_prefix = ""` targets the bucket root.
+    pub fn enqueue_upload_directory(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        source_dir: String,
+        key_prefix: String,
+    ) -> Result<u64, BridgeError> {
+        Ok(self.inner.enqueue_upload_directory(
+            engine_connection_id,
+            bucket_id,
+            &source_dir,
+            &key_prefix,
+        )?)
+    }
+
+    /// Enqueue a directory download from the CACHED view under `key_prefix`
+    /// (what the browse view showed is what downloads). Destination paths
+    /// mirror the relative keys with the T006 display-name mapping applied
+    /// per component; collision suffixes keep distinct keys on distinct
+    /// files.
+    pub fn enqueue_download_directory(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        key_prefix: String,
+        destination_dir: String,
+    ) -> Result<u64, BridgeError> {
+        Ok(self.inner.enqueue_download_directory(
+            engine_connection_id,
+            bucket_id,
+            &key_prefix,
+            &destination_dir,
+        )?)
+    }
+
+    pub fn batch_snapshot(&self, batch_id: u64) -> Result<BatchSnapshotDto, BridgeError> {
+        self.inner
+            .batch_snapshot(batch_id)
+            .map(BatchSnapshotDto::from)
+            .ok_or(BridgeError::Local {
+                message: format!("no batch with id {batch_id}"),
+            })
+    }
+
+    pub fn batch_snapshots(&self) -> Result<Vec<BatchSnapshotDto>, BridgeError> {
+        Ok(self
+            .inner
+            .batch_snapshots()
+            .into_iter()
+            .map(BatchSnapshotDto::from)
+            .collect())
+    }
+
+    pub fn pause_batch(&self, batch_id: u64) -> Result<u64, BridgeError> {
+        Ok(self.inner.pause_batch(batch_id) as u64)
+    }
+
+    pub fn resume_batch(&self, batch_id: u64) -> Result<u64, BridgeError> {
+        Ok(self.inner.resume_batch(batch_id) as u64)
+    }
+
+    pub fn cancel_batch(&self, batch_id: u64) -> Result<u64, BridgeError> {
+        Ok(self.inner.cancel_batch(batch_id) as u64)
+    }
+
+    /// Requeue ONLY the failed children (the batch-retry law: nothing
+    /// completed is ever re-sent). Returns how many were requeued.
+    pub fn retry_batch_failed(&self, batch_id: u64) -> Result<u64, BridgeError> {
+        Ok(self.inner.retry_batch_failed(batch_id) as u64)
+    }
+
+    /// Drop an engine connection registration (operator action — in-flight
     pub fn watch_engine_events(
         &self,
         sink: StreamSink<TransferEventDto>,
@@ -138,6 +215,15 @@ impl TransferEngineHandle {
     }
 }
 
+/// Human sentence for an error code (T015 family-UX law): the single
+/// mapping table lives in app-core (`error_sentences`) so it can be
+/// reviewed and localized in one file; the bridge only ferries it. The Dart
+/// shell passes the B2 `code` from a `BridgeError_B2`, or the variant key
+/// (`transport` / `invalid_response` / `local`) for the others.
+pub fn error_sentence(code: String) -> String {
+    app_core::error_sentences::sentence_for(&code)
+}
+
 impl ConnectionHandle {
     /// Ride one live session for both worlds: the shell's synchronous data
     /// calls AND engine transfers (re-auth lands once, for both). Returns
@@ -148,6 +234,73 @@ impl ConnectionHandle {
 }
 
 // --- DTO layer (law 1: mirrors, never re-exports) ---
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BatchKindDto {
+    DirectoryUpload,
+    DirectoryDownload,
+}
+
+impl From<BatchKind> for BatchKindDto {
+    fn from(kind: BatchKind) -> Self {
+        match kind {
+            BatchKind::DirectoryUpload => BatchKindDto::DirectoryUpload,
+            BatchKind::DirectoryDownload => BatchKindDto::DirectoryDownload,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BatchStateDto {
+    Queued,
+    Running,
+    Paused,
+    Done,
+    Failed,
+}
+
+impl From<BatchState> for BatchStateDto {
+    fn from(state: BatchState) -> Self {
+        match state {
+            BatchState::Queued => BatchStateDto::Queued,
+            BatchState::Running => BatchStateDto::Running,
+            BatchState::Paused => BatchStateDto::Paused,
+            BatchState::Done => BatchStateDto::Done,
+            BatchState::Failed => BatchStateDto::Failed,
+        }
+    }
+}
+
+/// Aggregated batch truth (derived from the children on every read — never
+/// stored, so it cannot drift). Counts cross as u64 per the numbers law.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchSnapshotDto {
+    pub batch_id: u64,
+    pub kind: BatchKindDto,
+    pub name: String,
+    pub state: BatchStateDto,
+    pub children_total: u64,
+    pub children_done: u64,
+    pub children_failed: u64,
+    pub bytes_total: u64,
+    pub bytes_done: u64,
+}
+
+impl From<BatchSnapshot> for BatchSnapshotDto {
+    fn from(s: BatchSnapshot) -> Self {
+        Self {
+            batch_id: s.id,
+            kind: s.kind.into(),
+            name: s.name,
+            state: s.state.into(),
+            children_total: s.children_total as u64,
+            children_done: s.children_done as u64,
+            children_failed: s.children_failed as u64,
+            bytes_total: s.bytes_total,
+            bytes_done: s.bytes_done,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobKindDto {

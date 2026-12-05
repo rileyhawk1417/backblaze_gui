@@ -9,13 +9,27 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'transfer_surface.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 Future<TransferEngineHandle> getTransferEngine() =>
     RustLib.instance.api.crateApiTransferSurfaceGetTransferEngine();
 
+/// Human sentence for an error code (T015 family-UX law): the single
+/// mapping table lives in app-core (`error_sentences`) so it can be
+/// reviewed and localized in one file; the bridge only ferries it. The Dart
+/// shell passes the B2 `code` from a `BridgeError_B2`, or the variant key
+/// (`transport` / `invalid_response` / `local`) for the others.
+Future<String> errorSentence({required String code}) =>
+    RustLib.instance.api.crateApiTransferSurfaceErrorSentence(code: code);
+
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TransferEngineHandle>>
 abstract class TransferEngineHandle implements RustOpaqueInterface {
+  Future<BatchSnapshotDto> batchSnapshot({required BigInt batchId});
+
+  Future<List<BatchSnapshotDto>> batchSnapshots();
+
+  Future<BigInt> cancelBatch({required BigInt batchId});
+
   Future<bool> cancelJob({required BigInt jobId});
 
   /// Drop an engine connection registration (operator action — in-flight
@@ -35,6 +49,29 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
     String? destination,
   });
 
+  /// Enqueue a directory download from the CACHED view under `key_prefix`
+  /// (what the browse view showed is what downloads). Destination paths
+  /// mirror the relative keys with the T006 display-name mapping applied
+  /// per component; collision suffixes keep distinct keys on distinct
+  /// files.
+  Future<BigInt> enqueueDownloadDirectory({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String keyPrefix,
+    required String destinationDir,
+  });
+
+  /// Enqueue a directory upload (files only; symlinks skipped; empty dir
+  /// and permission errors fail loud BEFORE any job exists). Children are
+  /// normal engine jobs; returns the batch id for [`Self::batch_snapshot`]
+  /// and the batch controls. `key_prefix = ""` targets the bucket root.
+  Future<BigInt> enqueueUploadDirectory({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String sourceDir,
+    required String keyPrefix,
+  });
+
   /// Enqueue a file upload. Planning happens app-core-side (D1: the
   /// bridge never imports b2-client): files above the account's
   /// recommended part size get a multipart slice plan automatically.
@@ -47,12 +84,20 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
     String? expectedSha1,
   });
 
+  Future<BigInt> pauseBatch({required BigInt batchId});
+
   Future<bool> pauseJob({required BigInt jobId});
 
   /// Re-queue a failed job (explicit operator action).
   Future<bool> requeueJob({required BigInt jobId});
 
+  Future<BigInt> resumeBatch({required BigInt batchId});
+
   Future<bool> resumeJob({required BigInt jobId});
+
+  /// Requeue ONLY the failed children (the batch-retry law: nothing
+  /// completed is ever re-sent). Returns how many were requeued.
+  Future<BigInt> retryBatchFailed({required BigInt batchId});
 
   Future<JobSnapshotDto> snapshot({required BigInt jobId});
 
@@ -60,11 +105,66 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
   /// variant below carries it too, as the first return value).
   Future<List<JobSnapshotDto>> snapshots();
 
-  /// The live event stream (T002 sink-param shape). Dart detaches by
-  /// cancelling the stream subscription — the forwarding task exits
-  /// quietly and the engine never notices (attach/detach law).
+  /// Drop an engine connection registration (operator action — in-flight
   Stream<TransferEventDto> watchEngineEvents();
 }
+
+enum BatchKindDto { directoryUpload, directoryDownload }
+
+/// Aggregated batch truth (derived from the children on every read — never
+/// stored, so it cannot drift). Counts cross as u64 per the numbers law.
+class BatchSnapshotDto {
+  final BigInt batchId;
+  final BatchKindDto kind;
+  final String name;
+  final BatchStateDto state;
+  final BigInt childrenTotal;
+  final BigInt childrenDone;
+  final BigInt childrenFailed;
+  final BigInt bytesTotal;
+  final BigInt bytesDone;
+
+  const BatchSnapshotDto({
+    required this.batchId,
+    required this.kind,
+    required this.name,
+    required this.state,
+    required this.childrenTotal,
+    required this.childrenDone,
+    required this.childrenFailed,
+    required this.bytesTotal,
+    required this.bytesDone,
+  });
+
+  @override
+  int get hashCode =>
+      batchId.hashCode ^
+      kind.hashCode ^
+      name.hashCode ^
+      state.hashCode ^
+      childrenTotal.hashCode ^
+      childrenDone.hashCode ^
+      childrenFailed.hashCode ^
+      bytesTotal.hashCode ^
+      bytesDone.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchSnapshotDto &&
+          runtimeType == other.runtimeType &&
+          batchId == other.batchId &&
+          kind == other.kind &&
+          name == other.name &&
+          state == other.state &&
+          childrenTotal == other.childrenTotal &&
+          childrenDone == other.childrenDone &&
+          childrenFailed == other.childrenFailed &&
+          bytesTotal == other.bytesTotal &&
+          bytesDone == other.bytesDone;
+}
+
+enum BatchStateDto { queued, running, paused, done, failed }
 
 enum JobKindDto { upload, download }
 

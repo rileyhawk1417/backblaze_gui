@@ -14,6 +14,7 @@
 //! 4. **Taxonomy-aware retry, never doubled** (retry.rs).
 //! 5. **Budgets per connection under one global semaphore** (budget.rs).
 
+mod batch;
 mod budget;
 mod checkpoint;
 mod core;
@@ -26,6 +27,10 @@ mod retry;
 #[cfg(test)]
 mod tests;
 
+pub use batch::{
+    AUTO_CONTENT_TYPE, Batch, BatchId, BatchKind, BatchSnapshot, BatchState, DirFile,
+    derive_snapshot, walk_directory,
+};
 pub use budget::{BudgetConfig, BudgetPermit, Budgets};
 pub use checkpoint::{
     CHECKPOINT_PAYLOAD_VERSION, CheckpointPayload, CheckpointSink, DbCheckpoints, LoadedLedger,

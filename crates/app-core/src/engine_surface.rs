@@ -25,16 +25,20 @@
 //!    the attached client re-fetches [`JobSnapshot`]s for truth (the engine
 //!    owns snapshot-on-attach; this facade re-exports it).
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 use b2_client::session::B2Session;
+use b2_client::types::auth::StorageApi;
 
 use crate::connection::runtime;
+use crate::db::{ObjectCacheRow, shared_db};
 use crate::engine::{
-    BudgetConfig, Budgets, ConnectionId, EngineHandle, JobId, JobSnapshot, JobSpec, PartSlice,
-    PayloadSource, RetryPolicy, TransferEvent,
+    Batch, BatchId, BatchKind, BatchSnapshot, BudgetConfig, Budgets, ConnectionId, EngineHandle,
+    JobId, JobSnapshot, JobSpec, JobState, PartSlice, PayloadSource, RetryPolicy, TransferEvent,
+    walk_directory,
 };
 use crate::transport::{Connections, TransportExecutor};
 
@@ -67,11 +71,64 @@ impl std::fmt::Display for EngineFacadeError {
 
 impl std::error::Error for EngineFacadeError {}
 
+/// Destination path for one cached key: per-component `display_name_of`
+/// mapping (the stored key stays verbatim — this is the download-side
+/// sanitize leg of the T006/T014 mapping law). Collisions (distinct
+/// keys that sanitize identically) get `-{n}` appended before the leaf
+/// extension so every child lands on its OWN file.
+fn mirror_path(
+    destination_dir: &Path,
+    rel: &str,
+    taken: &mut std::collections::HashSet<PathBuf>,
+) -> PathBuf {
+    let mut segments: Vec<String> = rel
+        .split('/')
+        .filter(|s| !s.is_empty())
+        .map(crate::db::display_name_of)
+        .collect();
+    if segments.is_empty() {
+        segments.push("unnamed".to_owned());
+    }
+    let make_dest = |segments: &[String]| {
+        let mut dest = destination_dir.to_path_buf();
+        for seg in segments {
+            dest.push(seg);
+        }
+        dest
+    };
+    let mut dest = make_dest(&segments);
+    if taken.contains(&dest) {
+        // Collision: disambiguate the leaf with -1, -2, ... before the
+        // extension (or at the end of an extensionless leaf).
+        let leaf = segments.pop().expect("non-empty: unnamed fallback above");
+        let mut n = 1usize;
+        loop {
+            let suffix = format!("-{n}");
+            let candidate_leaf = match leaf.rfind('.') {
+                Some(dot) if dot > 0 => format!("{}{}{}", &leaf[..dot], suffix, &leaf[dot..]),
+                _ => format!("{leaf}{suffix}"),
+            };
+            let candidate = make_dest(&[segments.as_slice(), &[candidate_leaf]].concat());
+            if !taken.contains(&candidate) {
+                dest = candidate;
+                break;
+            }
+            n += 1;
+        }
+    }
+    taken.insert(dest.clone());
+    dest
+}
+
 /// A running engine bound to its live connection registry.
 pub struct TransferEngine {
     inner: EngineHandle<TransportExecutor>,
     connections: Arc<Connections>,
     next_connection_id: AtomicU64,
+    /// Batch registry (T015): directory fan-outs group child job ids; the
+    /// aggregate is derived from live snapshots on read, never stored.
+    batches: Mutex<HashMap<BatchId, Batch>>,
+    next_batch_id: AtomicU64,
 }
 
 impl TransferEngine {
@@ -149,6 +206,8 @@ impl TransferEngine {
             inner,
             connections,
             next_connection_id: AtomicU64::new(1),
+            batches: Mutex::new(HashMap::new()),
+            next_batch_id: AtomicU64::new(1),
         })
     }
 
@@ -214,22 +273,45 @@ impl TransferEngine {
         expected_sha1: Option<String>,
     ) -> Result<JobId, EngineFacadeError> {
         let source_path = source_path.as_ref();
-        let size = std::fs::metadata(source_path)
-            .map_err(|e| EngineFacadeError::Io {
-                what: format!("{}: {e}", source_path.display()),
-            })?
-            .len();
         // Auth snapshot is a local lock read — no wire call, no block_on.
         let session = self
             .connections
             .session(connection_id)
             .ok_or(EngineFacadeError::UnknownConnection { connection_id })?;
         let storage = runtime().block_on(session.storage_api());
+        let spec = Self::spec_for_upload(
+            &storage,
+            connection_id,
+            &bucket_id,
+            file_name,
+            content_type,
+            source_path,
+            expected_sha1,
+        )?;
+        Ok(self.inner.enqueue(spec))
+    }
 
+    /// The upload spec builder, split out so directory fan-out (T015) can
+    /// plan every child against ONE auth snapshot instead of re-reading it
+    /// per file.
+    fn spec_for_upload(
+        storage: &StorageApi,
+        connection_id: ConnectionId,
+        bucket_id: &str,
+        file_name: String,
+        content_type: String,
+        source_path: &Path,
+        expected_sha1: Option<String>,
+    ) -> Result<JobSpec, EngineFacadeError> {
+        let size = std::fs::metadata(source_path)
+            .map_err(|e| EngineFacadeError::Io {
+                what: format!("{}: {e}", source_path.display()),
+            })?
+            .len();
         let spec = if size <= storage.recommended_part_size {
             JobSpec::Upload {
                 connection_id,
-                bucket_id,
+                bucket_id: bucket_id.to_owned(),
                 file_name,
                 content_type,
                 source: PayloadSource::File(source_path.to_path_buf()),
@@ -243,7 +325,7 @@ impl TransferEngine {
             )?;
             JobSpec::UploadLarge {
                 connection_id,
-                bucket_id,
+                bucket_id: bucket_id.to_owned(),
                 file_name,
                 content_type,
                 source: PayloadSource::File(source_path.to_path_buf()),
@@ -251,7 +333,7 @@ impl TransferEngine {
                 expected_sha1,
             }
         };
-        Ok(self.inner.enqueue(spec))
+        Ok(spec)
     }
 
     /// Enqueue a download of one file version. `expected_sha1` comes from
@@ -281,6 +363,244 @@ impl TransferEngine {
             destination,
         }))
     }
+
+    // --- directory fan-out (T015): batches over normal jobs ---------------
+
+    /// Enqueue a whole directory upload: walk the local tree (files only,
+    /// sorted, symlinks skipped, permission errors LOUD), then fan out one
+    /// normal child job per file under `key_prefix` ("" = bucket root).
+    /// Part planning uses ONE auth snapshot for the whole batch.
+    ///
+    /// Children are engine jobs as always — pause/resume/cancel per child,
+    /// T011 checkpoints per child; [`Self::batch_*`] fns drive the group.
+    /// Partial failure keeps completed parts by construction: an empty
+    /// source dir fails loud here; a mid-batch failure fails loudly per
+    /// child and [`Self::retry_batch_failed`] requeues ONLY the failed ones.
+    pub fn enqueue_upload_directory(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        source_dir: impl AsRef<Path>,
+        key_prefix: &str,
+    ) -> Result<BatchId, EngineFacadeError> {
+        let source_dir = source_dir.as_ref();
+        let files = walk_directory(source_dir)?;
+        if files.is_empty() {
+            return Err(EngineFacadeError::Plan {
+                what: format!("{}: nothing to upload", source_dir.display()),
+            });
+        }
+        let session = self
+            .connections
+            .session(connection_id)
+            .ok_or(EngineFacadeError::UnknownConnection { connection_id })?;
+        let storage = runtime().block_on(session.storage_api());
+        let mut children = Vec::with_capacity(files.len());
+        for file in &files {
+            let spec = Self::spec_for_upload(
+                &storage,
+                connection_id,
+                &bucket_id,
+                // The remote key IS the relative path (folders are key
+                // prefixes, T014 law); stored verbatim.
+                file.rel_key.clone(),
+                crate::engine::AUTO_CONTENT_TYPE.to_owned(),
+                &file.abs,
+                None,
+            )?;
+            children.push(self.inner.enqueue(spec));
+        }
+        Ok(self.register_batch(
+            BatchKind::DirectoryUpload,
+            format!(
+                "{} → {}:{}{}",
+                source_dir.display(),
+                bucket_id,
+                key_prefix,
+                if key_prefix.is_empty() {
+                    ""
+                } else {
+                    " (new prefix)"
+                }
+            ),
+            children,
+            source_dir.display().to_string(),
+            key_prefix.to_owned(),
+        ))
+    }
+
+    /// Enqueue a directory download from the CACHE under `key_prefix`
+    /// ("what you see is what downloads" — T014's view is the pick set; a
+    /// remotely-deleted key still downloads-or-fails-loud per child).
+    /// Destination paths mirror the relative keys, each path component
+    /// mapped through the T006 `display_name_of` law (NFC + Windows-safe;
+    /// the ORIGINAL key rides the job for transfer truth) with a numeric
+    /// suffix on sanitize collisions — two distinct keys never collapse
+    /// onto one destination file.
+    pub fn enqueue_download_directory(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        key_prefix: &str,
+        destination_dir: impl AsRef<Path>,
+    ) -> Result<BatchId, EngineFacadeError> {
+        let destination_dir = destination_dir.as_ref();
+        if self.connections.session(connection_id).is_none() {
+            return Err(EngineFacadeError::UnknownConnection { connection_id });
+        }
+        let rows: Vec<ObjectCacheRow> = shared_db()
+            .with(|db| db.list_objects_under_prefix(&bucket_id, key_prefix))
+            .map_err(|e| EngineFacadeError::Io {
+                what: format!("cache read for download fan-out: {e}"),
+            })?;
+        if rows.is_empty() {
+            return Err(EngineFacadeError::Plan {
+                what: format!(
+                    "{}:{} — nothing cached to download (browse the folder first)",
+                    bucket_id, key_prefix
+                ),
+            });
+        }
+        let mut children = Vec::with_capacity(rows.len());
+        let mut taken: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+        for row in &rows {
+            let rel = row
+                .original_key
+                .strip_prefix(key_prefix)
+                .unwrap_or(&row.original_key);
+            let dest = mirror_path(destination_dir, rel, &mut taken);
+            if let Some(parent) = dest.parent() {
+                std::fs::create_dir_all(parent).map_err(|e| EngineFacadeError::Io {
+                    what: format!("{}: {e}", parent.display()),
+                })?;
+            }
+            children.push(self.inner.enqueue(JobSpec::Download {
+                connection_id,
+                bucket_id: bucket_id.clone(),
+                file_id: row.file_id.clone(),
+                file_name: row.original_key.clone(),
+                expected_sha1: row.content_sha1.clone(),
+                destination: Some(dest),
+            }));
+        }
+        Ok(self.register_batch(
+            BatchKind::DirectoryDownload,
+            format!(
+                "{}:{} → {}",
+                bucket_id,
+                key_prefix,
+                destination_dir.display()
+            ),
+            children,
+            destination_dir.display().to_string(),
+            key_prefix.to_owned(),
+        ))
+    }
+
+    fn register_batch(
+        &self,
+        kind: BatchKind,
+        name: String,
+        children: Vec<JobId>,
+        root: String,
+        key_prefix: String,
+    ) -> BatchId {
+        let id = self.next_batch_id.fetch_add(1, Ordering::SeqCst);
+        self.batches.lock().expect("engine: batches lock").insert(
+            id,
+            Batch {
+                id,
+                kind,
+                name,
+                children,
+                root,
+                key_prefix,
+            },
+        );
+        id
+    }
+
+    /// Aggregate snapshot for one batch (derived from live children; a
+    /// batch id never registered is `None`).
+    pub fn batch_snapshot(&self, id: BatchId) -> Option<BatchSnapshot> {
+        let batches = self.batches.lock().expect("engine: batches lock");
+        let batch = batches.get(&id)?;
+        Some(crate::engine::derive_snapshot(batch, |child| {
+            self.inner.snapshot(child)
+        }))
+    }
+
+    pub fn batch_snapshots(&self) -> Vec<BatchSnapshot> {
+        let batches = self.batches.lock().expect("engine: batches lock");
+        batches
+            .values()
+            .map(|batch| crate::engine::derive_snapshot(batch, |child| self.inner.snapshot(child)))
+            .collect()
+    }
+
+    /// Pause every pausable child. Returns how many accepted (queued
+    /// children settle inline; running ones take it at the next checkpoint
+    /// boundary — the T010 checkpoint law; already-paused children no-op).
+    pub fn pause_batch(&self, id: BatchId) -> usize {
+        self.batch_children(id)
+            .iter()
+            .filter(|&&child| {
+                matches!(
+                    self.inner.snapshot(child),
+                    Some(s) if matches!(s.state, JobState::Queued | JobState::Running | JobState::Pausing)
+                ) && self.inner.pause(child)
+            })
+            .count()
+    }
+
+    /// Resume every paused child (back to Queued; the pump re-spawns).
+    pub fn resume_batch(&self, id: BatchId) -> usize {
+        self.batch_children(id)
+            .iter()
+            .filter(|&&child| {
+                matches!(self.inner.snapshot(child), Some(s) if s.state == JobState::Paused)
+                    && self.inner.resume(child)
+            })
+            .count()
+    }
+
+    /// Cancel every active child (queued settle inline; running/paused take
+    /// it at the boundary; cancelled ones keep their checkpoint cleanup).
+    pub fn cancel_batch(&self, id: BatchId) -> usize {
+        self.batch_children(id)
+            .iter()
+            .filter(|&&child| {
+                !matches!(
+                    self.inner.snapshot(child),
+                    Some(s) if s.state.is_settled() || s.state == JobState::Cancelling
+                ) && self.inner.cancel(child)
+            })
+            .count()
+    }
+
+    /// Requeue ONLY the failed children — the batch-retry law: completed
+    /// parts are never re-sent; a source that keeps failing keeps failing
+    /// loudly (nothing is re-planned behind the user's back).
+    pub fn retry_batch_failed(&self, id: BatchId) -> usize {
+        self.batch_children(id)
+            .iter()
+            .filter(|&&child| {
+                matches!(self.inner.snapshot(child), Some(s) if s.state == JobState::Failed)
+                    && self.inner.requeue(child)
+            })
+            .count()
+    }
+
+    fn batch_children(&self, id: BatchId) -> Vec<JobId> {
+        self.batches
+            .lock()
+            .expect("engine: batches lock")
+            .get(&id)
+            .map(|b| b.children.clone())
+            .unwrap_or_default()
+    }
+
+    // --- control + observation passthroughs (the engine is the truth) ---
 
     /// The pure planner — split out for unit-testing the slice math offline.
     /// Thin wrapper over `b2_client::plan_large_parts`; kept here so the
@@ -637,5 +957,35 @@ mod tests {
     #[test]
     fn singleton_is_process_wide() {
         assert!(std::ptr::eq(engine(), engine()));
+    }
+
+    #[test]
+    fn mirror_path_maps_components_and_never_collides() {
+        let mut taken = std::collections::HashSet::new();
+        let dir = std::env::temp_dir();
+        // Legal leaf maps through verbatim (display_name_of is NFC + safe).
+        let a = mirror_path(&dir, "photos/2024/trip.txt", &mut taken);
+        assert_eq!(a.file_name().unwrap().to_string_lossy(), "trip.txt");
+        assert!(a.parent().unwrap().ends_with("2024"));
+        // Windows-illegal segment chars are mapped per component (T006).
+        let b = mirror_path(&dir, "a<b/c>d?.txt", &mut taken);
+        assert!(
+            !b.file_name().unwrap().to_string_lossy().contains('<')
+                && !b.file_name().unwrap().to_string_lossy().contains('>')
+                && !b.file_name().unwrap().to_string_lossy().contains('?')
+        );
+        // Two keys that sanitize identically get distinct destinations
+        // (-1 suffix before the extension), so no child overwrites another:
+        // `a<b.txt` maps to `a_b.txt`, so a literal `a_b.txt` collides.
+        take_reset(&mut taken);
+        let c1 = mirror_path(&dir, "x/a<b.txt", &mut taken);
+        let c2 = mirror_path(&dir, "x/a_b.txt", &mut taken);
+        assert_eq!(c1.file_name().unwrap().to_string_lossy(), "a_b.txt");
+        assert_ne!(c1, c2, "colliding sanitized names must be disambiguated");
+        assert!(c2.file_name().unwrap().to_string_lossy().contains("-1"));
+    }
+
+    fn take_reset(taken: &mut std::collections::HashSet<std::path::PathBuf>) {
+        taken.clear();
     }
 }

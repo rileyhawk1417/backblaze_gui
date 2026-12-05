@@ -127,6 +127,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   AppCapabilitiesDto dco_decode_app_capabilities_dto(dynamic raw);
 
   @protected
+  BatchKindDto dco_decode_batch_kind_dto(dynamic raw);
+
+  @protected
+  BatchSnapshotDto dco_decode_batch_snapshot_dto(dynamic raw);
+
+  @protected
+  BatchStateDto dco_decode_batch_state_dto(dynamic raw);
+
+  @protected
   bool dco_decode_bool(dynamic raw);
 
   @protected
@@ -200,6 +209,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<BatchSnapshotDto> dco_decode_list_batch_snapshot_dto(dynamic raw);
 
   @protected
   List<BucketDto> dco_decode_list_bucket_dto(dynamic raw);
@@ -367,6 +379,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  BatchKindDto sse_decode_batch_kind_dto(SseDeserializer deserializer);
+
+  @protected
+  BatchSnapshotDto sse_decode_batch_snapshot_dto(SseDeserializer deserializer);
+
+  @protected
+  BatchStateDto sse_decode_batch_state_dto(SseDeserializer deserializer);
+
+  @protected
   bool sse_decode_bool(SseDeserializer deserializer);
 
   @protected
@@ -446,6 +467,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<BatchSnapshotDto> sse_decode_list_batch_snapshot_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<BucketDto> sse_decode_list_bucket_dto(SseDeserializer deserializer);
@@ -642,6 +668,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_batch_kind_dto(BatchKindDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_batch_snapshot_dto(
+    BatchSnapshotDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_batch_state_dto(BatchStateDto self, SseSerializer serializer);
+
+  @protected
   void sse_encode_bool(bool self, SseSerializer serializer);
 
   @protected
@@ -742,6 +780,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_batch_snapshot_dto(
+    List<BatchSnapshotDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_bucket_dto(
