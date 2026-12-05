@@ -14,6 +14,44 @@
 - **Boot law untouched:** exactly-one-saved-connection auto-restores; multi-connection "selection" is an explicit UI attach, not a boot rule.
 - **T011 tail inputs land elsewhere:** shared-bucket reconcile caution + large-download client-hash law = Transfers-UX candidates (T014/T015), not connection UX.
 
+## Design pass (2026-12-04) — page sketches (for review)
+
+Non-technical rule throughout (brief §40, §325): no S3/API jargon without an explanation line; never assume one account/bucket/key.
+
+### S1 — Connections page (grows the existing ConnectionPage)
+- **Top card** = the selected connection's live status (connected/disconnected, short account id, RAW capability chips) — today's "Connected account" card keeps this role.
+- **"Your connections" list**: rows = friendly name, masked account id, bound bucket (if restricted key), last-used (T006); row menu: **Use here** / **Re-check key** / **Forget…**.
+- **Footer line, one sentence:** "When exactly one connection is saved, this app quietly reconnects it at launch." — the boot law, surfaced instead of hidden.
+- Keyring-absent (D4): persistent loud banner pinned above the list + Save/Re-check disabled; never a silent fallback.
+- Dev-only flag active: small badge "dev prefill" next to the form — nothing in release builds.
+
+### S2 — Add / Edit connection (one form, two modes)
+- Fields: **Account key ID**, **Application key**, **Connection name** (suggestion = key id). "Backblaze account" framing, never "API key".
+- **Save = live authorize round-trip first** (progress state on the button), then vault stash + row. Rejected → friendly error card: "That key was rejected. Re-copy it from the Backblaze website" (+ one-line plain-translation of the exact B2 code).
+- **Edit mode:** friendly name locked (re-validate + re-save law), CTA **Re-check key**; success re-stashes the key and stamps last-used.
+- **Restricted-key result card:** "This key works with: <bucket(s)>" + "What it can do here:" RAW capability chips + one explainer line ("These words come from Backblaze — they describe what this key is allowed to do.").
+- Fallback passphrase field moves into an **Advanced** expander with a placeholder note (keyring-first law; T009 seam parked).
+
+### S3 — Forget (two-step confirm, then HARD)
+- **Step 1 — Are you sure?** Names what's irreversible (key out of the vault, saved profile) + the T011 law in plain words: "Unfinished transfers for this bucket that are already on disk will pick back up if you connect the same bucket again — remove them in Transfers first if that's not what you want." Buttons: Cancel / Continue.
+- **Step 2 — Type the confirmation word.** "Type the bucket name ***<X>*** to forget it" (bound-bucket-first law; the connection's name when no bucket is bound). Warnings re-listed. Button stays disabled until the typed word matches — then it deletes for real: detach (if attached) → vault delete → row delete.
+- Forgetting the selected connection: selection falls back only by explicit user action (boot law untouched).
+
+### Wire inventory (rides T012, nothing new invented)
+- list = vault + db `restoreSaved`; connect = `ConnectionHandle.connect` — this call is where the **T004-fold captures ride** (authorize fixture + bad-bucket error, capture-dated); capabilities = `profile()`; attach/detach = `EngineHandle::attach_session` / `detach_session`; forget = detach-if-attached + vault delete + row delete.
+- **New app-core seam (only one):** a single `forget_connection` op doing vault + db + detach in one rust call (best-effort order detach → vault → db, loud on partial failure) — never three dart calls racing.
+
+### Implementation laws
+- Forget = single rust op, atomic-by-intent; UI never orchestrates cross-store deletes.
+- Authorize round-trip captures the T004-fold fixtures at first live run.
+- No new vault surface: keyring-only + placeholder (decision 4); D4 banner law stands.
+
+### Review checklist (yours)
+- [ ] Row-menu verbs: "Use here" vs "Connect"?
+- [ ] Capability-chip explainer wording
+- [ ] Step-2 confirmation word: bucket-name-first, friendly-name fallback — happy with that reading?
+- [ ] Any copy above that still smells like jargon?
+
 ## Goal
 
 Users can add/edit/select/remove B2 connections non-technically (plan §7), including restricted application keys, with degraded-mode honesty.
