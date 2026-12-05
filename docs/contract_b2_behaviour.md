@@ -2,7 +2,7 @@
 
 **Status:** v0 draft (2026-11-29) — living doc; grows as T004 captures more paths.
 **Authority ladder:** live capture (the arbiter) → pinned `b2sdk` source (behavior) → online prose docs (shape-at-a-glance). When these disagree, the fixture wins and this doc is edited to match.
-**Fixture rule:** every fact below marked ✔ links a fixture in `crates/harness/fixtures/` (capture date inside it). Facts marked **TODO(t004)** are doc-sourced claims not yet verified live.
+**Fixture rule:** every fact below marked ✔ links a fixture in `crates/harness/fixtures/` (capture date inside it). Facts marked **TODO(t004)** are doc-sourced claims not yet verified live — T004 folded 2026-12-04; each remaining item is routed to the slice that consumes it (fold map in the task file), and capture-once stays the law for anything a new slice needs live-evidenced.
 
 ---
 
