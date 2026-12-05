@@ -1,6 +1,6 @@
 # T013 — Connection management UX
 
-- **Status:** `design pass APPROVED 2026-12-05` — S1/S2/S3 as sketched (mock rendered, not committed); implementation next: slice 1 = `forget_connection` seam + S1 list
+- **Status:** `slice 1a landed 2026-12-05` — `forget_connection` seam (`1ed2d54`): detach → vault → db in one rust op, best-effort, loud-on-partial, device-local; 4 offline tests (suite 109). Design approved (below); remaining impl: S1 list UI, S2 validation + result card, S3 dialogs (bridge + flutter)
 - **Milestone:** M3 ([index.md](../index.md))
 - **Depends on:** [T012](T012-bridge-surface-app-shell.md), [T009](T009-credential-vault.md), [T006](T006-local-db-foundation.md)
 
