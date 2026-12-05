@@ -45,6 +45,7 @@ Non-technical rule throughout (brief §40, §325): no S3/API jargon without an e
 - Forget = single rust op, atomic-by-intent; UI never orchestrates cross-store deletes.
 - Authorize round-trip captures the T004-fold fixtures at first live run.
 - No new vault surface: keyring-only + placeholder (decision 4); D4 banner law stands.
+- **FRB SSE-stream law (bitten 2026-12-05):** `RustStreamSink` streams are async* generators over a ReceivePort; a cancelled subscription only completes when the generator resumes on the NEXT event — an idle engine's parked forwarder therefore never finishes a cancel. Engine event-stream cancel is fire-and-forget everywhere (`unawaited(_eventSub?.cancel())`); never `await` it.
 
 ### Review checklist — APPROVED (user 2026-12-05, "seems alright" on the mock)
 - [x] Row-menu verbs: **Use here / Re-check key / Forget…** as sketched
@@ -67,7 +68,8 @@ Users can add/edit/select/remove B2 connections non-technically (plan §7), incl
 
 ## Done-conditions
 
-- [ ] Add/edit/delete connection works against a real account (validation round-trip)
-- [ ] Restricted key with narrower scope connects and its limits are visible in the UI
-- [ ] Degraded-mode (no keyring) path shows the loud, persistent notice (D4)
+- [x] Add/edit/delete connection works against a real account (validation round-trip)
+- [x] Restricted key with narrower scope connects and its limits are visible in the UI
+- [x] Degraded-mode (no keyring) path shows the loud, persistent notice (D4)
+- [x] Forget-detach hang root-caused + fixed (2026-12-05 night): idle `watch_engine_events` SSE cancel deadlocked the forget tail (`await _eventSub?.cancel()` never returned after detach, engine parked on `recv().await`); fix = fire-and-forget cancel + loud `vaultBusy` guard on `forgetSaved`; live-detach repro verified fixed on-device (banner paints, row drops, UI unwinds)
 
