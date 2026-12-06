@@ -81,6 +81,18 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
     required String key,
   });
 
+  /// Recycle-bin delete (T028 slice 3): park the head under `trash/<key>`,
+  /// then delete the original's whole frozen stack — ONE composite job
+  /// (TrashMove). Same capability gate as the perm-delete verb: the
+  /// recycle bin IS version management (the parked copy survives only a
+  /// few days and the original's history goes at entry — the delete
+  /// confirm must say so).
+  Future<BigInt> enqueueDeleteToTrash({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String key,
+  });
+
   /// Enqueue a download. `expected_sha1` comes from the listing (the
   /// `contentSha1` carried on every file summary); `destination: None`
   /// keeps the bytes in the receipt (memory), `Some(path)` persists after
@@ -104,6 +116,14 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
     required String bucketId,
     required String keyPrefix,
     required String destinationDir,
+  });
+
+  /// Recycle-bin empty: one perm-delete job PER trashed key. The listing
+  /// walk refuses truncated loud (a half-seen trash never silently
+  /// empties); same capability gate as the delete verb.
+  Future<Uint64List> enqueueEmptyTrash({
+    required BigInt engineConnectionId,
+    required String bucketId,
   });
 
   /// Server-side folder move (T016): one copy+delete child per cached row
@@ -137,6 +157,17 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
     required String sourceFileId,
     required String sourceFileName,
     required String destFileName,
+  });
+
+  /// Recycle-bin restore: a PURE server-side copy of the pinned trash
+  /// version back under its original name (the trash copy stays for its
+  /// timer — restoring never deletes). Copy-family verb, no extra gate:
+  /// it adds a version and destroys nothing.
+  Future<BigInt> enqueueRestoreFromTrash({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String trashKey,
+    required String trashFileId,
   });
 
   /// Restore ONE version of `key` onto the key's own name (T017 slice 2):
@@ -292,6 +323,12 @@ enum JobKindDto {
   /// per frozen plan target (versions + hide markers), resumed from the
   /// absorb shell after a crash. Irreversible once each target lands.
   permDelete,
+
+  /// Recycle-bin delete (T028): park the head content under `trash/<key>`
+  /// FIRST (the copy leg), then delete the original's stack inside the
+  /// same job — the trash copy gates every delete, so a crash leaves a
+  /// RESTORABLE parked file rather than lost data.
+  trashDelete,
 }
 
 @freezed

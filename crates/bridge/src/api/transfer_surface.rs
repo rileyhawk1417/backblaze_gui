@@ -277,6 +277,69 @@ impl TransferEngineHandle {
             .enqueue_delete_key_permanently(engine_connection_id, bucket_id, key)?)
     }
 
+    /// Recycle-bin delete (T028 slice 3): park the head under `trash/<key>`,
+    /// then delete the original's whole frozen stack — ONE composite job
+    /// (TrashMove). Same capability gate as the perm-delete verb: the
+    /// recycle bin IS version management (the parked copy survives only a
+    /// few days and the original's history goes at entry — the delete
+    /// confirm must say so).
+    pub fn enqueue_delete_to_trash(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        key: String,
+    ) -> Result<u64, BridgeError> {
+        if !get_app_capabilities().version_management {
+            return Err(BridgeError::Local {
+                message: "recycle bin is disabled in this build \
+                          (version_management capability is off)"
+                    .to_owned(),
+            });
+        }
+        Ok(self
+            .inner
+            .enqueue_delete_to_trash(engine_connection_id, bucket_id, key)?)
+    }
+
+    /// Recycle-bin restore: a PURE server-side copy of the pinned trash
+    /// version back under its original name (the trash copy stays for its
+    /// timer — restoring never deletes). Copy-family verb, no extra gate:
+    /// it adds a version and destroys nothing.
+    pub fn enqueue_restore_from_trash(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        trash_key: String,
+        trash_file_id: String,
+    ) -> Result<u64, BridgeError> {
+        Ok(self.inner.enqueue_restore_from_trash(
+            engine_connection_id,
+            bucket_id,
+            trash_key,
+            trash_file_id,
+        )?)
+    }
+
+    /// Recycle-bin empty: one perm-delete job PER trashed key. The listing
+    /// walk refuses truncated loud (a half-seen trash never silently
+    /// empties); same capability gate as the delete verb.
+    pub fn enqueue_empty_trash(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+    ) -> Result<Vec<u64>, BridgeError> {
+        if !get_app_capabilities().version_management {
+            return Err(BridgeError::Local {
+                message: "recycle bin is disabled in this build \
+                          (version_management capability is off)"
+                    .to_owned(),
+            });
+        }
+        Ok(self
+            .inner
+            .enqueue_empty_trash(engine_connection_id, bucket_id)?)
+    }
+
     pub fn pause_job(&self, job_id: u64) -> Result<bool, BridgeError> {
         Ok(self.inner.pause(job_id))
     }
@@ -549,6 +612,11 @@ pub enum JobKindDto {
     /// per frozen plan target (versions + hide markers), resumed from the
     /// absorb shell after a crash. Irreversible once each target lands.
     PermDelete,
+    /// Recycle-bin delete (T028): park the head content under `trash/<key>`
+    /// FIRST (the copy leg), then delete the original's stack inside the
+    /// same job — the trash copy gates every delete, so a crash leaves a
+    /// RESTORABLE parked file rather than lost data.
+    TrashDelete,
 }
 
 impl From<JobKind> for JobKindDto {
@@ -559,6 +627,7 @@ impl From<JobKind> for JobKindDto {
             JobKind::Copy => JobKindDto::Copy,
             JobKind::Move => JobKindDto::Move,
             JobKind::PermDelete => JobKindDto::PermDelete,
+            JobKind::TrashMove => JobKindDto::TrashDelete,
         }
     }
 }
@@ -770,6 +839,13 @@ mod tests {
         assert_eq!(dto.bytes_total, 123_456_789);
         assert_eq!(dto.bytes_done, 42);
         assert_eq!(dto.attempts, 1);
+    }
+
+    #[test]
+    fn trash_kind_maps_to_trash_delete_dto() {
+        let mut s = snap();
+        s.kind = JobKind::TrashMove;
+        assert_eq!(JobSnapshotDto::from(s).kind, JobKindDto::TrashDelete);
     }
 
     #[test]
