@@ -93,3 +93,20 @@ Landed in `crates/app-core/src/browse.rs` + `db` helpers; the seams are offline-
   so the app can avoid re-downloading unchanged content that already sits on disk. The
   dedupe UX (skip vs ask vs always) is undecided — design pass required before the
   download verb ships.
+
+### SLICE 2 LANDED (2026-12-08 night, mocked) — 5053293/5b99467
+
+Implementation:
+
+- `storage_page.dart`: client-side page slicing - `kBrowsePageSize = 200`, `_PageBar` (first/prev/next/last IconButtons + `Files page N of M - a-b of T` with comma grouping via `_comma`), `_page`/`_pagePrefix` fields; prefix change resets `_page = 0`; empty/zero-page listings clamp to page 0 (`pages > 0 ? pages - 1 : 0` - the skip(-200) guard).
+- Folders pinned to page 1 (`if (_page == 0)`): drill-down rows are navigation, not entries to page through.
+- Row law: ONE line - name (Expanded, ellipsis) + size chip (secondaryContainer, radius 10) + date (bodySmall, outline color). Subtitle is gone.
+- Page bar mounts only when `pages > 1`.
+
+Tests (74 green, analyze clean; mocked - never pings server):
+
+- 2,500-file folder: bar `Files page 1 of 13 - 1-200 of 2,500`; page-2 boundary exact (f00199 behind, f00200 leading); last page claims 2,401-2,500; ListView lazy mounting keeps RAM flat (rows on screen, not in the dataset).
+- Prefix move resets counter to page 1.
+- Single-line law: subtitle null, size chip + timestamp on the row line.
+
+Laws banked: pagination counter resets on prefix change; empty listings clamp to page 0 (skip(-200) RangeError); ListView lazy-mounts - row-count asserts on built widgets are meaningless, assert page-bar text + mount boundaries.

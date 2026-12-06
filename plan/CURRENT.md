@@ -1,12 +1,11 @@
 # CURRENT — working board
 
-**Target:** night of 2026-12-07→08 — **T017 UI FULL SLICE LANDED (83a6d7c/bf38894, suite 71 green,
-  analyze clean)**. Build order resumes: T014 browse pagination UI (s2, mocked entries-scale) ->
-  T015 completion (history chips, drag-drop, reorder-law tests) -> T028 slices 1-3 (no design
-  needed) -> download skeleton (BLOCKED on dedupe-ledger design — stays deferred unless user
-  answers tonight).**LEG W FINDING (parked for morning):** phase0 kill+ledger PASS, but phase1
-  registry repair returned 1/5 children (copy_live.rs:432 assert) — live batch-registry repair
-  law violation under T016 slice 3; parked there.
+**Target:** night of 2026-12-07→08 — **T017 UI FULL SLICE LANDED (83a6d7c/bf38894) + T014 s2
+  LANDED (5053293/5b99467, suite 74 green, analyze clean)**. Build order resumes: T015 completion
+  (history chips, drag-drop, reorder-law tests) -> T028 slices 1-3 (no design needed) -> download
+  skeleton (stays deferred). **LEG W FINDING (parked for morning):** phase0 kill+ledger PASS, but
+  phase1 registry repair returned 1/5 children (copy_live.rs:432 assert) — live batch-registry
+  repair law violation under T016 slice 3; fix shape in T016 task file.
 **Window:** night of 2026-12-07 (user asleep ~00:50, "B tier is prime for nighttime which is now"): tier B
   live legs GO (scratch buckets, passphrase = hard stop). Dedupe UX ANSWERED: settings gate —
   Ask (default) / Skip identical / Always save-as-new + per-download override; never a baked-in
