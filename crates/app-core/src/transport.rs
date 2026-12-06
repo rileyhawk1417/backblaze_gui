@@ -249,6 +249,36 @@ impl TransferOpExecutor for TransportExecutor {
                         bytes: info.content_length,
                     })
                 }
+                TransferOp::CopyPart {
+                    connection_id,
+                    source_file_id,
+                    large_file_id,
+                    part_number,
+                    source_offset,
+                    source_len,
+                } => {
+                    let session = executor.session(connection_id)?;
+                    // Server-side part copy — no bytes flow, no digest is
+                    // prepared (the "verify when comparable, never invent"
+                    // law: the engine never held these bytes to verify
+                    // against). The receipt is the same shape as an
+                    // uploaded part's.
+                    let part = session
+                        .copy_part(
+                            &source_file_id,
+                            &large_file_id,
+                            part_number,
+                            source_offset,
+                            source_len,
+                        )
+                        .await
+                        .map_err(ConnectionError::from)?;
+                    Ok(OpReceipt::PartUploaded {
+                        part_number: part.part_number,
+                        sha1: part.content_sha1,
+                        bytes: part.content_length,
+                    })
+                }
                 TransferOp::DeleteFile {
                     connection_id,
                     file_id,

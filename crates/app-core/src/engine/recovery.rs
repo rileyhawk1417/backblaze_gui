@@ -143,7 +143,12 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
             .large
             .as_ref()
             .and_then(|l| l.file_id.clone())
-            .filter(|_| matches!(payload.spec, PersistedSpec::UploadLarge { .. }))?;
+            .filter(|_| {
+                matches!(
+                    payload.spec,
+                    PersistedSpec::UploadLarge { .. } | PersistedSpec::CopyLarge { .. }
+                )
+            })?;
         Some((ledger.record.bucket_id.clone(), job_id, file_id))
     };
     let interrupt = |reason: String,
@@ -207,8 +212,12 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
     // A resumed multipart continues AT the next part; progress rebuilds from
     // the shell. One-shot jobs stay task-less re-runs (claim recycles bytes).
     let large = match (&payload.spec, &payload.large) {
-        (PersistedSpec::UploadLarge { .. }, Some(persisted)) => Some(persisted.to_progress()),
-        (PersistedSpec::UploadLarge { .. }, None) => Some(LargeJobProgress::default()),
+        (PersistedSpec::UploadLarge { .. } | PersistedSpec::CopyLarge { .. }, Some(persisted)) => {
+            Some(persisted.to_progress())
+        }
+        (PersistedSpec::UploadLarge { .. } | PersistedSpec::CopyLarge { .. }, None) => {
+            Some(LargeJobProgress::default())
+        }
         _ => None,
     };
     // A resumed perm-delete continues AT the first non-absorbed target —
@@ -227,7 +236,25 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
     // Recovered copy/move jobs restart at the copy leg — the re-copy
     // accumulates one extra version (the benign direction per the D5
     // accumulation law); source delete is re-derived.
-    let copy_move = matches!(spec, JobSpec::CopyMove { .. }).then(CopyMoveProgress::default);
+    //
+    // CopyLarge is the exception that proves the family split: its multipart
+    // COPY state rides the same shell as uploads (resume at the first
+    // non-absorbed slice — a re-START would re-copy every completed part),
+    // and the post-finish delete flag rides `copy_large` when persisted.
+    let copy_move = if matches!(spec, JobSpec::CopyMove { .. }) {
+        Some(CopyMoveProgress::default())
+    } else if let JobSpec::CopyLarge { .. } = spec {
+        Some(CopyMoveProgress {
+            copied: false,
+            deleted: payload
+                .copy_large
+                .as_ref()
+                .map(|c| c.deleted)
+                .unwrap_or(false),
+        })
+    } else {
+        None
+    };
     {
         let mut jobs = handle.inner.jobs.lock().expect("engine: jobs lock");
         jobs.insert(
@@ -380,6 +407,7 @@ fn ledger_matches_shell(kind: &str, payload: &CheckpointPayload) -> bool {
         PersistedSpec::UploadLarge { .. } => "upload_large",
         PersistedSpec::Download { .. } => "download",
         PersistedSpec::CopyMove { .. } => "copy_move",
+        PersistedSpec::CopyLarge { .. } => "copy_large",
         PersistedSpec::DeleteVersions { .. } => "perm_delete",
     };
     if kind != shell_kind {
@@ -394,6 +422,7 @@ fn ledger_matches_shell(kind: &str, payload: &CheckpointPayload) -> bool {
             shell_kind
         ),
         (true, _, "upload_large")
+            | (true, _, "copy_large")
             | (_, true, "perm_delete")
             | (false, _, "upload")
             | (false, _, "download")
@@ -402,7 +431,13 @@ fn ledger_matches_shell(kind: &str, payload: &CheckpointPayload) -> bool {
 }
 
 fn multipart_bytes_done(spec: &JobSpec, large: Option<&LargeJobProgress>) -> u64 {
-    let (JobSpec::UploadLarge { plan, .. }, Some(large)) = (spec, large) else {
+    let (Some(plan), Some(large)) = (
+        match spec {
+            JobSpec::UploadLarge { plan, .. } | JobSpec::CopyLarge { plan, .. } => Some(plan),
+            _ => None,
+        },
+        large,
+    ) else {
         return 0;
     };
     plan.iter()
@@ -413,9 +448,10 @@ fn multipart_bytes_done(spec: &JobSpec, large: Option<&LargeJobProgress>) -> u64
 
 fn multipart_bytes_total(payload: &CheckpointPayload) -> u64 {
     match (&payload.spec, &payload.large) {
-        (PersistedSpec::UploadLarge { plan, .. }, Some(_)) => {
-            into_parts(plan).iter().map(|p| p.len).sum()
-        }
+        (
+            PersistedSpec::UploadLarge { plan, .. } | PersistedSpec::CopyLarge { plan, .. },
+            Some(_),
+        ) => into_parts(plan).iter().map(|p| p.len).sum(),
         // Perm-delete: the frozen plan's byte budget (markers contribute 0).
         (PersistedSpec::DeleteVersions { targets, .. }, _) => targets.iter().map(|t| t.bytes).sum(),
         (
@@ -424,7 +460,7 @@ fn multipart_bytes_total(payload: &CheckpointPayload) -> u64 {
             | PersistedSpec::CopyMove { .. },
             _,
         ) => 0,
-        (PersistedSpec::UploadLarge { .. }, None) => 0,
+        (PersistedSpec::UploadLarge { .. } | PersistedSpec::CopyLarge { .. }, None) => 0,
     }
 }
 

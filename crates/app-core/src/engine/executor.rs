@@ -75,6 +75,22 @@ pub enum TransferOp {
         source_file_id: String,
         dest_file_name: String,
     },
+    /// `b2_copy_part` (v4, T016 slice 2) — server-side copy of ONE source
+    /// range into one part of a STARTED large file. No bytes cross the
+    /// engine: the range is sent as the inclusive `bytes=<start>-<end>`
+    /// wire form, and the receipt is the same shape as an uploaded part's
+    /// (server echo — the engine verifies order/duplicates, never digests).
+    CopyPart {
+        connection_id: ConnectionId,
+        /// The source VERSION's file id.
+        source_file_id: String,
+        /// The destination large file (from `b2_start_large_file`).
+        large_file_id: String,
+        part_number: u32,
+        /// Half-open carve of the source: `[offset, offset + len)`.
+        source_offset: u64,
+        source_len: u64,
+    },
     /// `b2_delete_file_version` — remove ONE version (the move's second
     /// leg after the copy landed; the copy receipt, not cache hope, gates
     /// the delete).

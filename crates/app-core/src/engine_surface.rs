@@ -634,22 +634,86 @@ impl TransferEngine {
         dest_file_name: String,
         delete_source: bool,
     ) -> Result<JobId, EngineFacadeError> {
-        if self.connections.session(connection_id).is_none() {
-            return Err(EngineFacadeError::UnknownConnection { connection_id });
-        }
+        let session = self
+            .connections
+            .session(connection_id)
+            .ok_or(EngineFacadeError::UnknownConnection { connection_id })?;
         // Cache-listed truth for verification + display (secret = digest law):
         let listed = Self::cached_row_for(&bucket_id, &source_file_name)?;
-        let spec = JobSpec::CopyMove {
+        // Auth snapshot is a local lock read — no wire call, no block_on.
+        let storage = runtime().block_on(session.storage_api());
+        let spec = Self::copy_spec_from_row(
             connection_id,
-            bucket_id,
+            &bucket_id,
             source_file_id,
-            source_file_name,
             dest_file_name,
             delete_source,
-            expected_sha1: Some(listed.content_sha1.clone()),
-            expected_bytes: Some(listed.content_length),
-        };
+            &listed,
+            &storage,
+            None,
+        )?;
         Ok(self.inner.enqueue(spec))
+    }
+
+    /// The copy/move primitive routed by the row's CACHED length: ≤ 5 GB
+    /// rides ONE `b2_copy_file` call (`CopyMove`, slice 1); anything above
+    /// the server's single-call copy ceiling rides the sliced multi-part
+    /// copy (`CopyLarge`, slice 2): a started destination large file filled
+    /// by `b2_copy_part` range calls, every slice ≤ the ceiling by
+    /// construction (the recommended part size is clamped to the ceiling
+    /// before planning — that clamp also makes `TooSmall` impossible for
+    /// any > ceiling file, since a > ceiling source is then strictly above
+    /// the effective recommendation).
+    #[allow(clippy::too_many_arguments)] // one row → both copy kinds; each arg is load-bearing
+    fn copy_spec_from_row(
+        connection_id: ConnectionId,
+        bucket_id: &str,
+        source_file_id: String,
+        dest_file_name: String,
+        delete_source: bool,
+        listed: &ObjectCacheRow,
+        storage: &StorageApi,
+        source_file_name_override: Option<String>,
+    ) -> Result<JobSpec, EngineFacadeError> {
+        if listed.content_length <= versions::MAX_COPY_FILE_BYTES {
+            Ok(JobSpec::CopyMove {
+                connection_id,
+                bucket_id: bucket_id.to_owned(),
+                source_file_id,
+                source_file_name: source_file_name_override
+                    .unwrap_or_else(|| listed.original_key.clone()),
+                dest_file_name,
+                delete_source,
+                expected_sha1: Some(listed.content_sha1.clone()),
+                expected_bytes: Some(listed.content_length),
+            })
+        } else {
+            let rec = storage
+                .recommended_part_size
+                .min(versions::MAX_COPY_FILE_BYTES);
+            let plan = Self::plan_for(
+                listed.content_length,
+                rec,
+                storage.absolute_minimum_part_size,
+            )?;
+            Ok(JobSpec::CopyLarge {
+                connection_id,
+                bucket_id: bucket_id.to_owned(),
+                source_file_id,
+                // The move's delete leg and history rows name the source
+                // by its wire key; cached rows agree (freshness gate), but
+                // a live-walk caller may pin a different spelling.
+                source_file_name: source_file_name_override
+                    .unwrap_or_else(|| listed.original_key.clone()),
+                dest_file_name,
+                // Part copies inherit the destination's declared type —
+                // the dest large file keeps the source's own.
+                content_type: listed.content_type.clone(),
+                delete_source,
+                plan: plan.into(),
+                expected_bytes: listed.content_length,
+            })
+        }
     }
 
     /// Live versions walk over the engine-owned registry session (T017
@@ -815,13 +879,15 @@ impl TransferEngine {
         Ok(self.inner.enqueue(spec))
     }
 
-    /// Server-side folder move (T016): one CopyMove (copy+delete) child per
+    /// Server-side folder move (T016): one copy (copy+delete) child per
     /// cached row under `key_prefix`, each renamed under the new prefix —
     /// the same mirror_path discipline as directory downloads, but every
-    /// rename is server-side. Ids come from the freshness-scoped walk
-    /// (T014); a partially failed move is structural (T015 law): the batch
-    /// reports honestly and `retry_batch_failed` requeues only the failed
-    /// children.
+    /// rename is server-side. Children route by cached length: a ≤ 5 GB
+    /// row rides one `b2_copy_file` call; a larger row slices into a
+    /// `b2_copy_part` flow (still a move — the delete leg rides the
+    /// finish). Ids come from the freshness-scoped walk (T014); a partially
+    /// failed move is structural (T015 law): the batch reports honestly and
+    /// `retry_batch_failed` requeues only the failed children.
     pub fn enqueue_move_directory(
         &self,
         connection_id: ConnectionId,
@@ -845,6 +911,14 @@ impl TransferEngine {
                 ),
             });
         }
+        // ONE auth snapshot for the whole fan-out (T015 directory law):
+        // every child plans against the same storage recommendation, and
+        // oversized children slice against one consistent part size.
+        let session = self
+            .connections
+            .session(connection_id)
+            .expect("walk/rows call already verified the session");
+        let storage = runtime().block_on(session.storage_api());
         let children = rows
             .iter()
             .map(|row| {
@@ -852,18 +926,21 @@ impl TransferEngine {
                     .original_key
                     .strip_prefix(key_prefix)
                     .unwrap_or(&row.original_key);
-                self.inner.enqueue(JobSpec::CopyMove {
+                let spec = Self::copy_spec_from_row(
                     connection_id,
-                    bucket_id: bucket_id.clone(),
-                    source_file_id: row.file_id.clone(),
-                    source_file_name: row.original_key.clone(),
-                    dest_file_name: format!("{new_prefix}{rel}"),
-                    delete_source: true,
-                    expected_sha1: Some(row.content_sha1.clone()),
-                    expected_bytes: Some(row.content_length),
-                })
+                    &bucket_id,
+                    row.file_id.clone(),
+                    format!("{new_prefix}{rel}"),
+                    // An oversized child slices server-side (CopyLarge);
+                    // it is still a MOVE: the delete leg rides the finish.
+                    true,
+                    row,
+                    &storage,
+                    None,
+                )?;
+                Ok(self.inner.enqueue(spec))
             })
-            .collect();
+            .collect::<Result<Vec<_>, EngineFacadeError>>()?;
         Ok(self.register_batch(
             BatchKind::DirectoryMove,
             format!("{}: {} → {}", bucket_id, key_prefix, new_prefix),
@@ -1456,5 +1533,316 @@ mod tests {
             .expect("fresh listing must accept copy");
         let snap = engine.snapshot(job).expect("job exists after enqueue");
         assert_eq!(snap.kind, crate::engine::JobKind::Copy);
+    }
+
+    // --- T016 slice 2 routing pins: the ceiling math that picks ONE-CALL
+    // CopyMove vs SLICED CopyLarge, offline (copy_spec_from_row never wires).
+
+    fn routing_row(len: u64) -> crate::db::ObjectCacheRow {
+        crate::db::ObjectCacheRow {
+            original_key: "orig/huge.bin".into(),
+            file_id: "4_origrow".into(),
+            content_length: len,
+            content_sha1: "sha1_routing".into(),
+            content_type: "application/pdf".into(),
+            upload_timestamp: 1,
+        }
+    }
+
+    fn routing_storage(recommended: u64) -> b2_client::types::auth::StorageApi {
+        let mut auth = auth_shell();
+        auth.api_info.storage_api.recommended_part_size = recommended;
+        auth.api_info.storage_api.absolute_minimum_part_size =
+            recommended.min(u32::MAX as u64) as u32;
+        auth.api_info.storage_api
+    }
+
+    #[test]
+    fn copy_routing_keeps_one_call_at_and_below_the_ceiling() {
+        // 300 B → one-call copy with exact expectations.
+        let spec = TransferEngine::copy_spec_from_row(
+            7,
+            "4_zbucket",
+            "src-name.txt".to_string(),
+            "dst-name.txt".to_string(),
+            true,
+            &routing_row(300),
+            &routing_storage(100),
+            None,
+        )
+        .expect("a tiny source routes");
+        assert!(matches!(
+            spec,
+            crate::engine::JobSpec::CopyMove {
+                expected_sha1: Some(sha),
+                expected_bytes: Some(300),
+                delete_source: true,
+                ..
+            } if sha == "sha1_routing"
+        ));
+
+        // EXACTLY at the 5 GB DECIMAL ceiling the one-call path still rides
+        // (the ceiling is inclusive — 4 GB+1 would not be, but 5 GB exactly is).
+        let at = TransferEngine::copy_spec_from_row(
+            7,
+            "4_zbucket",
+            "src-name.txt".to_string(),
+            "dst-name.txt".to_string(),
+            false,
+            &routing_row(crate::versions::MAX_COPY_FILE_BYTES),
+            &routing_storage(100),
+            None,
+        )
+        .expect("the ceiling source routes");
+        assert!(
+            matches!(at, crate::engine::JobSpec::CopyMove { .. }),
+            "exactly-at-ceiling rides the one-call path"
+        );
+    }
+
+    #[test]
+    fn copy_routing_slices_one_byte_past_the_ceiling() {
+        let over = crate::versions::MAX_COPY_FILE_BYTES + 1;
+        let spec = TransferEngine::copy_spec_from_row(
+            7,
+            "4_zbucket",
+            "src-name.txt".to_string(),
+            "dst-name.txt".to_string(),
+            true,
+            &routing_row(over),
+            &routing_storage(100_000_000), // 100 MB recommended
+            None,
+        )
+        .expect("an over-ceiling source routes sliced");
+        match spec {
+            crate::engine::JobSpec::CopyLarge {
+                plan,
+                delete_source,
+                expected_bytes,
+                source_file_name,
+                dest_file_name,
+                ..
+            } => {
+                assert!(delete_source, "the move flag rides the sliced kind");
+                assert_eq!(expected_bytes, over);
+                assert_eq!(
+                    source_file_name, "orig/huge.bin",
+                    "no override → the row's own ORIGINAL key names the source"
+                );
+                assert_eq!(dest_file_name, "dst-name.txt");
+                // Every slice ≤ the 5 GB copy ceiling, total == the source len,
+                // and the recommended size drives the slice count.
+                let total: u64 = plan.iter().map(|s| s.len).sum();
+                assert_eq!(total, over, "slices tile the source exactly");
+                assert!(
+                    plan.iter()
+                        .all(|s| s.len <= crate::versions::MAX_COPY_FILE_BYTES),
+                    "no slice exceeds the copy ceiling"
+                );
+                assert_eq!(plan.len(), 51, "⌈5 GB+1 / 100 MB⌉ = 51 slices");
+                assert_eq!(plan[0].number, 1);
+                assert_eq!(plan[50].offset, over - 1);
+                assert_eq!(plan[50].len, 1, "the last slice carries the straggler byte");
+            }
+            other => panic!("expected a sliced CopyLarge spec, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn copy_routing_clamps_an_oversized_recommended_size() {
+        // rec 8 GB > the 5 GB copy ceiling: the CLAMP makes every slice ≤
+        // ceiling (a single 6 GB slice would breach b2_copy_part's ceiling —
+        // the doc-verified part-number cap is 10000, NOT part bytes).
+        let spec = TransferEngine::copy_spec_from_row(
+            7,
+            "4_zbucket",
+            "src-name.txt".to_string(),
+            "dst-name.txt".to_string(),
+            false,
+            &routing_row(6_000_000_000),
+            &routing_storage(8_000_000_000),
+            None,
+        )
+        .expect("a clamped recommended still plans");
+        match spec {
+            crate::engine::JobSpec::CopyLarge { plan, .. } => {
+                assert_eq!(plan.len(), 2, "6 GB @ 5 GB slices = 2");
+                assert_eq!(plan[0].len, crate::versions::MAX_COPY_FILE_BYTES);
+                assert_eq!(plan[1].len, 1_000_000_000);
+            }
+            other => panic!("expected a sliced CopyLarge spec, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn copy_routing_refuses_a_sub_minimum_recommended_size() {
+        // rec 4 B < min 5 B: planning is IMPOSSIBLE no matter the ceiling —
+        // enqueue refuses loud (Plan error) instead of inventing a slice size.
+        let err = TransferEngine::copy_spec_from_row(
+            7,
+            "4_zbucket",
+            "src-name.txt".to_string(),
+            "dst-name.txt".to_string(),
+            false,
+            &routing_row(crate::versions::MAX_COPY_FILE_BYTES + 1),
+            &routing_storage(4),
+            None,
+        );
+        assert!(
+            matches!(err, Err(EngineFacadeError::Plan { .. })),
+            "a sub-minimum recommended size refuses loud: {err:?}"
+        );
+    }
+
+    #[test]
+    fn move_routing_flags_ride_both_kinds() {
+        // A small row with move=true stays CopyMove-kind MOVE (delete rides).
+        let small_move = TransferEngine::copy_spec_from_row(
+            7,
+            "4_zbucket",
+            "src-name.txt".to_string(),
+            "dst-name.txt".to_string(),
+            true,
+            &routing_row(9),
+            &routing_storage(100),
+            None,
+        )
+        .expect("a tiny move routes");
+        assert!(matches!(
+            small_move,
+            crate::engine::JobSpec::CopyMove { .. }
+        ));
+        assert_eq!(
+            crate::engine::JobSpec::kind(&small_move),
+            crate::engine::JobKind::Move
+        );
+        // An over-ceiling row with move=true routes CopyLarge-kind MOVE.
+        let large_move = TransferEngine::copy_spec_from_row(
+            7,
+            "4_zbucket",
+            "src-name.txt".to_string(),
+            "dst-name.txt".to_string(),
+            true,
+            &routing_row(crate::versions::MAX_COPY_FILE_BYTES + 1),
+            &routing_storage(100_000_000),
+            None,
+        )
+        .expect("a big move routes sliced");
+        assert_eq!(
+            crate::engine::JobSpec::kind(&large_move),
+            crate::engine::JobKind::Move
+        );
+    }
+
+    // ---- T016 slice 2: directory-move fan-out over mixed child sizes. The
+    // ONE auth snapshot feeds every child's copy_spec_from_row; an oversized
+    // child routes via the CopyLarge branch (and fails loud when its plan is
+    // impossible) while small children keep the one-call branch.
+
+    fn seed_row_with_len(bucket: &str, key: &str, len: u64) {
+        shared_db()
+            .with_sql(|db| {
+                db.upsert_bucket(&crate::db::BucketCacheRow {
+                    bucket_id: bucket.to_owned(),
+                    bucket_name: format!("{bucket}-name"),
+                    bucket_type: "allPrivate".to_owned(),
+                    revision: 1,
+                })?;
+                db.upsert_object(
+                    bucket,
+                    &crate::db::ObjectCacheRow {
+                        original_key: key.to_owned(),
+                        file_id: format!("4_{bucket}_row"),
+                        content_length: len,
+                        content_sha1: "deadbeef".to_owned(),
+                        content_type: "application/octet-stream".to_owned(),
+                        upload_timestamp: 0,
+                    },
+                )?;
+                Ok(())
+            })
+            .expect("seed cached row with length");
+    }
+
+    fn session_with_part_sizes(recommended: u64, minimum: u32) -> Arc<B2Session> {
+        let mut auth = auth_shell();
+        auth.api_info.storage_api.recommended_part_size = recommended;
+        auth.api_info.storage_api.absolute_minimum_part_size = minimum;
+        Arc::new(B2Session::from_auth("test-key", "test-app-key", auth))
+    }
+
+    #[test]
+    fn directory_move_fans_out_small_children_one_call_and_oversized_sliced() {
+        let small_engine = Arc::new(TransferEngine::spawn(
+            RetryPolicy {
+                max_attempts: 1,
+                ..RetryPolicy::default()
+            },
+            BudgetConfig::default(),
+            64,
+        ));
+        let oversized = crate::versions::MAX_COPY_FILE_BYTES + 7;
+        seed_row_with_len("4_zz_t016s2_dir_small", "docs/a.txt", 150);
+        seed_row_with_len("4_zz_t016s2_dir_big", "docs/huge.bin", oversized);
+        let conn = small_engine.attach_session(session_with_part_sizes(100_000_000, 5_000_000));
+        let children = small_engine
+            .enqueue_move_directory(conn, "4_zz_t016s2_dir_small".into(), "docs/", "docs2/")
+            .and_then(|small_batch| {
+                small_engine
+                    .enqueue_move_directory(conn, "4_zz_t016s2_dir_big".into(), "docs/", "docs2/")
+                    .map(|big_batch| (small_batch, big_batch))
+            })
+            .expect("both folder moves enqueue");
+        let (small_batch, big_batch) = children;
+        let small_snapshots = small_engine
+            .batch_children(small_batch)
+            .into_iter()
+            .map(|id| small_engine.snapshot(id).expect("child snapshot"))
+            .collect::<Vec<_>>();
+        assert_eq!(small_snapshots.len(), 1);
+        assert_eq!(small_snapshots[0].kind, crate::engine::JobKind::Move);
+        assert_eq!(small_snapshots[0].bytes_total, 150, "one-call child");
+
+        let big_snapshots = small_engine
+            .batch_children(big_batch)
+            .into_iter()
+            .map(|id| small_engine.snapshot(id).expect("child snapshot"))
+            .collect::<Vec<_>>();
+        assert_eq!(big_snapshots.len(), 1);
+        assert_eq!(
+            big_snapshots[0].kind,
+            crate::engine::JobKind::Move,
+            "an oversized child is STILL a move: the delete rides the finish"
+        );
+        assert_eq!(
+            big_snapshots[0].bytes_total, oversized,
+            "the sliced child carries the exact source size"
+        );
+    }
+
+    #[test]
+    fn directory_move_fails_loud_when_an_oversized_child_cannot_plan() {
+        let engine = Arc::new(TransferEngine::spawn(
+            RetryPolicy {
+                max_attempts: 1,
+                ..RetryPolicy::default()
+            },
+            BudgetConfig::default(),
+            64,
+        ));
+        // rec 4 B < min 5 B: the SMALL child routes one-call (no planner), but
+        // the oversized child hits the CopyLarge branch — whose planner refuses
+        // loud. The WHOLE fan-out fails (collect law: no half-batch landings).
+        seed_row_with_len("4_zz_t016s2_dir_noplan_small", "docs/a.txt", 150);
+        seed_row_with_len(
+            "4_zz_t016s2_dir_noplan_big",
+            "docs/huge.bin",
+            crate::versions::MAX_COPY_FILE_BYTES + 1,
+        );
+        let conn = engine.attach_session(session_with_part_sizes(4, 5));
+        let err = engine
+            .enqueue_move_directory(conn, "4_zz_t016s2_dir_noplan_big".into(), "docs/", "docs2/")
+            .expect_err("the oversized child's plan must refuse");
+        assert!(matches!(err, EngineFacadeError::Plan { .. }), "{err:?}");
     }
 }

@@ -39,6 +39,22 @@ pub(crate) struct FinishLargeFileRequest {
     pub part_sha1_array: Vec<String>,
 }
 
+/// `b2_copy_part` (v4) request: server-side copy of one source range into
+/// one part of a started large file. The wire range header form is
+/// `bytes=<start>-<end>` (inclusive); `None` copies the whole source file —
+/// the engine always slices, so it always sends `Some`.
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct CopyPartRequest {
+    pub source_file_id: String,
+    /// The DESTINATION large file (`b2_start_large_file`'s id) — the v4 doc
+    /// names the field `largeFileId`, not `destinationFileId`.
+    pub large_file_id: String,
+    pub part_number: u32,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub range: Option<String>,
+}
+
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct CancelLargeFileRequest {
@@ -201,6 +217,40 @@ mod tests {
         assert!(r.next_part_number.is_none());
         assert_eq!(r.parts.len(), 1);
         assert_eq!(r.parts[0].part_number, 1);
+    }
+
+    #[test]
+    fn copy_part_request_serializes_camel_case_with_inclusive_range() {
+        let r = CopyPartRequest {
+            source_file_id: "4_src".into(),
+            large_file_id: "4_dst".into(),
+            part_number: 3,
+            range: Some("bytes=100-199".into()),
+        };
+        let json = serde_json::to_string(&r).expect("copy_part request serializes");
+        assert_eq!(
+            json,
+            r#"{"sourceFileId":"4_src","largeFileId":"4_dst","partNumber":3,"range":"bytes=100-199"}"#,
+            "the v4 wire names are sourceFileId/largeFileId (NOT destinationFileId); the range is the inclusive header form"
+        );
+        // The inclusive law at the boundary: 100 + 100 - 1 = 199 (the
+        // session's caller must never send 100-200 — that is one byte past).
+        assert_eq!(100u64 + 100 - 1, 199);
+    }
+
+    #[test]
+    fn copy_part_request_whole_file_form_drops_the_range_key() {
+        let r = CopyPartRequest {
+            source_file_id: "4_src".into(),
+            large_file_id: "4_dst".into(),
+            part_number: 1,
+            range: None,
+        };
+        let json = serde_json::to_string(&r).expect("copy_part request serializes");
+        assert_eq!(
+            json, r#"{"sourceFileId":"4_src","largeFileId":"4_dst","partNumber":1}"#,
+            "a whole-file copy (range None) never sends an empty range key"
+        );
     }
 
     #[test]

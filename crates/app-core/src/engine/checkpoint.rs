@@ -299,6 +299,22 @@ pub enum PersistedSpec {
         expected_sha1: Option<String>,
         expected_bytes: Option<u64>,
     },
+    /// Sliced server-side copy (> 5 GB single-call ceiling, T016 slice 2).
+    /// Same family as UploadLarge: the plan rides the shell, multipart
+    /// progress accumulates in `large`, and the resume point is "first
+    /// non-absorbed slice" — restart-at-copy does NOT apply (a re-START
+    /// would re-copy everything already server-side).
+    CopyLarge {
+        connection_id: u64,
+        bucket_id: String,
+        source_file_id: String,
+        source_file_name: String,
+        dest_file_name: String,
+        content_type: String,
+        delete_source: bool,
+        plan: Vec<PersistedPart>,
+        expected_bytes: u64,
+    },
     /// Frozen plan of the permanent-delete job (T017 slice 3): the full
     /// target list rides with the job; the shell only adds progress.
     DeleteVersions {
@@ -322,6 +338,24 @@ pub struct CheckpointPayload {
     /// field per shape — the serde shell stays trivially inspectable).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub delete: Option<PersistedDelete>,
+    /// CopyLarge move-leg flag (`deleted`): whether the source-version
+    /// delete after the finish was absorbed. Persisted because the only
+    /// window where it matters (finish+persist landed, delete absorbed,
+    /// shell persist crashed) would otherwise re-stage a now-gone source —
+    /// re-absorbed as a real failure since the not_found tolerance is
+    /// DeleteVersions-only by law.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub copy_large: Option<PersistedCopyLarge>,
+}
+
+/// The shell copy of CopyLarge's delete-leg flag. The multipart copy
+/// progress itself rides `large` (same shape as uploads — parts + finish);
+/// only the post-finish delete lives here, matching the T017 separation:
+/// per-kind progress stays one field per shape.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersistedCopyLarge {
+    /// Set once the move's source-version delete was absorbed (post-finish).
+    pub deleted: bool,
 }
 
 impl CheckpointPayload {
@@ -397,6 +431,27 @@ impl From<&JobSpec> for PersistedSpec {
                 dest_file_name: dest_file_name.clone(),
                 delete_source: *delete_source,
                 expected_sha1: expected_sha1.clone(),
+                expected_bytes: *expected_bytes,
+            },
+            JobSpec::CopyLarge {
+                connection_id,
+                bucket_id,
+                source_file_id,
+                source_file_name,
+                dest_file_name,
+                content_type,
+                delete_source,
+                plan,
+                expected_bytes,
+            } => Self::CopyLarge {
+                connection_id: *connection_id,
+                bucket_id: bucket_id.clone(),
+                source_file_id: source_file_id.clone(),
+                source_file_name: source_file_name.clone(),
+                dest_file_name: dest_file_name.clone(),
+                content_type: content_type.clone(),
+                delete_source: *delete_source,
+                plan: plan.iter().map(PersistedPart::from).collect(),
                 expected_bytes: *expected_bytes,
             },
             JobSpec::DeleteVersions {
@@ -506,6 +561,37 @@ pub fn spec_from_persisted(persisted: &PersistedSpec) -> Result<JobSpec, String>
             expected_sha1: expected_sha1.clone(),
             expected_bytes: *expected_bytes,
         }),
+        PersistedSpec::CopyLarge {
+            connection_id,
+            bucket_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+            content_type,
+            delete_source,
+            plan,
+            expected_bytes,
+        } => {
+            let plan: Vec<PartSlice> = plan
+                .iter()
+                .map(|p| PartSlice {
+                    number: p.number,
+                    offset: p.offset,
+                    len: p.len,
+                })
+                .collect();
+            Ok(JobSpec::CopyLarge {
+                connection_id: *connection_id,
+                bucket_id: bucket_id.clone(),
+                source_file_id: source_file_id.clone(),
+                source_file_name: source_file_name.clone(),
+                dest_file_name: dest_file_name.clone(),
+                content_type: content_type.clone(),
+                delete_source: *delete_source,
+                plan: plan.into(),
+                expected_bytes: *expected_bytes,
+            })
+        }
         PersistedSpec::Download {
             connection_id,
             bucket_id,
@@ -544,16 +630,23 @@ pub fn spec_from_persisted(persisted: &PersistedSpec) -> Result<JobSpec, String>
 }
 
 /// Build the durable shell payload for a job's current state.
+///
+/// `copy_large_delete_done` carries CopyLarge's move-leg flag — `Some(flag)`
+/// for CopyLarge jobs only (the multipart copy state rides `large`); every
+/// other spec passes `None`. CopyMove's own progress is deliberately NOT
+/// persisted (the restart-at-copy law: a recovered copy/move re-copies).
 pub fn payload_of(
     spec: &JobSpec,
     large: Option<&LargeJobProgress>,
     delete: Option<&DeleteVersionsProgress>,
+    copy_large_delete_done: Option<bool>,
 ) -> CheckpointPayload {
     CheckpointPayload {
         payload_version: CHECKPOINT_PAYLOAD_VERSION,
         spec: PersistedSpec::from(spec),
         large: large.map(PersistedLarge::from_progress),
         delete: delete.map(PersistedDelete::from_progress),
+        copy_large: copy_large_delete_done.map(|deleted| PersistedCopyLarge { deleted }),
     }
 }
 
@@ -564,6 +657,7 @@ pub fn ledger_row_of(job_id: JobId, spec: &JobSpec, large: Option<&LargeJobProgr
         JobSpec::UploadLarge { .. } => "upload_large",
         JobSpec::Download { .. } => "download",
         JobSpec::CopyMove { .. } => "copy_move",
+        JobSpec::CopyLarge { .. } => "copy_large",
         JobSpec::DeleteVersions { .. } => "perm_delete",
     };
     let local_path = match spec {
@@ -577,6 +671,7 @@ pub fn ledger_row_of(job_id: JobId, spec: &JobSpec, large: Option<&LargeJobProgr
             .unwrap_or_default(),
         // Copy/move is server-side — no local path exists to mirror.
         JobSpec::CopyMove { dest_file_name, .. } => dest_file_name.clone(),
+        JobSpec::CopyLarge { dest_file_name, .. } => dest_file_name.clone(),
         // Permanent delete: the key IS the remote key; no local path.
         JobSpec::DeleteVersions { .. } => String::new(),
     };
@@ -588,16 +683,22 @@ pub fn ledger_row_of(job_id: JobId, spec: &JobSpec, large: Option<&LargeJobProgr
         JobSpec::CopyMove { expected_sha1, .. } => {
             expected_sha1.clone().unwrap_or_else(|| "none".to_owned())
         }
+        // Sliced copies carry no verifiable whole-file digest either — the
+        // server echoes "none" for assembled files.
+        JobSpec::CopyLarge { .. } => "none".to_owned(),
         // Perm-delete has no digest — a content-less operation.
         JobSpec::DeleteVersions { .. } => "none".to_owned(),
     };
     let (parts_sent, parts_total) = match large {
-        Some(progress) => (progress.completed.len() as u64, {
+        Some(progress) => (
+            progress.completed.len() as u64,
             match spec {
-                JobSpec::UploadLarge { plan, .. } => plan.len() as u64,
+                JobSpec::UploadLarge { plan, .. } | JobSpec::CopyLarge { plan, .. } => {
+                    plan.len() as u64
+                }
                 _ => 0,
-            }
-        }),
+            },
+        ),
         None => (0, 0),
     };
     JobRecord {
@@ -620,7 +721,8 @@ fn spec_bucket_id(spec: &JobSpec) -> &str {
         | JobSpec::UploadLarge { bucket_id, .. }
         | JobSpec::Download { bucket_id, .. }
         | JobSpec::DeleteVersions { bucket_id, .. }
-        | JobSpec::CopyMove { bucket_id, .. } => bucket_id,
+        | JobSpec::CopyMove { bucket_id, .. }
+        | JobSpec::CopyLarge { bucket_id, .. } => bucket_id,
     }
 }
 
@@ -672,7 +774,7 @@ mod tests {
             completed: vec![(1, "digest1".into())],
             ..Default::default()
         };
-        let payload = payload_of(&multipart_spec("/tmp/large.bin"), Some(&large), None);
+        let payload = payload_of(&multipart_spec("/tmp/large.bin"), Some(&large), None, None);
 
         let json = payload.to_json().expect("payload serializes");
         let back = CheckpointPayload::from_json(&json).expect("payload parses");
@@ -740,7 +842,7 @@ mod tests {
             source: PayloadSource::Memory(std::sync::Arc::new(vec![1, 2, 3])),
             expected_sha1: None,
         };
-        let payload = payload_of(&memory_spec, None, None);
+        let payload = payload_of(&memory_spec, None, None, None);
         let json = payload.to_json().expect("memory spec serializes");
         let back = CheckpointPayload::from_json(&json).expect("memory spec parses");
         assert!(
@@ -770,7 +872,7 @@ mod tests {
             expected_sha1: "sha".into(),
             destination: None,
         };
-        let payload = payload_of(&download, None, None);
+        let payload = payload_of(&download, None, None, None);
         let json = payload.to_json().expect("download spec serializes");
         let back = CheckpointPayload::from_json(&json).expect("download spec parses");
         assert!(
@@ -799,12 +901,15 @@ mod tests {
         let sink = MemoryCheckpoints::new();
         let spec = small_file_spec("/tmp/a.bin");
         let row = ledger_row_of(2, &spec, None);
-        let payload = payload_of(&spec, None, None).to_json().unwrap();
+        let payload = payload_of(&spec, None, None, None).to_json().unwrap();
         sink.save(&row, &payload).unwrap();
         let spec_b = small_file_spec("/tmp/b.bin");
         let row_b = ledger_row_of(1, &spec_b, None);
-        sink.save(&row_b, &payload_of(&spec_b, None, None).to_json().unwrap())
-            .unwrap();
+        sink.save(
+            &row_b,
+            &payload_of(&spec_b, None, None, None).to_json().unwrap(),
+        )
+        .unwrap();
 
         let loaded = sink.load_all().unwrap();
         assert_eq!(loaded.len(), 2);
@@ -832,5 +937,113 @@ mod tests {
         let payload =
             CheckpointPayload::from_json(json).expect("unknown version parses structurally");
         assert_eq!(payload.payload_version, 999);
+    }
+    // --- T016 slice 2: CopyLarge shells round-trip with BOTH the multipart
+    // ledger (file id, part echoes, finish flag) AND the move-leg flag.
+
+    fn copy_large_spec(delete_source: bool) -> JobSpec {
+        JobSpec::CopyLarge {
+            connection_id: 7,
+            bucket_id: "bucket".into(),
+            source_file_id: "4_srcxl".into(),
+            source_file_name: "src/huge.bin".into(),
+            dest_file_name: "dst/huge.bin".into(),
+            content_type: "application/pdf".into(),
+            delete_source,
+            plan: vec![
+                PartSlice {
+                    number: 1,
+                    offset: 0,
+                    len: 100,
+                },
+                PartSlice {
+                    number: 2,
+                    offset: 100,
+                    len: 60,
+                },
+            ]
+            .into(),
+            expected_bytes: 160,
+        }
+    }
+
+    #[test]
+    fn payload_round_trips_sliced_copy_progress_and_move_leg() {
+        let large = LargeJobProgress {
+            file_id: Some("4_zcpdst".into()),
+            completed: vec![(1, "echo1".into()), (2, "echo2".into())],
+            finished: true,
+        };
+        let payload = payload_of(&copy_large_spec(true), Some(&large), None, Some(true));
+
+        let json = payload.to_json().expect("payload serializes");
+        let back = CheckpointPayload::from_json(&json).expect("payload parses");
+        assert_eq!(back, payload, "round trip is exact");
+
+        // The multipart ledger survives (the resume-at-next-part input).
+        let progress = back
+            .large
+            .as_ref()
+            .expect("sliced-copy shell present")
+            .to_progress();
+        assert_eq!(progress.file_id.as_deref(), Some("4_zcpdst"));
+        assert_eq!(
+            progress.completed,
+            vec![(1u32, "echo1".to_owned()), (2u32, "echo2".to_owned())]
+        );
+        assert!(progress.finished);
+
+        // The move-leg flag rides its OWN field (not the CopyMove container).
+        assert_eq!(
+            back.copy_large.as_ref().map(|c| c.deleted),
+            Some(true),
+            "the deleted flag round-trips for a finished move"
+        );
+
+        // The spec maps back EXACTLY: kinds, plan slices, move flag.
+        let spec = spec_from_persisted(&back.spec).expect("CopyLarge spec re-maps");
+        match spec {
+            JobSpec::CopyLarge {
+                source_file_id,
+                dest_file_name,
+                delete_source,
+                expected_bytes,
+                plan,
+                ..
+            } => {
+                assert_eq!(source_file_id, "4_srcxl");
+                assert_eq!(dest_file_name, "dst/huge.bin");
+                assert!(delete_source);
+                assert_eq!(expected_bytes, 160);
+                assert_eq!(plan.len(), 2);
+                assert_eq!((plan[1].offset, plan[1].len), (100, 60));
+            }
+            other => panic!("expected CopyLarge back out, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn ledger_row_maps_the_sliced_copy_kind() {
+        let progress = LargeJobProgress {
+            completed: vec![(1, "e".into())],
+            ..Default::default()
+        };
+        let row = ledger_row_of(9, &copy_large_spec(true), Some(&progress));
+        assert_eq!(row.kind, "copy_large");
+        assert_eq!(
+            row.remote_key, "src/huge.bin",
+            "the ledger is WORKING state: it names the SOURCE (interrupt rows lean on this); settled history rows name the destination"
+        );
+        assert_eq!(row.local_path, "dst/huge.bin");
+        assert_eq!(
+            (row.parts_sent, row.parts_total),
+            (1, 2),
+            "plan total drives parts_total"
+        );
+        assert_eq!(row.total_bytes, 160);
+        assert_eq!(
+            row.expected_sha1, "none",
+            "no whole-file digest exists for copies"
+        );
     }
 }

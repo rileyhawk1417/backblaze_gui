@@ -329,6 +329,28 @@ impl TransferOpExecutor for Fake {
                     *connection_id,
                     format!("copy:{source_file_id}→{dest_file_name}"),
                 ),
+                // Server-side part copy: the slice size is what the finish
+                // total is summed from (mirror the UploadPart bookkeeping,
+                // sized by the op's source range since no payload flows).
+                TransferOp::CopyPart {
+                    connection_id,
+                    part_number,
+                    source_offset,
+                    source_len,
+                    ..
+                } => {
+                    {
+                        let mut parts = shared.part_bytes.lock().expect("fake: part bytes");
+                        match parts.iter_mut().find(|(n, _)| *n == *part_number) {
+                            Some(entry) => entry.1 = *source_len,
+                            None => parts.push((*part_number, *source_len)),
+                        }
+                    }
+                    (
+                        *connection_id,
+                        format!("copypart:{part_number}:{source_offset}+{source_len}"),
+                    )
+                }
                 TransferOp::DeleteFile {
                     connection_id,
                     file_id,
@@ -426,6 +448,19 @@ impl TransferOpExecutor for Fake {
                         bytes: body.len() as u64,
                     })
                 }
+                TransferOp::CopyPart {
+                    part_number,
+                    source_len,
+                    ..
+                } => Ok(OpReceipt::PartUploaded {
+                    part_number: *part_number,
+                    // Server-echo law: a copy_part receipt carries the
+                    // server's own digest for a file the engine never held —
+                    // a synthetic echo (NOT a payload sha1, which does not
+                    // exist for bytes never sent).
+                    sha1: format!("echo{part_number}"),
+                    bytes: *source_len,
+                }),
                 TransferOp::DeleteFile {
                     file_id, file_name, ..
                 } => {
@@ -3194,5 +3229,569 @@ async fn reconcile_sweeps_the_interrupted_rows_wire_state() {
             .collect::<Vec<_>>(),
         vec![(id, "failed".to_owned())],
         "the interrupt's own loud settle predates the sweep"
+    );
+}
+
+// ---------------------------------------------------------------------
+// T016 slice 2: server-side SLICED copies/moves (b2_copy_part). No bytes
+// cross the engine: a started destination large file is filled by range
+// copies, one receipt per part, then finished — and a move's delete leg
+// runs LAST (after the finish). Progress rides the multipart ledger.
+// ---------------------------------------------------------------------
+
+/// A `CopyLarge` spec over `slices` (offset,len) pairs of a synthetic 5 GB+
+/// source. The source name/id pair mirrors what a cache row would hold.
+fn copy_large_spec(
+    connection: u64,
+    source_id: &str,
+    source_name: &str,
+    dest_name: &str,
+    slices: &[(u64, u64)],
+    delete_source: bool,
+) -> JobSpec {
+    let plan = slices
+        .iter()
+        .enumerate()
+        .map(|(i, (offset, len))| PartSlice {
+            number: (i + 1) as u32,
+            offset: *offset,
+            len: *len,
+        })
+        .collect::<Vec<_>>()
+        .into();
+    JobSpec::CopyLarge {
+        connection_id: connection,
+        bucket_id: "bucket-test".into(),
+        source_file_id: source_id.into(),
+        source_file_name: source_name.into(),
+        dest_file_name: dest_name.into(),
+        content_type: "application/pdf".into(),
+        delete_source,
+        plan,
+        expected_bytes: slices.iter().map(|(_, len)| len).sum(),
+    }
+}
+
+#[tokio::test]
+async fn copy_large_plans_parts_in_order_finishes_then_deletes() {
+    let fake = Fake::new(vec![]);
+    let history = Arc::new(CaptureSink::default());
+    let engine = EngineHandle::start_with_history(
+        fake.clone(),
+        test_budgets(8, 8),
+        no_retry(),
+        256,
+        history.clone(),
+    );
+    let id = engine.enqueue(copy_large_spec(
+        1,
+        "4_srcsliced",
+        "src.big",
+        "dst.big",
+        &[(0, 100), (100, 100), (200, 100)],
+        true,
+    ));
+
+    // All five legs: start, 3 part copies, finish, delete. The engine
+    // stages strictly one at a time; the delete is gated on the finish.
+    fake.release(1);
+    assert!(
+        fake.wait_started(1, Duration::from_secs(3)).await,
+        "start staged"
+    );
+    fake.release(5); // parts 1..=3 + finish + delete
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+
+    assert_eq!(
+        fake.started_tags(),
+        vec![
+            "start:dst.big".to_string(),
+            "copypart:1:0+100".to_string(),
+            "copypart:2:100+100".to_string(),
+            "copypart:3:200+100".to_string(),
+            "finish:4_zfake1:3".to_string(),
+            "delete:4_srcsliced:src.big".to_string(),
+        ],
+        "sliced copy: start → parts in order → finish → delete LAST"
+    );
+    assert_eq!(
+        fake.finish_arrays(),
+        vec![vec![
+            "echo1".to_string(),
+            "echo2".to_string(),
+            "echo3".to_string(),
+        ]],
+        "the finish array carries the server-echoed part digests (no payload sha1 exists)"
+    );
+    assert_eq!(
+        snap.bytes_done, 300,
+        "multipart progress accumulates per part to the exact plan total"
+    );
+
+    let rows = history.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].kind, "copy_large");
+    assert_eq!(
+        rows[0].remote_key, "dst.big",
+        "history names the DESTINATION"
+    );
+    assert_eq!(rows[0].local_path, "dst.big");
+    assert_eq!(rows[0].total_bytes, 300);
+    assert_eq!(rows[0].outcome, "completed");
+}
+
+#[tokio::test]
+async fn copy_large_pure_copy_settles_at_finish_without_a_delete() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(8, 8), no_retry(), 256);
+    let id = engine.enqueue(copy_large_spec(
+        1,
+        "4_srcsliced",
+        "src.big",
+        "dst.big",
+        &[(0, 100), (100, 100)],
+        false,
+    ));
+
+    fake.release(1);
+    assert!(fake.wait_started(1, Duration::from_secs(3)).await);
+    fake.release(3); // parts + finish — NO delete leg
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+    assert_eq!(
+        fake.started_tags(),
+        vec![
+            "start:dst.big".to_string(),
+            "copypart:1:0+100".to_string(),
+            "copypart:2:100+100".to_string(),
+            "finish:4_zfake1:2".to_string(),
+        ],
+        "a pure sliced copy never deletes the source"
+    );
+}
+
+/// Slice-2 money test: process death after part 1's shell persist resumes
+/// AT THE NEXT PART — no start, no re-roll of part 1, delete leg last.
+#[tokio::test]
+async fn restarted_engine_resumes_sliced_copy_at_the_next_part() {
+    use crate::engine::{MemoryCheckpoints, NoopHistory, RecoveryAction};
+    let history = Arc::new(CaptureSink::default());
+    let sink = Arc::new(MemoryCheckpoints::new());
+    //
+    // Engine A: start + part 1 released; part 2 parks unreleased.
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(8, 8),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    let id = engine.enqueue(copy_large_spec(
+        1,
+        "4_srcsliced",
+        "src.big",
+        "dst.big",
+        &[(0, 100), (100, 100), (200, 100)],
+        true,
+    ));
+    fake.release(2); // start + part 1
+    assert!(
+        fake.wait_started(2, Duration::from_secs(5)).await,
+        "start + part 1 both entered"
+    );
+    // Part 1's receipt (the server-echo digest) must be durable first.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if sink
+            .payload_of(id)
+            .as_deref()
+            .is_some_and(|shell| shell.contains("echo1"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert!(
+        sink.payload_of(id)
+            .as_deref()
+            .is_some_and(|shell| shell.contains("echo1")),
+        "part 1's receipt must be durable before the kill"
+    );
+    assert!(
+        sink.payload_of(id)
+            .as_deref()
+            .is_some_and(|shell| shell.contains("copy_large")),
+        "the sliced-copy spec lands under its own ledger kind"
+    );
+    drop(engine); // process death mid-park on part 2
+
+    // Recover on a fresh engine + executor purely from the sink.
+    let fake2 = Fake::new(vec![]);
+    // The new executor never sees part 1 (it is IN the recovered shell):
+    // seed the byte table so the finish receipt echoes the real total.
+    fake2.seed_part_bytes(&[(1, 100)]);
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        fake2.clone(),
+        test_budgets(8, 8),
+        no_retry(),
+        256,
+        history.clone(),
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 1, "exactly the killed job resurfaces");
+    assert!(matches!(
+        &outcomes[0].action,
+        RecoveryAction::ResumedAsPaused
+    ));
+    let snap = engine2.snapshot(id).expect("recovered into the jobs map");
+    assert_eq!(snap.state, crate::engine::JobState::Paused);
+    assert_eq!(snap.bytes_done, 100, "recovered progress = part 1's bytes");
+
+    // Resume: part 2 + part 3 + finish + delete — NO start, NO part 1.
+    assert!(engine2.resume(id), "a recovered Paused job resumes");
+    fake2.release(4);
+    let snap2 = engine2.settled(id).await;
+    assert_eq!(snap2.state, crate::engine::JobState::Done);
+    assert_eq!(snap2.outcome, Some(crate::engine::JobOutcome::Completed));
+    assert_eq!(
+        fake2.started_tags(),
+        vec![
+            "copypart:2:100+100".to_string(),
+            "copypart:3:200+100".to_string(),
+            "finish:4_zfake1:3".to_string(),
+            "delete:4_srcsliced:src.big".to_string(),
+        ],
+        "a resumed sliced copy continues AT the next part and deletes LAST"
+    );
+    assert_eq!(
+        fake2.finish_arrays(),
+        vec![vec![
+            "echo1".to_string(),
+            "echo2".to_string(),
+            "echo3".to_string(),
+        ]],
+        "the finish carries the RESTORED part-1 echo from the shell"
+    );
+    let rows = history.rows();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].kind, "copy_large");
+    assert_eq!(rows[0].outcome, "completed");
+}
+
+/// The delete-flag persistence law: a kill BETWEEN the finish persist and
+/// the delete absorb resumes at the DELETE leg alone (no wire re-work);
+/// a kill AFTER the delete's own persist resumes at NOTHING (the shell
+/// carries `deleted: true` — a move must never re-delete its source).
+#[tokio::test]
+async fn restarted_engine_resumes_sliced_move_at_the_delete_leg_when_finished() {
+    use crate::engine::{MemoryCheckpoints, NoopHistory, RecoveryAction};
+    let history = Arc::new(CaptureSink::default());
+    let sink = Arc::new(MemoryCheckpoints::new());
+    // Two slices: ops = start, part 1, part 2, finish, delete.
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(8, 8),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    let id = engine.enqueue(copy_large_spec(
+        1,
+        "4_srcsliced",
+        "src.big",
+        "dst.big",
+        &[(0, 100), (100, 100)],
+        true,
+    ));
+    fake.release(4); // start + both parts + finish (delete still gated)
+    assert!(
+        fake.wait_started(4, Duration::from_secs(5)).await,
+        "start + parts + finish entered"
+    );
+    // Poll until the shell carries the absorbed finish.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if sink
+            .payload_of(id)
+            .as_deref()
+            .is_some_and(|shell| shell.contains("\"finished\":true"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert!(
+        sink.payload_of(id)
+            .as_deref()
+            .is_some_and(|shell| shell.contains("\"finished\":true")),
+        "the finish must be durable before the kill"
+    );
+    drop(engine); // process death between finish persist and delete absorb
+
+    let fake2 = Fake::new(vec![]);
+    fake2.seed_part_bytes(&[(1, 100), (2, 100)]);
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        fake2.clone(),
+        test_budgets(8, 8),
+        no_retry(),
+        256,
+        history.clone(),
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 1);
+    assert!(matches!(
+        &outcomes[0].action,
+        RecoveryAction::ResumedAsPaused
+    ));
+    assert!(engine2.resume(id), "a recovered Paused job resumes");
+    fake2.release(1);
+    let snap2 = engine2.settled(id).await;
+    assert_eq!(snap2.outcome, Some(crate::engine::JobOutcome::Completed));
+    assert_eq!(
+        fake2.started_tags(),
+        vec!["delete:4_srcsliced:src.big".to_string()],
+        "a finished killed move resumes at the DELETE leg only — no re-copy, no re-finish"
+    );
+}
+
+#[tokio::test]
+async fn restarted_engine_never_re_deletes_after_the_delete_landed() {
+    use crate::engine::{MemoryCheckpoints, NoopHistory};
+    let history = Arc::new(CaptureSink::default());
+    let sink = Arc::new(MemoryCheckpoints::new());
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(8, 8),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    let id = engine.enqueue(copy_large_spec(
+        1,
+        "4_srcsliced",
+        "src.big",
+        "dst.big",
+        &[(0, 100), (100, 100)],
+        true,
+    ));
+    fake.release(4); // start, both parts, finish — delete still gated
+    assert!(
+        fake.wait_started(4, Duration::from_secs(5)).await,
+        "start + parts + finish entered"
+    );
+    // Park the job at the DELETE boundary: pause wins at the post-absorb
+    // checkpoint, so the delete's shell persist lands while the job can
+    // never settle-and-clear the shell (the kill window here is not a
+    // race — the flag is durable while the job sits Paused).
+    assert!(
+        sink.payload_of(id)
+            .as_deref()
+            .is_some_and(|shell| shell.contains("\"finished\":true")),
+        "the finish is durable before the pause"
+    );
+    assert!(engine.pause(id), "pause accepted while running");
+    fake.release(1); // the delete absorbs; the pause settles Paused after
+    let snap = wait_state(
+        &engine,
+        id,
+        crate::engine::JobState::Paused,
+        Duration::from_secs(3),
+    )
+    .await;
+    assert_eq!(snap.state, crate::engine::JobState::Paused);
+    // The flag is durable in the PAUSED shell — the law's whole point.
+    assert!(
+        sink.payload_of(id)
+            .as_deref()
+            .is_some_and(|shell| shell.contains("\"deleted\":true")),
+        "the move-leg flag persists"
+    );
+    drop(engine);
+
+    let fake2 = Fake::new(vec![]);
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        fake2.clone(),
+        test_budgets(8, 8),
+        no_retry(),
+        256,
+        history.clone(),
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 1);
+    assert!(engine2.resume(id), "a recovered Paused job resumes");
+    let snap2 = engine2.settled(id).await;
+    assert_eq!(snap2.outcome, Some(crate::engine::JobOutcome::Completed));
+    assert!(
+        fake2.started_tags().is_empty(),
+        "the recovered move has NOTHING left to stage: the deleted flag rode the shell"
+    );
+}
+
+#[tokio::test]
+async fn copy_large_cancel_mid_flow_cancels_the_destination_file() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(8, 8), no_retry(), 256);
+    let id = engine.enqueue(copy_large_spec(
+        1,
+        "4_srcsliced",
+        "src.big",
+        "dst.big",
+        &[(0, 100), (100, 100)],
+        false,
+    ));
+    // Mid-flow: start absorbed + parts parked; cancel at the boundary
+    // settles Cancelled and cancels the DESTINATION (an unfinished large
+    // file is orphan-swept otherwise — the move's source never deleted).
+    fake.release(1);
+    assert!(
+        fake.wait_started(1, Duration::from_secs(3)).await,
+        "start staged"
+    );
+    assert!(engine.cancel(id), "cancel accepted while running");
+    fake.release(3);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Cancelled));
+    let all_tags = fake.started_tags();
+    let cancel_tags: Vec<String> = all_tags
+        .iter()
+        .filter(|t| t.starts_with("cancel:"))
+        .cloned()
+        .collect();
+    assert_eq!(
+        cancel_tags.len(),
+        1,
+        "exactly one server-side cancel of the unfinished destination: {all_tags:?}"
+    );
+    assert!(
+        !all_tags.iter().any(|t| t.starts_with("delete:")),
+        "a cancelled sliced move never deletes its source"
+    );
+}
+
+#[tokio::test]
+async fn copy_large_enqueue_reveals_exact_total_before_claim() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(2, 2), no_retry(), 64);
+    let (_, mut rx) = engine.subscribe();
+    let id = engine.enqueue(copy_large_spec(
+        1,
+        "4_srcsliced",
+        "src.big",
+        "dst.big",
+        &[(0, 100), (100, 100)],
+        true,
+    ));
+    // No release: the pump has not run an op — the first two events are the
+    // enqueue pair, and the reveal carries the plan's EXACT total.
+    let queued = rx.recv().await.expect("first event");
+    assert!(matches!(
+        &*queued,
+        TransferEvent::Queued { job_id, .. } if *job_id == id
+    ));
+    let reveal = rx.recv().await.expect("second event");
+    assert!(matches!(
+        &*reveal,
+        TransferEvent::Progress {
+            job_id: job,
+            bytes_done: 0,
+            bytes_total: 200,
+        } if *job == id
+    ));
+}
+
+/// Orphan-sweep ownership extends to SLICED copies: a CopyLarge Paused
+/// shell's destination file id is OWNED — the reconcile lists the bucket's
+/// unfinished large files and cancels every id that is NOT owned (the
+/// half-filled copy would be destroyed by its own sweep otherwise).
+#[tokio::test]
+async fn reconcile_sweep_spares_an_owned_sliced_copy_destination() {
+    use crate::engine::{MemoryCheckpoints, NoopHistory, RecoveryAction};
+    let history = Arc::new(CaptureSink::default());
+    let sink = Arc::new(MemoryCheckpoints::new());
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(8, 8),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    let id = engine.enqueue(copy_large_spec(
+        1,
+        "4_srcsliced",
+        "src.big",
+        "dst.big",
+        &[(0, 100), (100, 100)],
+        false,
+    ));
+    fake.release(2); // start + part 1 (part 2 parks — mid-copy kill)
+    assert!(fake.wait_started(2, Duration::from_secs(5)).await);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if sink
+            .payload_of(id)
+            .as_deref()
+            .is_some_and(|shell| shell.contains("echo1"))
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert!(
+        sink.payload_of(id).is_some(),
+        "the shell must be durable before the kill"
+    );
+    drop(engine);
+
+    let fake2 = Fake::new(vec![]);
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        fake2.clone(),
+        test_budgets(8, 8),
+        no_retry(),
+        256,
+        history.clone(),
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 1);
+    assert!(matches!(
+        &outcomes[0].action,
+        RecoveryAction::ResumedAsPaused
+    ));
+
+    // Server truth: the owned destination (minted 4_zfake1) + an orphan.
+    fake2.seed_unfinished(
+        1,
+        "bucket-test",
+        vec![
+            UnfinishedFile {
+                file_id: "4_zfake1".into(),
+                file_name: "dst.big".into(),
+                upload_timestamp: 1,
+            },
+            UnfinishedFile {
+                file_id: "4_zorphan2".into(),
+                file_name: "orphan2.bin".into(),
+                upload_timestamp: 2,
+            },
+        ],
+    );
+    fake2.release(2); // the listing + the orphan's cancel
+    engine2.recovery_reconcile(1).await;
+    assert_eq!(
+        fake2.started_tags(),
+        vec![
+            "list-unfinished:bucket-test".to_string(),
+            "cancel:4_zorphan2".into(),
+        ],
+        "the owned half-filled copy is spared; only the orphan is swept"
     );
 }

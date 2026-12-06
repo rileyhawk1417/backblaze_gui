@@ -268,11 +268,12 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
         let connection_id = spec.connection_id();
         let name = spec.name().to_owned();
         let kind = spec.kind();
-        // UploadLarge jobs reveal their exact plan total immediately — the
-        // first thing a percent bar can be drawn against. Small jobs keep
-        // their claim-time zero reveal (claim_queued's `if small` gate).
+        // UploadLarge/CopyLarge jobs reveal their exact plan total
+        // immediately — the first thing a percent bar can be drawn against.
+        // Small jobs keep their claim-time zero reveal (claim_queued's `if
+        // small` gate).
         let large_total = match &spec {
-            JobSpec::UploadLarge { .. } => Some(spec.bytes_total()),
+            JobSpec::UploadLarge { .. } | JobSpec::CopyLarge { .. } => Some(spec.bytes_total()),
             _ => None,
         };
         {
@@ -280,9 +281,12 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
             jobs.insert(
                 id,
                 JobRecord {
-                    large: matches!(spec, JobSpec::UploadLarge { .. })
-                        .then(LargeJobProgress::default),
-                    copy_move: matches!(spec, JobSpec::CopyMove { .. })
+                    large: matches!(
+                        spec,
+                        JobSpec::UploadLarge { .. } | JobSpec::CopyLarge { .. }
+                    )
+                    .then(LargeJobProgress::default),
+                    copy_move: matches!(spec, JobSpec::CopyMove { .. } | JobSpec::CopyLarge { .. })
                         .then(CopyMoveProgress::default),
                     delete_versions: matches!(spec, JobSpec::DeleteVersions { .. })
                         .then(DeleteVersionsProgress::default),
@@ -780,10 +784,16 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                 // the process cannot die between absorb and persist).
                 // One-shot specs hold no incremental state. A failed write
                 // is LOGGED and retried at the next part boundary by
-                // overwriting the stale shell wholesale.
+                // overwriting the stale shell wholesale. CopyLarge rides
+                // the same law: part receipts, the finish flag AND the
+                // move-leg deleted flag are all absorb-time durable state
+                // (a kill between a delete and its persist would re-issue
+                // the delete — data-loss ordering).
                 if matches!(
                     spec,
-                    JobSpec::UploadLarge { .. } | JobSpec::DeleteVersions { .. }
+                    JobSpec::UploadLarge { .. }
+                        | JobSpec::DeleteVersions { .. }
+                        | JobSpec::CopyLarge { .. }
                 ) && let Err(reason) = persist_checkpoint(&inner, job_id)
                 {
                     eprintln!(
@@ -842,6 +852,7 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                 if !matches!(
                     spec,
                     JobSpec::UploadLarge { .. }
+                        | JobSpec::CopyLarge { .. }
                         | JobSpec::CopyMove { .. }
                         | JobSpec::DeleteVersions { .. }
                 ) {
@@ -987,6 +998,100 @@ async fn load_op(
                 // (false, true, _) — delete staged without a copy — cannot
                 // occur: the absorb guard rejects a Deleted receipt for a
                 // job whose copy never absorbed, loud.
+            }
+        }
+        JobSpec::CopyLarge {
+            connection_id,
+            bucket_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+            content_type,
+            delete_source,
+            plan,
+            ..
+        } => {
+            let large = large.ok_or_else(|| ConnectionError::InvalidResponse {
+                what: "multipart job has no progress record (enqueue bug)".into(),
+            })?;
+            // The delete-leg flag rides the CopyMoveProgress container
+            // (set at absorb time); the copy machinery itself lives in the
+            // multipart ledger. Delete gates on the FINISH receipt — a
+            // delete before the destination is assembled is a data-loss
+            // ordering and must never stage.
+            let deleted = copy.map(|p| p.deleted).unwrap_or(false);
+            // Stage 1 — the destination large file does not exist yet.
+            let Some(file_id) = &large.file_id else {
+                return Ok(Some((
+                    TransferOp::StartLargeFile {
+                        connection_id: *connection_id,
+                        bucket_id: bucket_id.clone(),
+                        file_name: dest_file_name.clone(),
+                        content_type: content_type.clone(),
+                    },
+                    None,
+                )));
+            };
+            if large.finished {
+                if *delete_source && !deleted {
+                    // Stage 3b — the move's delete leg, LAST. The gate pair
+                    // mirrors the CopyMove loader (absorbed copy → delete).
+                    return Ok(Some((
+                        TransferOp::DeleteFile {
+                            connection_id: *connection_id,
+                            file_id: source_file_id.clone(),
+                            file_name: source_file_name.clone(),
+                        },
+                        None,
+                    )));
+                }
+                // Stage 4 — finish absorbed (+ delete leg done or n/a):
+                // stream exhausted.
+                return Ok(None);
+            }
+            // Stage 2 — first slice not yet absorbed, strictly in plan
+            // order. NO file IO and NO digests: server-side part copies
+            // carry no engine bytes, so there is nothing to prepare — the
+            // server verifies and echoes each part.
+            match plan
+                .iter()
+                .find(|s| !large.completed.iter().any(|(n, _)| *n == s.number))
+            {
+                Some(slice) => Ok(Some((
+                    TransferOp::CopyPart {
+                        connection_id: *connection_id,
+                        source_file_id: source_file_id.clone(),
+                        large_file_id: file_id.clone(),
+                        part_number: slice.number,
+                        source_offset: slice.offset,
+                        source_len: slice.len,
+                    },
+                    None,
+                ))),
+                None => {
+                    // Stage 3 — every slice is absorbed: assemble. The sha1
+                    // array is the absorbed (server-echoed) digests in plan
+                    // order; no whole-file re-read exists — the engine never
+                    // held the source bytes (server-side copy).
+                    if large.completed.len() != plan.len() {
+                        return Err(ConnectionError::InvalidResponse {
+                            what: "multipart completed parts != plan length (state bug)".into(),
+                        });
+                    }
+                    let part_sha1s: Vec<String> = large
+                        .completed
+                        .iter()
+                        .map(|(_, sha1)| sha1.clone())
+                        .collect();
+                    Ok(Some((
+                        TransferOp::FinishLargeFile {
+                            connection_id: *connection_id,
+                            file_id: file_id.clone(),
+                            part_sha1s,
+                        },
+                        None,
+                    )))
+                }
             }
         }
         JobSpec::DeleteVersions {
@@ -1257,6 +1362,37 @@ fn absorb_receipt<E: TransferOpExecutor>(
                 if !stage.copied {
                     return Err(
                         "delete receipt before the copy was absorbed (contract bug)".to_string(),
+                    );
+                }
+                if stage.deleted {
+                    return Err("executor deleted the same job twice (contract bug)".to_string());
+                }
+                if file_id != source_file_id {
+                    return Err(format!(
+                        "delete receipt names {file_id}, expected move source {source_file_id} (contract bug)"
+                    ));
+                }
+                stage.deleted = true;
+                0
+            }
+            // CopyLarge move leg: the same flag container, but the gate is
+            // the multipart FINISH (not a copy receipt) — the destination
+            // must be fully assembled before the source version goes.
+            JobSpec::CopyLarge { source_file_id, .. } => {
+                let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+                let record = jobs
+                    .get_mut(&job_id)
+                    .ok_or_else(|| "job record vanished".to_string())?;
+                let stage = record
+                    .copy_move
+                    .as_mut()
+                    .ok_or_else(|| "delete receipt for a non-copy/move job".to_string())?;
+                let large = record.large.as_ref().ok_or_else(|| {
+                    "delete receipt for a copy-large job with no ledger (contract bug)".to_string()
+                })?;
+                if !large.finished {
+                    return Err(
+                        "delete receipt before the finish was absorbed (contract bug)".to_string(),
                     );
                 }
                 if stage.deleted {
@@ -1854,13 +1990,25 @@ fn verify_integrity(
             Ok(())
         }
         (JobSpec::CopyMove { .. }, OpReceipt::Deleted { .. }) => Ok(()),
+        // CopyLarge part receipts are server echoes — the engine never held
+        // the source bytes, so there is no prepared digest to compare (the
+        // "verify when comparable, never invent" law). Order/duplication/
+        // finish-total laws live in the absorb, which is authoritative.
+        (JobSpec::CopyLarge { .. }, OpReceipt::PartUploaded { .. }) => Ok(()),
+        (JobSpec::CopyLarge { .. }, OpReceipt::LargeFileStarted { .. }) => Ok(()),
+        (JobSpec::CopyLarge { .. }, OpReceipt::LargeFileFinished { .. }) => Ok(()),
+        (JobSpec::CopyLarge { .. }, OpReceipt::Deleted { .. }) => Ok(()),
+        (JobSpec::CopyLarge { .. }, OpReceipt::Copied { .. }) => {
+            Err("integrity: a one-call copy receipt cannot settle a sliced copy job".to_string())
+        }
         // Perm-delete receipts carry no digestable content — the id/order
         // laws live in the absorb (T017 slice 3).
         (JobSpec::DeleteVersions { .. }, OpReceipt::Deleted { .. }) => Ok(()),
         (JobSpec::Upload { .. }, OpReceipt::Cancelled { .. })
         | (JobSpec::Download { .. }, OpReceipt::Cancelled { .. })
         | (JobSpec::UploadLarge { .. }, OpReceipt::Cancelled { .. })
-        | (JobSpec::CopyMove { .. }, OpReceipt::Cancelled { .. }) => Err(format!(
+        | (JobSpec::CopyMove { .. }, OpReceipt::Cancelled { .. })
+        | (JobSpec::CopyLarge { .. }, OpReceipt::Cancelled { .. }) => Err(format!(
             "integrity: transport returned {receipt:?} for a {:?} job — wire-contract violation",
             spec.kind()
         )),
@@ -1891,10 +2039,21 @@ fn checkpoint_snapshot<E: TransferOpExecutor>(
             format!("checkpoint: job {job_id} already reaped (settled by a racer)")
         })?;
         let row = ledger_row_of(job_id, &record.spec, record.large.as_ref());
+        // CopyLarge's move-leg flag is the only copy-side state that
+        // persists: the multipart copy state rides `large` above, and
+        // CopyMove keeps its restart-at-copy law (nothing persisted).
+        let copy_large_delete_done = matches!(record.spec, JobSpec::CopyLarge { .. }).then(|| {
+            record
+                .copy_move
+                .as_ref()
+                .map(|c| c.deleted)
+                .unwrap_or(false)
+        });
         let payload = payload_of(
             &record.spec,
             record.large.as_ref(),
             record.delete_versions.as_ref(),
+            copy_large_delete_done,
         );
         let json = payload
             .to_json()

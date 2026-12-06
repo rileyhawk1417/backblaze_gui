@@ -27,7 +27,7 @@ use crate::files::content_sha1_hex;
 use crate::session::{B2Session, b2_or_err};
 use crate::types::files::FileInfo;
 use crate::types::large_file::{
-    CancelLargeFileRequest, CancelLargeFileResponse, FinishLargeFileRequest,
+    CancelLargeFileRequest, CancelLargeFileResponse, CopyPartRequest, FinishLargeFileRequest,
     GetUploadPartUrlRequest, GetUploadPartUrlResponse, ListPartsParams, ListPartsRequest,
     ListPartsResponse, ListUnfinishedFilesParams, ListUnfinishedLargeFilesRequest,
     ListUnfinishedLargeFilesResponse, StartLargeFileRequest, UploadPartReceipt,
@@ -169,6 +169,48 @@ impl B2Session {
         let res = b2_or_err(res).await?;
         let receipt = res.json::<UploadPartReceipt>().await?;
         Ok(receipt)
+    }
+
+    /// `b2_copy_part` (v4) — server-side copy of ONE source range into one
+    /// part of a started large file. No bytes cross the engine: the request
+    /// names the source version's file id, the destination large file's id,
+    /// and the contiguous part number; this method carves
+    /// `source_offset..source_offset+source_len` (half-open here, sent as
+    /// the inclusive wire form `bytes=<start>-<end>`).
+    ///
+    /// Doc facts baked in (2026-12-06, apidocs v4): request is
+    /// `{sourceFileId, largeFileId, partNumber, range?}` — the response is
+    /// the same receipt shape as an uploaded part ({fileId, partNumber,
+    /// contentLength, contentSha1, ...}), so [`UploadPartReceipt`] is
+    /// reused. The destination content type and encryption were already
+    /// fixed by `b2_start_large_file`; the doc states no numeric cap on a
+    /// copied range (partNumber ≤ 10000 is the only wired limit) — a range
+    /// past the source's end is the server's own `416
+    /// range_not_satisfiable`, and a source beyond the server-side ~5 GB
+    /// single-call copy limit surfaces as `400 source_too_large`.
+    pub async fn copy_part(
+        &self,
+        source_file_id: &str,
+        large_file_id: &str,
+        part_number: u32,
+        source_offset: u64,
+        source_len: u64,
+    ) -> Result<UploadPartReceipt, B2Error> {
+        debug_assert!(source_len > 0, "copy_part: an empty range is a plan bug");
+        self.post_json(
+            "b2_copy_part",
+            &CopyPartRequest {
+                source_file_id: source_file_id.to_string(),
+                large_file_id: large_file_id.to_string(),
+                part_number,
+                range: Some(format!(
+                    "bytes={}-{}",
+                    source_offset,
+                    source_offset + source_len - 1
+                )),
+            },
+        )
+        .await
     }
 
     /// `b2_list_parts` — every part uploaded so far for an unfinished large

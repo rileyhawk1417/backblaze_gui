@@ -135,6 +135,20 @@ pub fn summary_of(spec: &JobSpec, job_id: u64, outcome: &JobOutcome) -> Transfer
             dest_file_name.clone(),
             spec.bytes_total(),
         ),
+        // Sliced copies rename server-side like CopyMove: the destination
+        // key is the history key; the total is the exact plan sum.
+        JobSpec::CopyLarge {
+            bucket_id,
+            dest_file_name,
+            plan,
+            ..
+        } => (
+            "copy_large",
+            bucket_id.clone(),
+            dest_file_name.clone(),
+            dest_file_name.clone(),
+            plan.last().map(|s| s.offset + s.len).unwrap_or(0),
+        ),
         // History row for a permanent delete: the emptied key in the key
         // column; the bytes are the frozen plan's budget — the amount of
         // stored data the job is set to remove (T017 slice 3).

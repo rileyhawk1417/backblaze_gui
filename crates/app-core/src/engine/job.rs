@@ -134,6 +134,39 @@ pub enum JobSpec {
         /// Cache-listed content length of the source version.
         expected_bytes: Option<u64>,
     },
+    /// Server-side copy of a source version TOO LARGE for one `b2_copy_file`
+    /// call (> 5 GB decimal — the server's own single-call copy ceiling):
+    /// a started destination large file, one `b2_copy_part` per planned
+    /// slice (no bytes cross the engine), one `b2_finish_large_file`, and —
+    /// for moves — the source-version delete LAST (a delete before the
+    /// finish is a data-loss ordering and never fires). The slice plan is
+    /// frozen at enqueue from the cached row length; the destination keeps
+    /// the source's content type. Part receipts are server echoes — the
+    /// engine verifies order/duplicates/finish total, never digests (no
+    /// bytes were ever held). Progress shares the multipart ledger: parts in
+    /// `record.large`, the post-finish delete flag in `record.copy_move`.
+    CopyLarge {
+        connection_id: ConnectionId,
+        bucket_id: String,
+        /// The source VERSION to copy (its file id) — not a name.
+        source_file_id: String,
+        /// The source key, kept for history rows and the delete leg.
+        source_file_name: String,
+        /// Destination key (the rename/move target), verbatim.
+        dest_file_name: String,
+        /// Source row's content type — re-declared on the destination's
+        /// `b2_start_large_file` (part copies cannot CHANGE it).
+        content_type: String,
+        /// `true` = move (delete the source version after the finish).
+        delete_source: bool,
+        /// Frozen slice plan from the cached length (same invariants as the
+        /// upload plan: ≥2 non-empty contiguous slices; every slice ≤ the
+        /// 5 GB copy ceiling by construction).
+        plan: Arc<[PartSlice]>,
+        /// Cache-listed bytes of the source — what the plan was built from,
+        /// kept for the history row and honest planning errors.
+        expected_bytes: u64,
+    },
     Download {
         connection_id: ConnectionId,
         /// Metadata for the history row (the history table records the
@@ -185,6 +218,13 @@ impl JobSpec {
                     JobKind::Copy
                 }
             }
+            JobSpec::CopyLarge { delete_source, .. } => {
+                if *delete_source {
+                    JobKind::Move
+                } else {
+                    JobKind::Copy
+                }
+            }
             JobSpec::DeleteVersions { .. } => JobKind::PermDelete,
         }
     }
@@ -195,7 +235,8 @@ impl JobSpec {
             | JobSpec::UploadLarge { connection_id, .. }
             | JobSpec::Download { connection_id, .. }
             | JobSpec::DeleteVersions { connection_id, .. }
-            | JobSpec::CopyMove { connection_id, .. } => *connection_id,
+            | JobSpec::CopyMove { connection_id, .. }
+            | JobSpec::CopyLarge { connection_id, .. } => *connection_id,
         }
     }
 
@@ -206,6 +247,10 @@ impl JobSpec {
             | JobSpec::Download { file_name, .. }
             | JobSpec::DeleteVersions { key: file_name, .. }
             | JobSpec::CopyMove {
+                source_file_name: file_name,
+                ..
+            }
+            | JobSpec::CopyLarge {
                 source_file_name: file_name,
                 ..
             } => file_name,
@@ -222,6 +267,9 @@ impl JobSpec {
             // Copies/moves are server-side; the size is the source's cache
             // length (None = unknown until the receipt reports).
             JobSpec::CopyMove { expected_bytes, .. } => expected_bytes.unwrap_or(0),
+            // A sliced copy's plan total IS the exact source length by
+            // construction (same law as the upload plan).
+            JobSpec::CopyLarge { plan, .. } => plan.last().map(|s| s.offset + s.len).unwrap_or(0),
             // The plan is the freeze of a complete walk: the sum of its
             // targets' lengths IS the amount of stored data this job
             // removes (markers carry 0).
