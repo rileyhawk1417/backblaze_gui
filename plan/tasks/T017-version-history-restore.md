@@ -92,3 +92,24 @@ Suites: app-core lib **148** (+5 versions pins, +4 engine perm-delete tests), br
   honestly (NOT erased from the story).
 - Row "Permanently delete…" on storage rows (T016 remainder) shares this exact dialog
   component.
+
+### POC LANDED — CONCEPT A PICKED (2026-12-07, live eyeball pass)
+
+- The POC (`frontend/lib/poc/version_history_poc.dart`, 7 offline widget tests, flutter
+  suite 61 total green, analyze clean) rendered BOTH concepts from one synthetic data
+  set: (A) tap a version row → inline drop-down expansion carrying that version's info
+  list + its verbs; (B) rows left, selected version's info in a right-hand section.
+- **USER PICK: CONCEPT A (row-expansion)** — "row expansion is alright honestly so
+  concept A is fine" (2026-12-07, pass on the built Linux binary with real windows).
+- Real-dialog density check passed: row content inside a real `showDialog` (640 wide,
+  scrollable body) reads clean — the crammed-list worry did not materialize at 640;
+  the perm-delete two-step, restore confirm, unhide, and disabled-restore (sha1 == head)
+  demos carried the locked wording verbatim.
+- **A2 perm-delete refinement: none needed this pass** — the two-step default shown in
+  the POC (exact key, version count, storage-won bytes, NO-undo / NO-copy line) is the
+  user-eyeballed baseline; finer wording rides a later pass only if it bothers them.
+- **Full UI slice scope (now UNBLOCKED):** wire this exact content to versions_surface —
+  live group walk, capability gate, honest hidden rows, verbs wired to the landed engine
+  verbs, entry from the row popover ("Version history…"), perm-delete dialog shared with
+  T016 storage rows. Concept B code stays in the POC file as reference until the slice
+  lands, then gets dropped.
