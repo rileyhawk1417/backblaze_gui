@@ -1026,6 +1026,51 @@ impl TransferEngine {
         bucket_id: String,
         key_prefix: &str,
         new_prefix: &str,
+        renames: &std::collections::HashMap<String, String>,
+    ) -> Result<BatchId, EngineFacadeError> {
+        self.enqueue_directory_fanout(
+            connection_id,
+            bucket_id,
+            key_prefix,
+            new_prefix,
+            renames,
+            BatchKind::DirectoryMove,
+        )
+    }
+
+    /// T016 4b: folder COPY — the same fan-out as [`Self::enqueue_move_directory`]
+    /// with `delete_source` never set: every child is a plain server-side
+    /// copy (one leg), the source folder is left untouched, and destination
+    /// names accumulate versions. `renames` carries per-child leaf override
+    /// (collision auto-rename: rel path under `key_prefix` → new leaf name).
+    pub fn enqueue_copy_directory(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        key_prefix: &str,
+        new_prefix: &str,
+        renames: &std::collections::HashMap<String, String>,
+    ) -> Result<BatchId, EngineFacadeError> {
+        self.enqueue_directory_fanout(
+            connection_id,
+            bucket_id,
+            key_prefix,
+            new_prefix,
+            renames,
+            BatchKind::DirectoryCopy,
+        )
+    }
+
+    /// Shared fan-out body: walk the cache rows under `key_prefix`, plan
+    /// CopyMove/CopyLarge children under `new_prefix`, register the batch.
+    fn enqueue_directory_fanout(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        key_prefix: &str,
+        new_prefix: &str,
+        renames: &std::collections::HashMap<String, String>,
+        kind: BatchKind,
     ) -> Result<BatchId, EngineFacadeError> {
         if self.connections.session(connection_id).is_none() {
             return Err(EngineFacadeError::UnknownConnection { connection_id });
@@ -1055,6 +1100,7 @@ impl TransferEngine {
         // planned against the one auth snapshot before any is enqueued — a
         // plan failure (oversized child, bad naming) must leave NOTHING
         // enqueued, never a batch with fewer children than folders moved.
+        let delete_source = kind == BatchKind::DirectoryMove;
         let planned: Vec<JobSpec> = rows
             .iter()
             .map(|row| {
@@ -1062,14 +1108,25 @@ impl TransferEngine {
                     .original_key
                     .strip_prefix(key_prefix)
                     .unwrap_or(&row.original_key);
+                let dest_rel = match renames.get(rel) {
+                    // Per-child leaf override (collision auto-rename, T016
+                    // 4b): the rel's directory part is kept verbatim, only
+                    // the leaf swaps — substructure stays mirrored.
+                    Some(leaf) => match rel.rfind('/') {
+                        Some(slash) => format!("{}/{}", &rel[..slash], leaf),
+                        None => leaf.clone(),
+                    },
+                    None => rel.to_owned(),
+                };
                 Self::copy_spec_from_row(
                     connection_id,
                     &bucket_id,
                     row.file_id.clone(),
-                    format!("{new_prefix}{rel}"),
+                    format!("{new_prefix}{dest_rel}"),
                     // An oversized child slices server-side (CopyLarge);
                     // it is still a MOVE: the delete leg rides the finish.
-                    true,
+                    // A copy child never carries a delete leg at all.
+                    delete_source,
                     row,
                     &storage,
                     None,
@@ -1084,7 +1141,7 @@ impl TransferEngine {
             })
             .collect();
         self.register_batch(
-            BatchKind::DirectoryMove,
+            kind,
             format!("{}: {} → {}", bucket_id, key_prefix, new_prefix),
             children,
             new_prefix.to_owned(),
@@ -1226,6 +1283,20 @@ impl TransferEngine {
             .get(&id)
             .map(|b| b.children.clone())
             .unwrap_or_default()
+    }
+
+    /// Per-child truth for the batch rows (T016 4c): every child's live
+    /// snapshot, in enqueue order. `None` when the id was never registered.
+    pub fn batch_child_snapshots(&self, id: BatchId) -> Option<Vec<JobSnapshot>> {
+        let batches = self.batches.lock().expect("engine: batches lock");
+        let batch = batches.get(&id)?;
+        Some(
+            batch
+                .children
+                .iter()
+                .filter_map(|child| self.inner.snapshot(*child))
+                .collect(),
+        )
     }
 
     // --- control + observation passthroughs (the engine is the truth) ---
@@ -1963,10 +2034,22 @@ mod tests {
         seed_row_with_len("4_zz_t016s2_dir_big", "docs/huge.bin", oversized);
         let conn = small_engine.attach_session(session_with_part_sizes(100_000_000, 5_000_000));
         let children = small_engine
-            .enqueue_move_directory(conn, "4_zz_t016s2_dir_small".into(), "docs/", "docs2/")
+            .enqueue_move_directory(
+                conn,
+                "4_zz_t016s2_dir_small".into(),
+                "docs/",
+                "docs2/",
+                &HashMap::new(),
+            )
             .and_then(|small_batch| {
                 small_engine
-                    .enqueue_move_directory(conn, "4_zz_t016s2_dir_big".into(), "docs/", "docs2/")
+                    .enqueue_move_directory(
+                        conn,
+                        "4_zz_t016s2_dir_big".into(),
+                        "docs/",
+                        "docs2/",
+                        &HashMap::new(),
+                    )
                     .map(|big_batch| (small_batch, big_batch))
             })
             .expect("both folder moves enqueue");
@@ -2018,7 +2101,13 @@ mod tests {
         );
         let conn = engine.attach_session(session_with_part_sizes(4, 5));
         let err = engine
-            .enqueue_move_directory(conn, "4_zz_t016s2_dir_noplan_big".into(), "docs/", "docs2/")
+            .enqueue_move_directory(
+                conn,
+                "4_zz_t016s2_dir_noplan_big".into(),
+                "docs/",
+                "docs2/",
+                &HashMap::new(),
+            )
             .expect_err("the oversized child's plan must refuse");
         assert!(matches!(err, EngineFacadeError::Plan { .. }), "{err:?}");
     }
@@ -2271,5 +2360,147 @@ mod tests {
             engine.batch_snapshot(9301).is_none(),
             "an unknown kind token never resurrects as a live batch"
         );
+    }
+
+    #[test]
+    fn copy_directory_fans_out_children_with_no_delete_leg() {
+        let small_engine = Arc::new(TransferEngine::spawn(
+            RetryPolicy {
+                max_attempts: 1,
+                ..RetryPolicy::default()
+            },
+            BudgetConfig::default(),
+            64,
+        ));
+        seed_row_with_len("4_zz_t016s3_copy_dir", "docs/a.txt", 150);
+        seed_row_with_len("4_zz_t016s3_copy_dir", "docs/sub/b.bin", 2_000);
+        let conn = small_engine.attach_session(session_with_part_sizes(100_000_000, 5_000_000));
+        let batch = small_engine
+            .enqueue_copy_directory(
+                conn,
+                "4_zz_t016s3_copy_dir".into(),
+                "docs/",
+                "docs2/",
+                &HashMap::new(),
+            )
+            .expect("folder copy enqueues");
+        let children = small_engine
+            .batch_child_snapshots(batch)
+            .expect("registered batch answers child snapshots");
+        assert_eq!(children.len(), 2, "one child per cached row");
+        // A copy child NEVER carries a delete leg — the source folder is
+        // left untouched (oversized children slice server-side CopyLarge,
+        // still without a delete leg). The registry's persisted child spec
+        // carries the whole JobSpec: parse it back and assert.
+        let records: Vec<crate::db::BatchRecord> = shared_db()
+            .with(|db| db.list_transfer_batches())
+            .expect("batches load");
+        let record = records
+            .iter()
+            .find(|r| r.batch_id == batch)
+            .expect("our batch");
+        let specs = record
+            .children
+            .iter()
+            .map(|(_, json)| {
+                let persisted: PersistedSpec = serde_json::from_str(json).expect("child spec json");
+                crate::engine::spec_from_persisted(&persisted).expect("spec round-trip")
+            })
+            .collect::<Vec<_>>();
+        let mut dests: Vec<(String, bool)> = specs
+            .iter()
+            .map(|spec| match spec {
+                JobSpec::CopyMove {
+                    dest_file_name,
+                    delete_source,
+                    ..
+                } => (dest_file_name.clone(), *delete_source),
+                other => panic!("unexpected spec: {other:?}"),
+            })
+            .collect();
+        dests.sort();
+        assert_eq!(
+            dests
+                .iter()
+                .map(|(dest, _)| dest.clone())
+                .collect::<Vec<_>>(),
+            vec!["docs2/a.txt".to_owned(), "docs2/sub/b.bin".to_owned()]
+        );
+        assert!(dests.iter().all(|(_, delete)| !delete), "no delete leg");
+        let snap = small_engine
+            .batch_snapshot(batch)
+            .expect("aggregate answers");
+        assert_eq!(snap.kind, crate::engine::BatchKind::DirectoryCopy);
+    }
+
+    #[test]
+    fn copy_directory_leaf_renames_keep_the_subtree_mirror() {
+        let small_engine = Arc::new(TransferEngine::spawn(
+            RetryPolicy {
+                max_attempts: 1,
+                ..RetryPolicy::default()
+            },
+            BudgetConfig::default(),
+            64,
+        ));
+        seed_row_with_len("4_zz_t016s3_copy_ren", "assets/a.txt", 150);
+        seed_row_with_len("4_zz_t016s3_copy_ren", "assets/sub/a.txt", 150);
+        let conn = small_engine.attach_session(session_with_part_sizes(100_000_000, 5_000_000));
+        let mut renames = HashMap::new();
+        // The SAME leaf collides in the root and in the subfolder — each
+        // keeps its directory part, only the leaf swaps ("name (1).ext",
+        // T016 4b auto-rename minting is a facade/UI concern).
+        renames.insert("a.txt".to_owned(), "a (1).txt".to_owned());
+        renames.insert("sub/a.txt".to_owned(), "a (1).txt".to_owned());
+        let batch = small_engine
+            .enqueue_copy_directory(
+                conn,
+                "4_zz_t016s3_copy_ren".into(),
+                "assets/",
+                "raw/",
+                &renames,
+            )
+            .expect("renamed folder copy enqueues");
+        // Bound to nothing: the batch child-snapshots accessor exists; the
+        // leaf assertions read the persisted specs below.
+        let _ = small_engine
+            .batch_child_snapshots(batch)
+            .expect("child snapshots");
+        let records: Vec<crate::db::BatchRecord> = shared_db()
+            .with(|db| db.list_transfer_batches())
+            .expect("batches load");
+        let record = records
+            .iter()
+            .find(|r| r.batch_id == batch)
+            .expect("our batch");
+        let mut dests: Vec<String> = record
+            .children
+            .iter()
+            .map(|(_, json)| {
+                let persisted: PersistedSpec = serde_json::from_str(json).expect("child spec json");
+                match crate::engine::spec_from_persisted(&persisted).expect("spec") {
+                    JobSpec::CopyMove { dest_file_name, .. } => dest_file_name,
+                    other => panic!("unexpected spec: {other:?}"),
+                }
+            })
+            .collect();
+        dests.sort();
+        assert_eq!(
+            dests,
+            vec!["raw/a (1).txt".to_owned(), "raw/sub/a (1).txt".to_owned()]
+        );
+    }
+
+    #[test]
+    fn batch_child_snapshots_answer_none_for_unknown_ids() {
+        let small_engine = Arc::new(TransferEngine::spawn(
+            RetryPolicy {
+                max_attempts: 1,
+                ..RetryPolicy::default()
+            },
+            BudgetConfig::default(),
+            64,
+        ));
+        assert!(small_engine.batch_child_snapshots(99_999).is_none());
     }
 }

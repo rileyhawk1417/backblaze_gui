@@ -158,20 +158,53 @@ impl TransferEngineHandle {
 
     /// Server-side folder move (T016): one copy+delete child per cached row
     /// under the prefix; failures are structural and retry_batch_failed
-    /// requeues only the failed children (T015 law).
+    /// requeues only the failed children (T015 law). `renames` carries
+    /// per-child leaf overrides (rel path under `key_prefix` → new leaf)
+    /// minted by the dialog's collision auto-rename (T016 4b).
     pub fn enqueue_move_directory(
         &self,
         engine_connection_id: u64,
         bucket_id: String,
         key_prefix: String,
         new_prefix: String,
+        renames: std::collections::HashMap<String, String>,
     ) -> Result<u64, BridgeError> {
         Ok(self.inner.enqueue_move_directory(
             engine_connection_id,
             bucket_id,
             &key_prefix,
             &new_prefix,
+            &renames,
         )?)
+    }
+
+    /// Server-side folder copy (T016 4b): the move's fan-out with
+    /// delete_source never set — the source folder is left untouched and
+    /// destination names accumulate. One CopyMove child per cached row;
+    /// oversized children slice server-side (no delete leg to ride).
+    pub fn enqueue_copy_directory(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        key_prefix: String,
+        new_prefix: String,
+        renames: std::collections::HashMap<String, String>,
+    ) -> Result<u64, BridgeError> {
+        Ok(self.inner.enqueue_copy_directory(
+            engine_connection_id,
+            bucket_id,
+            &key_prefix,
+            &new_prefix,
+            &renames,
+        )?)
+    }
+
+    /// Per-child truth for 4c's verbose batch rows (T016): snapshots for
+    /// every child, enqueue order, riding the engine's own ledger.
+    pub fn batch_child_snapshots(&self, batch_id: u64) -> Option<Vec<JobSnapshotDto>> {
+        self.inner
+            .batch_child_snapshots(batch_id)
+            .map(|children| children.into_iter().map(JobSnapshotDto::from).collect())
     }
 
     /// Restore ONE version of `key` onto the key's own name (T017 slice 2):
@@ -386,6 +419,8 @@ pub enum BatchKindDto {
     DirectoryDownload,
     /// Server-side folder move: one copy+delete child per cached row.
     DirectoryMove,
+    /// Server-side folder copy: the same fan-out, no delete leg.
+    DirectoryCopy,
 }
 
 impl From<BatchKind> for BatchKindDto {
@@ -394,6 +429,7 @@ impl From<BatchKind> for BatchKindDto {
             BatchKind::DirectoryUpload => BatchKindDto::DirectoryUpload,
             BatchKind::DirectoryDownload => BatchKindDto::DirectoryDownload,
             BatchKind::DirectoryMove => BatchKindDto::DirectoryMove,
+            BatchKind::DirectoryCopy => BatchKindDto::DirectoryCopy,
         }
     }
 }

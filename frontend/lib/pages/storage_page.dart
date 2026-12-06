@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../src/rust/api/browse_surface.dart' as browse;
 import '../state/app_state.dart';
 import '../util/format.dart';
+import '../widgets/verb_dialogs.dart';
 import '../widgets/verb_menu.dart';
 
 /// Storage browser: buckets on the left, the selected bucket's folder tree
@@ -118,8 +119,95 @@ class FilesPane extends StatefulWidget {
 class FilesPaneState extends State<FilesPane> {
   String? _hoveredKey;
 
-  void _openMenu(BuildContext context, Offset rowGlobalOffset) {
-    showRowVerbMenu(context, rowGlobalOffset);
+  /// 4b: pick a verb, plan it in the dialog, route the plan to the state
+  /// verb (the enqueue itself lives app-core-side; errors surface loud via
+  /// [AppState.engineError], shown in the pane's banner).
+  Future<void> _onRowMenu(
+    BuildContext context,
+    Offset rowGlobalOffset, {
+    browse.FileEntryDto? file,
+    String? folderName,
+  }) async {
+    final state = AppStateScope.of(context, listen: false);
+    final bucket = state.selectedBucket;
+    if (bucket == null) return;
+    final verb = await showRowVerbMenu(context, rowGlobalOffset);
+    if (verb == null || verb == RowVerb.deletePermanently) return;
+    final kind = switch (verb) {
+      RowVerb.copy => VerbKind.copy,
+      RowVerb.move => VerbKind.move,
+      RowVerb.rename => VerbKind.rename,
+      _ => VerbKind.move,
+    };
+    final prefix = state.browsePrefix;
+    final request = file != null
+        ? VerbDialogRequest(
+            kind: kind,
+            isFolder: false,
+            sourcePrefix: prefix,
+            sourceName: file.displayName,
+            sourceKey: file.key,
+          )
+        : VerbDialogRequest(
+            kind: kind,
+            isFolder: true,
+            sourcePrefix: '$prefix$folderName/',
+            sourceName: folderName!,
+            subtreeKeys: state.files
+                .map((f) => f.fileName)
+                .where((key) => key.startsWith('$prefix$folderName/'))
+                .toList(),
+          );
+    if (!context.mounted) return;
+    final plan = await showVerbDialog(context, request,
+        loader: state.listFolderQuiet, bucketName: bucket.bucketName);
+    if (plan == null || !context.mounted) return;
+    final destPrefix = plan.destPrefix;
+    switch ((kind, request.isFolder)) {
+      case (VerbKind.copy, false):
+        await state.enqueueCopyFile(
+          bucketId: bucket.bucketId,
+          fileId: file!.fileId,
+          sourceFileName: file.key,
+          destFileName: '$destPrefix${plan.destName}',
+        );
+      case (VerbKind.move, false):
+        await state.enqueueMoveFile(
+          bucketId: bucket.bucketId,
+          fileId: file!.fileId,
+          sourceFileName: file.key,
+          destFileName: '$destPrefix${plan.destName}',
+        );
+      case (VerbKind.rename, false):
+        await state.enqueueRenameFile(
+          bucketId: bucket.bucketId,
+          fileId: file!.fileId,
+          sourceFileName: file.key,
+          destFileName: '$destPrefix${plan.destName}',
+        );
+      case (VerbKind.move, true):
+        await state.enqueueMoveDirectory(
+          bucketId: bucket.bucketId,
+          keyPrefix: request.sourcePrefix,
+          newPrefix: '$destPrefix${plan.destName}/',
+          renames: plan.renames,
+        );
+      case (VerbKind.copy, true):
+        await state.enqueueCopyDirectory(
+          bucketId: bucket.bucketId,
+          keyPrefix: request.sourcePrefix,
+          newPrefix: '$destPrefix${plan.destName}/',
+          renames: plan.renames,
+        );
+      case (VerbKind.rename, true):
+        // A folder rename is the move verb under a new prefix.
+        await state.enqueueMoveDirectory(
+          bucketId: bucket.bucketId,
+          keyPrefix: request.sourcePrefix,
+          newPrefix: '$destPrefix${plan.destName}/',
+          renames: plan.renames,
+        );
+    }
   }
 
   @override
@@ -174,6 +262,11 @@ class FilesPaneState extends State<FilesPane> {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(state.browseError!, style: TextStyle(color: theme.colorScheme.error)),
           ),
+        if (state.engineError != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(state.engineError!, style: TextStyle(color: theme.colorScheme.error)),
+          ),
         if (state.loadingFolder)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
@@ -201,7 +294,8 @@ class FilesPaneState extends State<FilesPane> {
                     hovered: _hoveredKey == 'folder:$folder',
                     onHover: (h) => setState(() => _hoveredKey = h ? 'folder:$folder' : null),
                     onOpen: () => state.openFolder('${listing.prefix}$folder'),
-                    onMenu: _openMenu,
+                    onMenu: (context, offset) =>
+                        _onRowMenu(context, offset, folderName: folder),
                   ),
                 for (final f in listing.files)
                   _FileRow(
@@ -209,7 +303,7 @@ class FilesPaneState extends State<FilesPane> {
                     entry: f,
                     hovered: _hoveredKey == 'file:${f.key}',
                     onHover: (h) => setState(() => _hoveredKey = h ? 'file:${f.key}' : null),
-                    onMenu: _openMenu,
+                    onMenu: (context, offset) => _onRowMenu(context, offset, file: f),
                   ),
               ],
             ),

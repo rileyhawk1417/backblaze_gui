@@ -30,6 +30,9 @@ pub enum BatchKind {
     DirectoryDownload,
     /// T016 server-side folder fan-out: one CopyMove child per cached row.
     DirectoryMove,
+    /// T016 4b: the same fan-out with delete_source never set — the source
+    /// folder is left untouched, destination names simply accumulate.
+    DirectoryCopy,
 }
 
 impl std::fmt::Display for BatchKind {
@@ -38,6 +41,7 @@ impl std::fmt::Display for BatchKind {
             BatchKind::DirectoryUpload => write!(f, "directory upload"),
             BatchKind::DirectoryDownload => write!(f, "directory download"),
             BatchKind::DirectoryMove => write!(f, "directory move"),
+            BatchKind::DirectoryCopy => write!(f, "directory copy"),
         }
     }
 }
@@ -51,6 +55,7 @@ impl BatchKind {
             BatchKind::DirectoryUpload => "directory_upload",
             BatchKind::DirectoryDownload => "directory_download",
             BatchKind::DirectoryMove => "directory_move",
+            BatchKind::DirectoryCopy => "directory_copy",
         }
     }
 

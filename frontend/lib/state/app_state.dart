@@ -626,6 +626,192 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// T016 4b — server-side copy of ONE file. No source delete ever:
+  /// accumulation is the law, the destination name is already minted by
+  /// the dialog (collision auto-rename) before this fires.
+  Future<BigInt?> enqueueCopyFile({
+    required String bucketId,
+    required String fileId,
+    required String sourceFileName,
+    required String destFileName,
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return null;
+    }
+    try {
+      final id = await engineHandle.enqueueCopyFile(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        sourceFileId: fileId,
+        sourceFileName: sourceFileName,
+        destFileName: destFileName,
+      );
+      engineError = null;
+      return id;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      return null;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// T016 4b — server-side move of ONE file (copy, then the current
+  /// source version is removed; older versions stay in the source list).
+  Future<BigInt?> enqueueMoveFile({
+    required String bucketId,
+    required String fileId,
+    required String sourceFileName,
+    required String destFileName,
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return null;
+    }
+    try {
+      final id = await engineHandle.enqueueMoveFile(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        sourceFileId: fileId,
+        sourceFileName: sourceFileName,
+        destFileName: destFileName,
+      );
+      engineError = null;
+      return id;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      return null;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// T016 4b — rename ONE file in place (the move dialog with the name
+  /// field prefilled; the old name keeps its version history).
+  Future<BigInt?> enqueueRenameFile({
+    required String bucketId,
+    required String fileId,
+    required String sourceFileName,
+    required String destFileName,
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return null;
+    }
+    try {
+      final id = await engineHandle.enqueueRenameFile(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        sourceFileId: fileId,
+        sourceFileName: sourceFileName,
+        destFileName: destFileName,
+      );
+      engineError = null;
+      return id;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      return null;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// T016 4b — server-side folder COPY: the move's fan-out with the
+  /// delete leg never set. [renames] carries per-child leaf overrides
+  /// (rel path under [keyPrefix] → minted leaf) from the dialog's
+  /// collision auto-rename.
+  Future<BigInt?> enqueueCopyDirectory({
+    required String bucketId,
+    required String keyPrefix,
+    required String newPrefix,
+    Map<String, String> renames = const {},
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return null;
+    }
+    try {
+      final id = await engineHandle.enqueueCopyDirectory(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        keyPrefix: keyPrefix,
+        newPrefix: newPrefix,
+        renames: renames,
+      );
+      engineError = null;
+      return id;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      return null;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// T016 — server-side folder MOVE: one copy+delete child per cached
+  /// row; [renames] carries per-child leaf overrides as in the copy.
+  Future<BigInt?> enqueueMoveDirectory({
+    required String bucketId,
+    required String keyPrefix,
+    required String newPrefix,
+    Map<String, String> renames = const {},
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return null;
+    }
+    try {
+      final id = await engineHandle.enqueueMoveDirectory(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        keyPrefix: keyPrefix,
+        newPrefix: newPrefix,
+        renames: renames,
+      );
+      engineError = null;
+      return id;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      return null;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// Bridge-only listing for dialog preflights (T016 4b): the SAME walk
+  /// law as [openFolder] (cache-serve + auto-refresh-on-stale) but it
+  /// never mutates the browse state — the dialog owns its own snapshots.
+  /// Null means no connection or no bucket.
+  Future<browse.FolderListingDto?> listFolderQuiet(
+    String prefix, {
+    bool forceRefresh = false,
+  }) async {
+    final bucket = selectedBucket;
+    final handle = connection;
+    if (bucket == null || handle == null) return null;
+    return handle.listFolder(
+      bucketId: bucket.bucketId,
+      prefix: prefix,
+      forceRefresh: forceRefresh,
+    );
+  }
+
   Future<void> pauseJob(BigInt jobId) async {
     try {
       await engine?.pauseJob(jobId: jobId);

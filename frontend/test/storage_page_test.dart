@@ -51,12 +51,85 @@ class FakeAppState extends AppState {
   final List<(String, bool)> folderCalls = [];
   browse.FolderListingDto? nextListing;
 
+  // 4b: quiet preflight listings by prefix + enqueue captures.
+  final Map<String, browse.FolderListingDto> quietByPrefix = {};
+  final List<String> quietCalls = [];
+  final List<(String, String)> copyCalls = []; // (sourceFileName, destFileName)
+  final List<(String, String)> moveCalls = [];
+  final List<(String, String)> renameCalls = [];
+  final List<(String, String, Map<String, String>)> dirMoves = [];
+  final List<(String, String, Map<String, String>)> dirCopies = [];
+
   @override
   Future<void> openFolder(String prefix, {bool forceRefresh = false}) async {
     folderCalls.add((prefix, forceRefresh));
     browsePrefix = prefix;
     browseListing = nextListing;
     notifyListeners();
+  }
+
+  @override
+  Future<browse.FolderListingDto?> listFolderQuiet(
+    String prefix, {
+    bool forceRefresh = false,
+  }) async {
+    quietCalls.add(prefix);
+    return quietByPrefix[prefix];
+  }
+
+  @override
+  Future<BigInt?> enqueueCopyFile({
+    required String bucketId,
+    required String fileId,
+    required String sourceFileName,
+    required String destFileName,
+  }) async {
+    copyCalls.add((sourceFileName, destFileName));
+    return BigInt.one;
+  }
+
+  @override
+  Future<BigInt?> enqueueMoveFile({
+    required String bucketId,
+    required String fileId,
+    required String sourceFileName,
+    required String destFileName,
+  }) async {
+    moveCalls.add((sourceFileName, destFileName));
+    return BigInt.one;
+  }
+
+  @override
+  Future<BigInt?> enqueueRenameFile({
+    required String bucketId,
+    required String fileId,
+    required String sourceFileName,
+    required String destFileName,
+  }) async {
+    renameCalls.add((sourceFileName, destFileName));
+    return BigInt.one;
+  }
+
+  @override
+  Future<BigInt?> enqueueMoveDirectory({
+    required String bucketId,
+    required String keyPrefix,
+    required String newPrefix,
+    Map<String, String> renames = const {},
+  }) async {
+    dirMoves.add((keyPrefix, newPrefix, renames));
+    return BigInt.one;
+  }
+
+  @override
+  Future<BigInt?> enqueueCopyDirectory({
+    required String bucketId,
+    required String keyPrefix,
+    required String newPrefix,
+    Map<String, String> renames = const {},
+  }) async {
+    dirCopies.add((keyPrefix, newPrefix, renames));
+    return BigInt.one;
   }
 }
 
@@ -146,7 +219,7 @@ void main() {
 
   testWidgets('verb Popover floats; row height unchanged; verbs disabled '
       'until 4b wires them', (tester) async {
-    await _pumpPane(
+    final state = await _pumpPane(
       tester,
       rootListing: _listing(
         '',
@@ -154,6 +227,7 @@ void main() {
         files: [_file('keynote-v2.pdf', size: BigInt.from(50_000_000))],
       ),
     );
+    state.quietByPrefix[''] = _listing('', folders: ['raw/']);
 
     final rowBefore = tester.getRect(find.text('keynote-v2.pdf'));
 
@@ -170,12 +244,39 @@ void main() {
     final rowDuring = tester.getRect(find.text('keynote-v2.pdf'));
     expect(rowDuring, rowBefore);
 
-    // Every verb sits disabled until 4b wires its dialog: tapping a
-    // disabled item leaves the menu open (an ENABLED item would pop it).
-    await tester.tap(find.text('Copy…'), warnIfMissed: false);
+    // Permanently delete is still the disabled verb: tapping it leaves
+    // the menu open (an ENABLED item would pop it).
+    await tester.tap(find.text('Permanently delete…'), warnIfMissed: false);
     await tester.pumpAndSettle();
-    expect(find.text('Copy…'), findsOneWidget,
+    expect(find.text('Permanently delete…'), findsOneWidget,
         reason: 'a disabled verb never closes the menu');
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy…'), findsNothing);
+
+    // Copy… is wired since 4b: it pops the menu and opens the dialog,
+    // which preflights the destination (quiet walk) before enabling
+    // the confirm button.
+    await tester.tap(find.byKey(const ValueKey('kebab:file:keynote-v2.pdf')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Copy…'));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy keynote-v2.pdf to '), findsOneWidget,
+        reason: 'the informative dialog, not an immediate enqueue');
+    expect(state.quietCalls, contains(''));
+
+    // The full route: walk into raw/, confirm — the plan lands as the
+    // enqueueCopyFile verb with the joined destination key.
+    state.quietByPrefix['raw/'] = _listing('raw/');
+    await tester.tap(find.byKey(const Key('dest-sub:raw')));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy keynote-v2.pdf to raw/'), findsOneWidget);
+    expect(find.text('Copy file'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('verb-confirm')));
+    await tester.pumpAndSettle();
+    expect(state.copyCalls.single,
+        ('keynote-v2.pdf', 'raw/keynote-v2.pdf'));
+    expect(state.engineError, isNull);
 
     // Outside tap closes the menu; the row is still there afterwards.
     await tester.tapAt(const Offset(10, 10));

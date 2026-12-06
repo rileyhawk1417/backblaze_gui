@@ -24,6 +24,10 @@ Future<String> errorSentence({required String code}) =>
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TransferEngineHandle>>
 abstract class TransferEngineHandle implements RustOpaqueInterface {
+  /// Per-child truth for 4c's verbose batch rows (T016): snapshots for
+  /// every child, enqueue order, riding the engine's own ledger.
+  Future<List<JobSnapshotDto>?> batchChildSnapshots({required BigInt batchId});
+
   Future<BatchSnapshotDto> batchSnapshot({required BigInt batchId});
 
   Future<List<BatchSnapshotDto>> batchSnapshots();
@@ -35,6 +39,18 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
   /// Drop an engine connection registration (operator action — in-flight
   /// jobs on it fail loud; see app-core docs).
   Future<void> detachConnection({required BigInt engineConnectionId});
+
+  /// Server-side folder copy (T016 4b): the move's fan-out with
+  /// delete_source never set — the source folder is left untouched and
+  /// destination names accumulate. One CopyMove child per cached row;
+  /// oversized children slice server-side (no delete leg to ride).
+  Future<BigInt> enqueueCopyDirectory({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String keyPrefix,
+    required String newPrefix,
+    required Map<String, String> renames,
+  });
 
   /// Server-side copy (T016): source version KEPT. Ids come from the
   /// freshness-scoped browse cache; overwrite into an existing name
@@ -84,12 +100,15 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
 
   /// Server-side folder move (T016): one copy+delete child per cached row
   /// under the prefix; failures are structural and retry_batch_failed
-  /// requeues only the failed children (T015 law).
+  /// requeues only the failed children (T015 law). `renames` carries
+  /// per-child leaf overrides (rel path under `key_prefix` → new leaf)
+  /// minted by the dialog's collision auto-rename (T016 4b).
   Future<BigInt> enqueueMoveDirectory({
     required BigInt engineConnectionId,
     required String bucketId,
     required String keyPrefix,
     required String newPrefix,
+    required Map<String, String> renames,
   });
 
   /// Server-side move of ONE file (T016): copy + delete the source
@@ -187,6 +206,9 @@ enum BatchKindDto {
 
   /// Server-side folder move: one copy+delete child per cached row.
   directoryMove,
+
+  /// Server-side folder copy: the same fan-out, no delete leg.
+  directoryCopy,
 }
 
 /// Aggregated batch truth (derived from the children on every read — never
