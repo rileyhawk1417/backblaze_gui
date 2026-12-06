@@ -1,9 +1,11 @@
 # CURRENT — working board
 
-**Target:** night run — UI slices (T014 browse 2.0, T017 version history + destructive verbs, T015 transfers completion) — waiting on the decision sheet the user is answering (main thread, run 41).
-**Window:** night of 2026-12-06 → 07.
-**Done recently:** T016 finished (engine slices 1–3 + UI 4a/4b/4c, bb6689b/3883e4a) · T017 engine slices 1–3 landed · T028 recycle bin designed (trash-prefix law locked, not started).
-**Next:** 1) user answers the decision sheet; 2) execute agreed slices one at a time; 3) per slice: green suites → two commits → update this file → bank memory.
-**Pointers:** `plan/index.md` is the master task board · `plan/tasks/T*.md` per task · memory holds case law and landed-slice history (search t016 / t017).
+**Target:** night of 2026-12-06→07 — decision sheet ANSWERED (main thread, run 42, 6c46698). Build order: T017 UI POC (two info concepts, gated on user eyeballs) -> T014 browse pagination UI
+  -> T015 completion (history chips, drag-drop, reorder-law tests) -> T028 slices 1-3 (no design needed) -> download skeleton (dedupe ledger OPEN).
+**Window:** night of 2026-12-06 → 07; tier B live legs approved (outside working hours, scratch buckets, passphrase = hard stop). D-tier ops still UNANSWERED (push 44 unpushed, app.db
+  dry-run, watcher).
+**Done recently:** design pass locked (6c46698) · T016 complete (engine 1–3 + UI 4a/4b/4c) · T017 engine slices landed · T028 designed.
+**Next:** execute build order top-down, one slice at a time; per slice: green suites → two commits → update this file → bank memory. POC needs user eyeballs → park slice behind it and continue stack.
+**Pointers:** `plan/index.md` master board · `plan/tasks/T*.md` per task (2026-12-07 design sections) · memory search t016/t017.
 
 <!-- Housekeeping (per AGENTS.md): update at every landing/interrupt; keep ≤15 lines (target, window, done, next, pointers); never journal here; the main run's thread writes it, side chats read. -->
