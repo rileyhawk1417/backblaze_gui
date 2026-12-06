@@ -23,6 +23,41 @@ void main() {
     });
   });
 
+  group('applyDroppedPathToEnqueueForm (T015 drop seam)', () {
+    late Directory dir;
+    late File file;
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('b2gui-drop-');
+      file = File('${dir.path}/clip.mov');
+      file.writeAsStringSync('x');
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    test('a dropped FILE rides the source-pick seam with the name prefilled', () {
+      String? source;
+      String? destination;
+      applyDroppedPathToEnqueueForm(
+        path: file.path,
+        onSource: (p) => source = p,
+        onDestination: (d) => destination = d,
+      );
+      expect(source, file.path);
+      expect(destination, isNull);
+    });
+
+    test('a dropped DIRECTORY rides the destination-pick seam', () {
+      String? source;
+      String? destination;
+      applyDroppedPathToEnqueueForm(
+        path: dir.path,
+        onSource: (p) => source = p,
+        onDestination: (d) => destination = d,
+      );
+      expect(destination, dir.path);
+      expect(source, isNull);
+    });
+  });
+
   group('sourcePathFromPick', () {
     test('passes the picked path through verbatim', () {
       final picked = fs.XFile('/data/raw/blob.bin');

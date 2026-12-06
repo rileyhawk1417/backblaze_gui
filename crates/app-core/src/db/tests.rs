@@ -231,6 +231,26 @@ fn job_row(job_id: u64) -> crate::db::JobRecord {
 }
 
 #[test]
+fn history_lists_newest_first_and_honors_limit() {
+    let db = Database::open_in_memory().unwrap();
+    for id in 1..=5u64 {
+        db.record_history(&history_row(id, "completed", None)).unwrap();
+    }
+    let rows = db.list_history(3).unwrap();
+    assert_eq!(rows.len(), 3, "limit caps the read");
+    assert_eq!(rows[0].job_id, 5, "newest first");
+    assert_eq!(rows[2].job_id, 3);
+
+    // Failed rows carry their sentence verbatim; clean rows carry None.
+    db.record_history(&history_row(9, "failed", Some("sha1 drift")))
+        .unwrap();
+    let rows = db.list_history(10).unwrap();
+    assert_eq!(rows[0].job_id, 9);
+    assert_eq!(rows[0].error.as_deref(), Some("sha1 drift"));
+    assert!(rows[1].error.is_none());
+}
+
+#[test]
 fn history_settles_upsert_last_run_wins_and_clears_the_live_job_row() {
     let db = Database::open_in_memory().unwrap();
     db.record_transfer_job(&job_row(7)).unwrap();

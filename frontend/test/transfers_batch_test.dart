@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:backblaze_gui/pages/transfers_page.dart';
 import 'package:backblaze_gui/src/rust/api/transfer_surface.dart' as transfer;
 import 'package:backblaze_gui/state/app_state.dart';
@@ -262,15 +264,157 @@ void main() {
     expect(find.byKey(const Key('batch-child:9')), findsNothing);
     expect(find.text('… and 1 more'), findsOneWidget);
   });
-}
 
+  // T015 completion — the Active/History chip row over the settled
+  // transfer_history rows. The History view reads the durable table (the
+  // fake serves rows exactly like the bridge would: newest first) and the
+  // live queue keeps streaming into the state maps either way.
+  testWidgets('T015: History chip swaps the queue view for settled rows '
+      'with outcome chips and error sentences', (tester) async {
+    final state = await pump(tester);
+    state.seededHistory.addAll([
+      transfer.TransferHistoryRowDto(
+        jobId: BigInt.from(9),
+        kind: 'upload',
+        bucketId: 'b1',
+        remoteKey: 'report.csv',
+        localPath: '/home/riley/Documents/report.csv',
+        totalBytes: BigInt.from(2048),
+        outcome: 'completed',
+        error: null,
+      ),
+      transfer.TransferHistoryRowDto(
+        jobId: BigInt.from(8),
+        kind: 'download',
+        bucketId: 'b1',
+        remoteKey: 'backups/db.bak',
+        localPath: '/home/riley/Downloads/db.bak',
+        totalBytes: BigInt.from(7),
+        outcome: 'failed',
+        error: 'upload failed - part 2 never acked, disk hiccup',
+      ),
+    ]);
+
+    await tester.tap(find.text('History'));
+    await tester.pumpAndSettle();
+
+    // Settled cards render newest first, with human outcome chips.
+    expect(find.text('report.csv'), findsOneWidget);
+    expect(find.text('2 KiB'), findsOneWidget);
+    expect(find.text('completed'), findsOneWidget);
+    expect(find.text('backups/db.bak'), findsOneWidget);
+    expect(find.text('failed'), findsOneWidget);
+    expect(
+      find.text('upload failed - part 2 never acked, disk hiccup'),
+      findsOneWidget,
+    );
+    // The live queue (batch + standalone cards) is not on this segment.
+    expect(find.text('docs/ → docs2/'), findsNothing);
+
+    // Back to Active: the live rows return exactly as they were.
+    await tester.tap(find.text('Active'));
+    await tester.pumpAndSettle();
+    expect(find.text('docs/ → docs2/'), findsOneWidget);
+    expect(find.text('completed'), findsNothing);
+  });
+
+  testWidgets('T015: empty history says so once loaded', (tester) async {
+    final state = await pump(tester);
+    state.historyGate = Completer();
+    await tester.tap(find.text('History'));
+    await tester.pump(); // gate holds the read open
+    expect(find.text('Loading history…'), findsOneWidget);
+
+    state.historyGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('No settled transfers yet.'), findsOneWidget);
+    expect(find.text('Loading history…'), findsNothing);
+  });
+
+  // Reorder law (user): UI-side sorting and filtering are VIEW concerns —
+  // they must never fight the engine's freshest-wins state maps. Events
+  // that land while History is the shown segment survive the switch back,
+  // render exactly once, and never dupe or lose membership.
+  testWidgets('T015: engine events landing under a History filter stay '
+      'coherent when the Active view returns', (tester) async {
+    final state = await pump(tester);
+    state.historyGate = Completer();
+    await tester.tap(find.text('History'));
+    await tester.pump();
+    expect(find.text('Loading history…'), findsOneWidget);
+
+    // Simulate the engine tail landing while the live queue is hidden:
+    // a new batch with 2 children + a fresh standalone job.
+    final nb = transfer.BatchSnapshotDto(
+      batchId: BigInt.from(99),
+      kind: transfer.BatchKindDto.directoryCopy,
+      name: 'new/ → new2/',
+      state: transfer.BatchStateDto.running,
+      childrenTotal: BigInt.from(2),
+      childrenDone: BigInt.zero,
+      childrenFailed: BigInt.zero,
+      bytesTotal: BigInt.from(10),
+      bytesDone: BigInt.from(3),
+    );
+    state.batches[nb.batchId] = nb;
+    state.batchChildren[nb.batchId] = [
+      addChild(BigInt.from(11), 'new2/x.txt', state: transfer.JobStateDto.done),
+      addChild(BigInt.from(12), 'new2/y.txt', state: transfer.JobStateDto.running),
+    ];
+    state.jobs[BigInt.from(11)] = state.batchChildren[nb.batchId]!.first;
+    state.jobs[BigInt.from(12)] = state.batchChildren[nb.batchId]!.last;
+    final solo = addChild(BigInt.from(77), 'standalone.bin', state: transfer.JobStateDto.queued);
+    state.jobs[solo.jobId] = solo;
+    state.notifyListeners();
+
+    // Release the (already-completed-by-test) gate and open the empty
+    // history view, then return to Active.
+    state.historyGate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('No settled transfers yet.'), findsOneWidget);
+
+    await tester.tap(find.text('Active'));
+    await tester.pumpAndSettle();
+
+    // The new batch shows once; children never leak into the flat list.
+    expect(find.text('new/ → new2/'), findsOneWidget);
+    expect(find.byKey(const ValueKey('batch:99')), findsOneWidget);
+    expect(find.text('new2/x.txt'), findsNothing);
+    // The standalone job rides the flat list exactly once.
+    expect(find.text('standalone.bin'), findsOneWidget);
+    // The old batch survived the round trip unharmed.
+    expect(find.text('docs/ → docs2/'), findsOneWidget);
+  });
+}
 /// Seeds state directly; bridge handles stay null so no wire call can
 /// fire. Batch verbs record their calls instead of reaching the engine.
+
+
 class FakeEngineState extends AppState {
   final List<(String, BigInt)> batchVerbCalls = [];
 
+  /// T015 completion — History chip seam: rows the fake's refreshHistory
+  /// serves instead of the FRB read. [historyGate] (when present) holds the
+  /// read open so the loading row is observable.
+  final List<transfer.TransferHistoryRowDto> seededHistory = [];
+  Completer<void>? historyGate;
+
   @override
   bool get isConnected => true;
+
+  @override
+  Future<void> refreshHistory() async {
+    historyLoading = true;
+    notifyListeners();
+    final gate = historyGate?.future ?? Future.value();
+    await gate;
+    historyRows
+      ..clear()
+      ..addAll(seededHistory);
+    historyLoaded = true;
+    historyLoading = false;
+    notifyListeners();
+  }
 
   @override
   Future<void> pauseBatch(BigInt batchId) async {
