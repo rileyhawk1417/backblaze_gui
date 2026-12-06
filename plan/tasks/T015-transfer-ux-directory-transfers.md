@@ -63,7 +63,7 @@ Desktop transfer experience: queue view, drag-and-drop, **directory uploads/down
 
 ## Done-conditions
 
-- [ ] Multi-GB directory upload runs, is pausable/cancelable/resumable end-to-end — data layer landed (law 2/5: big-file plan + per-child checkpoints + batch verbs); the END-TO-END check rides the queue-screen design pass
+- [ ] Multi-GB directory upload runs, is pausable/cancelable/resumable end-to-end — data layer landed (law 2/5: big-file plan + per-child checkpoints + batch verbs); the END-TO-END check rides the queue-screen design pass — END-TO-END check deferred to the live tier-B leg (T016 S2 budget)
 - [x] Failed sub-file in a directory transfer doesn't wedge the batch; retry completes it — landed (laws 1/4; derivation test pins the Failed state, `retry_batch_failed` requeues only failures); live proof when the UI ships
 - [x] All engine error states render as human sentences (taxonomy mapping review) — the mapping table landed; review `error_sentences.rs`, wire at the design pass
 
@@ -79,3 +79,26 @@ Desktop transfer experience: queue view, drag-and-drop, **directory uploads/down
   concern; widget tests pin that reorder/sort does not fight live updates.
 - The multi-GB directory end-to-END check rides the live leg (tier B approved) merged into
   the T016 S2 ~5.2 GB budget (one synthetic tree drives both) — agreed.
+
+### COMPLETION SLICE LANDED (2026-12-08 night, mocked) — af43018 / ab792f3
+
+- Active/History `SegmentedButton` chips on `transfers_page.dart` — filtering is a VIEW
+  concern; engine events keep landing on the state maps either way (freshest-wins law),
+  so switching chips re-renders the exact current truth, no fighting, no dupes.
+- History rows come from the DURABLE `transfer_history` table: `db.list_history(limit)`
+  (newest-first) + best-effort bridge fn `list_transfer_history(limit)` (broken db →
+  empty vec, matches the DbHistory sink law) + FRB-generated
+  `TransferHistoryRowDto`. Rows: kind icon · name (remote key, local path fallback) ·
+  bytes · outcome chip (completed/cancelled/failed) · error sentence when present.
+- `refreshHistory()` is a lazy one-shot in `app_state.dart` (limit 200, `historyLoaded`
+  guard, failed read leaves load marked → never spins); chip switch never re-reads.
+- Drag-and-drop enqueue via `desktop_drop: ^0.5.0` rides the OS-picker seams:
+  `applyDroppedPathToEnqueueForm` — dropped folder = destination pick, dropped file =
+  source pick with name prefilled (test-verified with real temp file/dir).
+- Reorder-law test pinned (user law): engine events landing while History is shown stay
+  coherent when Active returns — new batch renders once, children never leak into the
+  flat standalone list.
+- Suites: app-core 175, bridge 16, frontend 79 (5 new), analyze clean, both `--skip`
+  fences observed.
+- Still open: multi-GB end-to-end rides the tier-B live leg (T016 S2 budget); history
+  rows currently have no per-row verb menu (future decision if wanted).
