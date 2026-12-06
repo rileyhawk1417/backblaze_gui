@@ -7,8 +7,8 @@
 use crate::error::B2Error;
 use crate::session::B2Session;
 use crate::types::buckets::{
-    BucketInfo, CreateBucketRequest, DeleteBucketRequest, ListBucketsRequest, ListBucketsResponse,
-    UpdateBucketRequest,
+    BucketInfo, CreateBucketRequest, DeleteBucketRequest, GetBucketRequest, LifecycleRule,
+    ListBucketsRequest, ListBucketsResponse, UpdateBucketRequest,
 };
 
 impl B2Session {
@@ -40,8 +40,38 @@ impl B2Session {
         self.post_json("b2_list_buckets", &body).await
     }
 
+    /// `b2_get_bucket` — one bucket by id, full shape (T028 slice 1: this is
+    /// how the recycle-bin feature OBSERVES the trash rule, including rules
+    /// managed elsewhere, e.g. in the web console).
+    pub async fn get_bucket(&self, bucket_id: &str) -> Result<BucketInfo, B2Error> {
+        let body = GetBucketRequest {
+            account_id: self.account_id().await,
+            bucket_id: bucket_id.to_owned(),
+        };
+        self.post_json("b2_get_bucket", &body).await
+    }
+
+    /// `b2_update_bucket` — set the lifecycle rules. `[]` (an empty vec)
+    /// clears every rule — the wire difference between "absent" (leave
+    /// alone) and "present and empty" is carried by the serde skip; we
+    /// always send a present array. Only lifecycle rides here; the v0
+    /// `bucket_type` flip stays on `update_bucket`.
+    pub async fn update_bucket_lifecycle(
+        &self,
+        bucket_id: &str,
+        rules: Vec<LifecycleRule>,
+    ) -> Result<BucketInfo, B2Error> {
+        let body = UpdateBucketRequest {
+            account_id: self.account_id().await,
+            bucket_id: bucket_id.to_owned(),
+            bucket_type: None,
+            lifecycle_rules: Some(rules),
+        };
+        self.post_json("b2_update_bucket", &body).await
+    }
+
     /// `b2_update_bucket` — v0 changes only `bucket_type`. The rest of the
-    /// mutable surface (bucketInfo, lifecycle, CORS, SSE defaults) waits for
+    /// mutable surface (bucketInfo, CORS, SSE defaults) waits for
     /// the features that need it (grow-then-split).
     pub async fn update_bucket(
         &self,
@@ -52,6 +82,7 @@ impl B2Session {
             account_id: self.account_id().await,
             bucket_id: bucket_id.to_owned(),
             bucket_type: Some(bucket_type.to_owned()),
+            lifecycle_rules: None,
         };
         self.post_json("b2_update_bucket", &body).await
     }
@@ -68,7 +99,86 @@ impl B2Session {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use crate::types::buckets::ListBucketsResponse;
+
+    /// T028 slice 1: the trash feature reads bucket lifecycle rules — the
+    /// decode must be TYPED (the harness-era opaque Value would have left
+    /// the rule write path verifying nothing). Wire fixture from the
+    /// b2_get_bucket/list docs shape, camelCase throughout.
+    #[test]
+    fn bucket_with_lifecycle_rules_decodes_typed() {
+        let json = r#"{
+            "accountId": "a", "bucketId": "b1", "bucketName": "n1",
+            "bucketType": "allPrivate", "bucketInfo": {}, "corsRules": [],
+            "defaultServerSideEncryption": {
+                "isClientAuthorizedToRead": true,
+                "value": {"mode": "none", "algorithm": null} },
+            "fileLockConfiguration": {
+                "isClientAuthorizedToRead": true,
+                "value": {"isFileLockEnabled": false,
+                          "defaultRetention": {"mode": null, "period": null}} },
+            "lifecycleRules": [ {
+                "fileNamePrefix": "trash/",
+                "daysFromUploadingToHiding": 1,
+                "daysFromHidingToDeleting": 7
+            } ],
+            "replicationConfiguration": {"isClientAuthorizedToRead": true, "value": null},
+            "options": ["s3"], "revision": 3
+        }"#;
+        let info: BucketInfo = serde_json::from_str(json).expect("bucket shape");
+        let rules = info.lifecycle_rules.expect("typed rules");
+        assert_eq!(rules.len(), 1);
+        assert_eq!(
+            rules[0],
+            LifecycleRule {
+                file_name_prefix: "trash/".into(),
+                days_from_uploading_to_hiding: 1,
+                days_from_hiding_to_deleting: 7,
+            }
+        );
+        // Docs-shape extras per rule (serverSideEncryption) decode away.
+        let json_extra = json.replace(
+            "\"daysFromHidingToDeleting\": 7",
+            "\"daysFromHidingToDeleting\": 7, \"serverSideEncryption\": null",
+        );
+        let info: BucketInfo = serde_json::from_str(&json_extra).expect("extra fields");
+        assert_eq!(info.lifecycle_rules.unwrap()[0], rules[0]);
+    }
+
+    /// The lifecycle write always sends a PRESENT rules array (so an empty
+    /// vec clears on the wire) and the skip never leaks a null lifecycle.
+    #[test]
+    fn lifecycle_update_writes_present_array_even_when_empty() {
+        use crate::types::buckets::{GetBucketRequest, UpdateBucketRequest};
+        let req = GetBucketRequest {
+            account_id: "a".into(),
+            bucket_id: "b1".into(),
+        };
+        let body = serde_json::to_value(&req).expect("get encodes");
+        assert_eq!(body["bucketId"], "b1");
+
+        let req = UpdateBucketRequest {
+            account_id: "a".into(),
+            bucket_id: "b1".into(),
+            bucket_type: None,
+            lifecycle_rules: Some(vec![]),
+        };
+        let body = serde_json::to_value(&req).expect("clear encodes");
+        assert_eq!(body["lifecycleRules"], serde_json::json!([]));
+        assert!(body.get("bucketType").is_none(), "v0 field stays out");
+
+        let req = UpdateBucketRequest {
+            account_id: "a".into(),
+            bucket_id: "b1".into(),
+            bucket_type: Some("allPrivate".into()),
+            lifecycle_rules: Some(vec![LifecycleRule::trash(7)]),
+        };
+        let body = serde_json::to_value(&req).expect("rule encodes");
+        assert_eq!(body["lifecycleRules"][0]["fileNamePrefix"], "trash/");
+        assert_eq!(body["lifecycleRules"][0]["daysFromUploadingToHiding"], 1);
+        assert_eq!(body["lifecycleRules"][0]["daysFromHidingToDeleting"], 7);
+    }
 
     /// The wire list response is `{buckets: [...], nextBucketId}` — the
     /// harness aliased this to BucketInfo, which cannot decode it.

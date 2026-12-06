@@ -11,6 +11,30 @@ use serde::{Deserialize, Serialize};
 
 use super::files::ServerSideEncryptionValue;
 
+/// One `b2_*_bucket` lifecycle rule (T028 slice 1). The wire allows a
+/// serverSideEncryption field per rule too; we never set one, and decode
+/// ignores it (serde keeps unknown fields only when asked to deny them).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LifecycleRule {
+    pub file_name_prefix: String,
+    pub days_from_uploading_to_hiding: u32,
+    pub days_from_hiding_to_deleting: u32,
+}
+
+impl LifecycleRule {
+    /// The T028 trash rule: copies under `trash/` hide ~1 day after they
+    /// arrive, then purge ~N days after hiding. Server-side timing — the
+    /// UI deadline is always approximate (B2 evaluates periodically).
+    pub fn trash(days_to_purge_after_hide: u32) -> Self {
+        Self {
+            file_name_prefix: "trash/".to_owned(),
+            days_from_uploading_to_hiding: 1,
+            days_from_hiding_to_deleting: days_to_purge_after_hide,
+        }
+    }
+}
+
 /// `value` half of `defaultServerSideEncryption`. Option because a bucket
 /// with no SSE default is authorized-but-empty; the live gate shows truth.
 #[derive(Deserialize, Debug, Clone)]
@@ -73,8 +97,8 @@ pub struct BucketInfo {
     pub cors_rules: Option<Vec<serde_json::Value>>,
     pub default_server_side_encryption: DefaultServerSideEncryption,
     pub file_lock_configuration: FileLockConfiguration,
-    // TODO(t004): verify live — rule objects kept opaque.
-    pub lifecycle_rules: Option<Vec<serde_json::Value>>,
+    // T028 slice 1: typed — the trash feature reads AND writes these.
+    pub lifecycle_rules: Option<Vec<LifecycleRule>>,
     pub options: Vec<String>,
     pub replication_configuration: ReplicationConfiguration,
     pub revision: u32,
@@ -124,4 +148,15 @@ pub(crate) struct UpdateBucketRequest {
     pub bucket_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bucket_type: Option<String>,
+    /// Absent = leave the rules unchanged; `Some(vec![])` (empty array on
+    /// the wire) = clear every rule. Never `Some(null)`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lifecycle_rules: Option<Vec<LifecycleRule>>,
+}
+
+#[derive(Serialize, Debug)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct GetBucketRequest {
+    pub account_id: String,
+    pub bucket_id: String,
 }
