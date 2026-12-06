@@ -5,6 +5,7 @@ import '../state/app_state.dart';
 import '../util/format.dart';
 import '../widgets/verb_dialogs.dart';
 import '../widgets/verb_menu.dart';
+import '../widgets/version_history.dart';
 
 /// Storage browser: buckets on the left, the selected bucket's folder tree
 /// on the right (T016 4a — breadcrumb drill-down riding T014's
@@ -21,22 +22,30 @@ class StoragePage extends StatelessWidget {
     }
     return Padding(
       padding: const EdgeInsets.all(16),
-      child: LayoutBuilder(builder: (context, constraints) {
-        final wide = constraints.maxWidth > 880;
-        final buckets = _BucketPane(state: state);
-        final files = FilesPane(state: state);
-        if (wide) {
-          return Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth > 880;
+          final buckets = _BucketPane(state: state);
+          final files = FilesPane(state: state);
+          if (wide) {
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(width: 300, child: buckets),
+                const VerticalDivider(),
+                Expanded(child: files),
+              ],
+            );
+          }
+          return Column(
             children: [
-              SizedBox(width: 300, child: buckets),
-              const VerticalDivider(),
+              buckets,
+              const Divider(),
               Expanded(child: files),
             ],
           );
-        }
-        return Column(children: [buckets, const Divider(), Expanded(child: files)]);
-      }),
+        },
+      ),
     );
   }
 }
@@ -85,7 +94,10 @@ class _BucketPane extends StatelessWidget {
           ],
         ),
         if (state.buckets.isEmpty)
-          const Padding(padding: EdgeInsets.symmetric(vertical: 12), child: Text('(none visible)')),
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 12),
+            child: Text('(none visible)'),
+          ),
         for (final bucket in state.buckets)
           ListTile(
             selected: bucket == state.selectedBucket,
@@ -102,10 +114,7 @@ class _BucketPane extends StatelessWidget {
 /// `docs › photos` after the bucket chip. Tap a chip to drill to it.
 List<String> _prefixSegments(String prefix) => prefix.isEmpty
     ? const []
-    : prefix
-        .split('/')
-        .where((s) => s.isNotEmpty)
-        .toList(growable: false);
+    : prefix.split('/').where((s) => s.isNotEmpty).toList(growable: false);
 
 /// Public for widget tests: the pane under the `isConnected` gate.
 class FilesPane extends StatefulWidget {
@@ -131,8 +140,59 @@ class FilesPaneState extends State<FilesPane> {
     final state = AppStateScope.of(context, listen: false);
     final bucket = state.selectedBucket;
     if (bucket == null) return;
-    final verb = await showRowVerbMenu(context, rowGlobalOffset);
-    if (verb == null || verb == RowVerb.deletePermanently) return;
+    final verb = await showRowVerbMenu(
+      context,
+      rowGlobalOffset,
+      isFolder: file == null,
+    );
+    if (verb == null || !context.mounted) return;
+    if (verb == RowVerb.versionHistory && file != null) {
+      await showVersionHistoryDialog(
+        context,
+        bucketName: bucket.bucketName,
+        key: file.key,
+        loader: () => state.listFileVersions(bucket.bucketId, file.key),
+        ops: VersionHistoryOps(
+          onRestore: (versionFileId) async =>
+              await state.restoreVersion(
+                bucketId: bucket.bucketId,
+                key: file.key,
+                versionFileId: versionFileId,
+              ) !=
+              null,
+          onUnhide: () async {
+            await state.unhideVersion(bucketId: bucket.bucketId, key: file.key);
+            return state.engineError == null;
+          },
+          onDeleteKeyPermanently: () => state.deleteKeyPermanently(
+            bucketId: bucket.bucketId,
+            key: file.key,
+          ),
+        ),
+      );
+      return;
+    }
+    if (verb == RowVerb.deletePermanently && file != null) {
+      // The shared two-step confirm needs the honest count + bytes — the
+      // frozen-plan walk (T017 slice-3 law) IS that source.
+      final listing = await state.listFileVersions(bucket.bucketId, file.key);
+      if (!context.mounted || listing == null) return;
+      final bytes = listing.rows
+          .where((r) => !r.deleteMarker)
+          .fold<BigInt>(BigInt.zero, (acc, r) => acc + r.contentLength);
+      await showPermDeleteConfirm(
+        context,
+        key: listing.key,
+        count: listing.rows.length,
+        markers: listing.rows.where((r) => r.deleteMarker).length,
+        bytes: bytes,
+        onConfirm: () => state.deleteKeyPermanently(
+          bucketId: bucket.bucketId,
+          key: file.key,
+        ),
+      );
+      return;
+    }
     final kind = switch (verb) {
       RowVerb.copy => VerbKind.copy,
       RowVerb.move => VerbKind.move,
@@ -159,8 +219,12 @@ class FilesPaneState extends State<FilesPane> {
                 .toList(),
           );
     if (!context.mounted) return;
-    final plan = await showVerbDialog(context, request,
-        loader: state.listFolderQuiet, bucketName: bucket.bucketName);
+    final plan = await showVerbDialog(
+      context,
+      request,
+      loader: state.listFolderQuiet,
+      bucketName: bucket.bucketName,
+    );
     if (plan == null || !context.mounted) return;
     final destPrefix = plan.destPrefix;
     switch ((kind, request.isFolder)) {
@@ -216,7 +280,9 @@ class FilesPaneState extends State<FilesPane> {
     // rebuild when browse state changes even if its parent skipped.
     final state = AppStateScope.of(context, listen: true);
     final bucket = state.selectedBucket;
-    if (bucket == null) return const Center(child: Text('Pick a bucket to browse.'));
+    if (bucket == null) {
+      return const Center(child: Text('Pick a bucket to browse.'));
+    }
     final theme = Theme.of(context);
     final listing = state.browseListing;
     final segments = _prefixSegments(state.browsePrefix);
@@ -226,13 +292,19 @@ class FilesPaneState extends State<FilesPane> {
         Row(
           children: [
             Expanded(
-              child: Text('Files in ${bucket.bucketName}', style: theme.textTheme.titleMedium),
+              child: Text(
+                'Files in ${bucket.bucketName}',
+                style: theme.textTheme.titleMedium,
+              ),
             ),
             IconButton(
               tooltip: 'Refresh folder',
               onPressed: state.loadingFolder
                   ? null
-                  : () => state.openFolder(state.browsePrefix, forceRefresh: true),
+                  : () => state.openFolder(
+                      state.browsePrefix,
+                      forceRefresh: true,
+                    ),
               icon: const Icon(Icons.refresh),
             ),
           ],
@@ -246,7 +318,12 @@ class FilesPaneState extends State<FilesPane> {
             spacing: 2,
             runSpacing: 4,
             children: [
-              _crumb(context, bucket.bucketName, '', isCurrent: segments.isEmpty),
+              _crumb(
+                context,
+                bucket.bucketName,
+                '',
+                isCurrent: segments.isEmpty,
+              ),
               for (var i = 0; i < segments.length; i++)
                 _crumb(
                   context,
@@ -260,12 +337,18 @@ class FilesPaneState extends State<FilesPane> {
         if (state.browseError != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(state.browseError!, style: TextStyle(color: theme.colorScheme.error)),
+            child: Text(
+              state.browseError!,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
           ),
         if (state.engineError != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(state.engineError!, style: TextStyle(color: theme.colorScheme.error)),
+            child: Text(
+              state.engineError!,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
           ),
         if (state.loadingFolder)
           const Padding(
@@ -292,7 +375,9 @@ class FilesPaneState extends State<FilesPane> {
                     key: ValueKey('folder:${listing.prefix}$folder'),
                     name: folder,
                     hovered: _hoveredKey == 'folder:$folder',
-                    onHover: (h) => setState(() => _hoveredKey = h ? 'folder:$folder' : null),
+                    onHover: (h) => setState(
+                      () => _hoveredKey = h ? 'folder:$folder' : null,
+                    ),
                     onOpen: () => state.openFolder('${listing.prefix}$folder'),
                     onMenu: (context, offset) =>
                         _onRowMenu(context, offset, folderName: folder),
@@ -302,8 +387,11 @@ class FilesPaneState extends State<FilesPane> {
                     key: ValueKey('file:${f.key}'),
                     entry: f,
                     hovered: _hoveredKey == 'file:${f.key}',
-                    onHover: (h) => setState(() => _hoveredKey = h ? 'file:${f.key}' : null),
-                    onMenu: (context, offset) => _onRowMenu(context, offset, file: f),
+                    onHover: (h) => setState(
+                      () => _hoveredKey = h ? 'file:${f.key}' : null,
+                    ),
+                    onMenu: (context, offset) =>
+                        _onRowMenu(context, offset, file: f),
                   ),
               ],
             ),
@@ -319,22 +407,25 @@ class FilesPaneState extends State<FilesPane> {
     required bool isCurrent,
   }) {
     final state = AppStateScope.of(context, listen: false);
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      InkWell(
-        onTap: state.loadingFolder ? null : () => state.openFolder(prefix),
-        borderRadius: BorderRadius.circular(4),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-          child: Text(
-            label,
-            style: isCurrent
-                ? const TextStyle(fontWeight: FontWeight.w600)
-                : TextStyle(color: Theme.of(context).colorScheme.primary),
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: state.loadingFolder ? null : () => state.openFolder(prefix),
+          borderRadius: BorderRadius.circular(4),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+            child: Text(
+              label,
+              style: isCurrent
+                  ? const TextStyle(fontWeight: FontWeight.w600)
+                  : TextStyle(color: Theme.of(context).colorScheme.primary),
+            ),
           ),
         ),
-      ),
-      if (!isCurrent) const Text('  ›  '),
-    ]);
+        if (!isCurrent) const Text('  ›  '),
+      ],
+    );
   }
 }
 
@@ -487,7 +578,9 @@ class _Kebab extends StatelessWidget {
       icon: Icon(
         Icons.more_vert,
         size: 18,
-        color: visible ? Theme.of(context).colorScheme.onSurface : Colors.transparent,
+        color: visible
+            ? Theme.of(context).colorScheme.onSurface
+            : Colors.transparent,
       ),
     );
   }

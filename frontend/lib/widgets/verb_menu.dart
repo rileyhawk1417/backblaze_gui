@@ -8,17 +8,35 @@ import 'package:flutter/material.dart';
 /// same trigger (kebab on hover, right-click) serves file and folder rows.
 ///
 /// Copy/Move/Rename are live since 4b: each opens its single informative
-/// dialog (collision card included). Permanently delete stays disabled —
-/// its two-step destructive confirm (T013 law tier) lands with a later
-/// slice.
-enum RowVerb { copy, move, rename, deletePermanently }
+/// dialog (collision card included). `versionHistory` + `deletePermanently`
+/// are file-row-only (T017 UI slice): history opens the shared version-
+/// history dialog; permanent delete rides the exact same two-step confirm
+/// component the history dialog uses.
+enum RowVerb { copy, move, rename, versionHistory, deletePermanently }
 
 /// Opens the verb menu anchored near [position] (global coordinates — the
 /// caller maps its kebab's RenderBox). Returns the picked verb, or null
-/// when dismissed outside.
-Future<RowVerb?> showRowVerbMenu(BuildContext context, Offset position) {
-  final overlay =
-      Overlay.of(context).context.findRenderObject()! as RenderBox;
+/// when dismissed outside. File rows also get the T017 verbs (version
+/// history + permanent delete) while folder rows stay on the fan-out set.
+Future<RowVerb?> showRowVerbMenu(
+  BuildContext context,
+  Offset position, {
+  bool isFolder = false,
+}) {
+  final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
+  final fileItems = isFolder
+      ? const <PopupMenuEntry<RowVerb>>[]
+      : const <PopupMenuEntry<RowVerb>>[
+          PopupMenuDivider(),
+          PopupMenuItem<RowVerb>(
+            value: RowVerb.versionHistory,
+            child: Text('Version history…'),
+          ),
+          PopupMenuItem<RowVerb>(
+            value: RowVerb.deletePermanently,
+            child: Text('Permanently delete…'),
+          ),
+        ];
   return showMenu<RowVerb>(
     context: context,
     position: RelativeRect.fromLTRB(
@@ -27,19 +45,14 @@ Future<RowVerb?> showRowVerbMenu(BuildContext context, Offset position) {
       overlay.size.width - position.dx,
       overlay.size.height - position.dy,
     ),
-    items: const [
-      PopupMenuItem<RowVerb>(value: RowVerb.copy, child: Text('Copy…')),
-      PopupMenuItem<RowVerb>(value: RowVerb.move, child: Text('Move…')),
-      PopupMenuItem<RowVerb>(value: RowVerb.rename, child: Text('Rename…')),
-      PopupMenuDivider(),
-      PopupMenuItem<RowVerb>(
-        enabled: false,
-        value: RowVerb.deletePermanently,
-        child: Tooltip(
-          message: 'Its two-step confirm flow lands with a later slice',
-          child: Text('Permanently delete…'),
-        ),
+    items: [
+      const PopupMenuItem<RowVerb>(value: RowVerb.copy, child: Text('Copy…')),
+      const PopupMenuItem<RowVerb>(value: RowVerb.move, child: Text('Move…')),
+      const PopupMenuItem<RowVerb>(
+        value: RowVerb.rename,
+        child: Text('Rename…'),
       ),
+      ...fileItems,
     ],
   );
 }

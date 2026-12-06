@@ -6,6 +6,7 @@ import '../src/rust/api/app_surface.dart';
 import '../src/rust/api/browse_surface.dart' as browse;
 import '../src/rust/api/transfer_surface.dart' as transfer;
 import '../src/rust/api/vault_surface.dart' as vault;
+import '../src/rust/api/versions_surface.dart' as versions;
 
 /// Slice-1 state: one live connection + the storage browser.
 ///
@@ -836,6 +837,118 @@ class AppState extends ChangeNotifier {
     );
   }
 
+  /// T017 UI slice — one key's version stack, walked LIVE per the slice-1
+  /// law (no cache). Null means no connection/bucket or a refused walk —
+  /// the capability gate refuses LOUD (BridgeError) and its sentence lands
+  /// in the page banner.
+  Future<versions.VersionListingDto?> listFileVersions(
+    String bucketId,
+    String key,
+  ) async {
+    final handle = connection;
+    if (handle == null || bucketId.isEmpty) {
+      engineError = 'no connection to list version history against';
+      notifyListeners();
+      return null;
+    }
+    try {
+      return await handle.listFileVersions(bucketId: bucketId, key: key);
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// T017 UI slice — restore ONE version: the engine copies its content
+  /// in as a NEW version of the same key (pure-copy accumulation law; the
+  /// previous head survives). Returns the job id when enqueued.
+  Future<BigInt?> restoreVersion({
+    required String bucketId,
+    required String key,
+    required String versionFileId,
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return null;
+    }
+    try {
+      final id = await engineHandle.enqueueRestoreVersion(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        key: key,
+        versionFileId: versionFileId,
+      );
+      engineError = null;
+      return id;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      return null;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// T017 UI slice — remove the key's newest hide marker (b2 unhide
+  /// semantics); the name lists again. Nothing is copied.
+  Future<void> unhideVersion({
+    required String bucketId,
+    required String key,
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return;
+    }
+    try {
+      await engineHandle.unhideFile(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        key: key,
+      );
+      engineError = null;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// T017 UI slice — permanent delete of ONE key: the frozen-plan engine
+  /// job (slice 3) destroys every version incl. its hide marker. Returns
+  /// true when the job was enqueued.
+  Future<bool> deleteKeyPermanently({
+    required String bucketId,
+    required String key,
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return false;
+    }
+    try {
+      await engineHandle.enqueueDeleteKeyPermanently(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        key: key,
+      );
+      engineError = null;
+      return true;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      return false;
+    } finally {
+      notifyListeners();
+    }
+  }
+
   Future<void> pauseJob(BigInt jobId) async {
     try {
       await engine?.pauseJob(jobId: jobId);
@@ -960,10 +1073,7 @@ class AppState extends ChangeNotifier {
   /// prefix with `forceRefresh` for the explicit refresh button). The
   /// freshness law lives app-core-side; the UI just shows what comes back
   /// — cache-served or walked — and surfaces truncation honestly.
-  Future<void> openFolder(
-    String prefix, {
-    bool forceRefresh = false,
-  }) async {
+  Future<void> openFolder(String prefix, {bool forceRefresh = false}) async {
     final bucket = selectedBucket;
     final handle = connection;
     if (bucket == null || handle == null) return;
@@ -980,10 +1090,10 @@ class AppState extends ChangeNotifier {
       final listing = browseLoader != null
           ? await browseLoader!(bucket, prefix, forceRefresh: forceRefresh)
           : await handle.listFolder(
-                bucketId: bucket.bucketId,
-                prefix: prefix,
-                forceRefresh: forceRefresh,
-              );
+              bucketId: bucket.bucketId,
+              prefix: prefix,
+              forceRefresh: forceRefresh,
+            );
       // Trust the walk's normalization: the stored key IS what the server
       // answered for (never a locally-reconstructed prefix).
       browsePrefix = listing.prefix;

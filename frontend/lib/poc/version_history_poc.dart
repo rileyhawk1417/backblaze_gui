@@ -32,8 +32,8 @@ void main(List<String> args) {
     _ when args.contains('dialog') || envMode == 'dialog' => PocMode.dialog,
     _ => PocMode.row,
   };
-  final dark = args.contains('--dark') ||
-      Platform.environment['POC_DARK'] == '1';
+  final dark =
+      args.contains('--dark') || Platform.environment['POC_DARK'] == '1';
   final autoOpen = Platform.environment['POC_DIALOG_AUTO'] == '1';
   runApp(PocApp(mode: mode, dark: dark, autoOpenDialog: autoOpen));
 }
@@ -63,63 +63,62 @@ class PocVersion {
 /// Freshest first — the walk returns newest-first; a restore lands a new row
 /// at the top (accumulation made visible).
 List<PocVersion> pocSyntheticVersions() => [
-      PocVersion(
-        fileId: '4_v7_keynote_head',
-        action: 'upload',
-        uploadedAt: _headTime,
-        sizeBytes: BigInt.from(3250585),
-        sha1: 'e4c1f8b2a7d9006b5c31f2a90f8d7e6b5a4c3d21',
-      ),
-      // Same content as the head (same sha1): demonstrates the disabled
-      // restore with "already the current content" honesty.
-      PocVersion(
-        fileId: '4_v6_keynote',
-        action: 'upload',
-        uploadedAt: _v6Time,
-        sizeBytes: BigInt.from(3250585),
-        sha1: 'e4c1f8b2a7d9006b5c31f2a90f8d7e6b5a4c3d21',
-        alreadyCurrent: true,
-      ),
-      PocVersion(
-        fileId: '4_v5_keynote',
-        action: 'upload',
-        uploadedAt: _v5Time,
-        sizeBytes: BigInt.from(3180007),
-        sha1: '9b2e7c4a1d80f3e6b5a4c3d21e9b8c7a6d5f4e30',
-      ),
-      PocVersion(
-        fileId: '4_v4_keynote',
-        action: 'hide',
-        uploadedAt: _v4Time,
-        sizeBytes: BigInt.zero,
-        sha1: '0000000000000000000000000000000000000000',
-        hidden: true,
-      ),
-      PocVersion(
-        fileId: '4_v3_keynote',
-        action: 'upload',
-        uploadedAt: _v3Time,
-        sizeBytes: BigInt.from(4283219),
-        sha1: '1f3d5b7a9c0e2f4a6b8c0d1e2f3a4b5c6d7e8f90',
-      ),
-      PocVersion(
-        fileId: '4_v2_keynote',
-        action: 'upload',
-        uploadedAt: _v2Time,
-        sizeBytes: BigInt.from(4283219),
-        sha1: '0e2f4a6b8c0d1e2f3a4b5c6d7e8f901f3d5b7a9c',
-      ),
-      PocVersion(
-        fileId: '4_v1_keynote',
-        action: 'upload',
-        uploadedAt: _v1Time,
-        sizeBytes: BigInt.from(10485760),
-        sha1: 'd5b7a9c0e2f4a6b8c0d1e2f3a4b5c6d7e8f901f3',
-      ),
-    ];
+  PocVersion(
+    fileId: '4_v7_keynote_head',
+    action: 'upload',
+    uploadedAt: _headTime,
+    sizeBytes: BigInt.from(3250585),
+    sha1: 'e4c1f8b2a7d9006b5c31f2a90f8d7e6b5a4c3d21',
+  ),
+  // Same content as the head (same sha1): demonstrates the disabled
+  // restore with "already the current content" honesty.
+  PocVersion(
+    fileId: '4_v6_keynote',
+    action: 'upload',
+    uploadedAt: _v6Time,
+    sizeBytes: BigInt.from(3250585),
+    sha1: 'e4c1f8b2a7d9006b5c31f2a90f8d7e6b5a4c3d21',
+    alreadyCurrent: true,
+  ),
+  PocVersion(
+    fileId: '4_v5_keynote',
+    action: 'upload',
+    uploadedAt: _v5Time,
+    sizeBytes: BigInt.from(3180007),
+    sha1: '9b2e7c4a1d80f3e6b5a4c3d21e9b8c7a6d5f4e30',
+  ),
+  PocVersion(
+    fileId: '4_v4_keynote',
+    action: 'hide',
+    uploadedAt: _v4Time,
+    sizeBytes: BigInt.zero,
+    sha1: '0000000000000000000000000000000000000000',
+    hidden: true,
+  ),
+  PocVersion(
+    fileId: '4_v3_keynote',
+    action: 'upload',
+    uploadedAt: _v3Time,
+    sizeBytes: BigInt.from(4283219),
+    sha1: '1f3d5b7a9c0e2f4a6b8c0d1e2f3a4b5c6d7e8f90',
+  ),
+  PocVersion(
+    fileId: '4_v2_keynote',
+    action: 'upload',
+    uploadedAt: _v2Time,
+    sizeBytes: BigInt.from(4283219),
+    sha1: '0e2f4a6b8c0d1e2f3a4b5c6d7e8f901f3d5b7a9c',
+  ),
+  PocVersion(
+    fileId: '4_v1_keynote',
+    action: 'upload',
+    uploadedAt: _v1Time,
+    sizeBytes: BigInt.from(10485760),
+    sha1: 'd5b7a9c0e2f4a6b8c0d1e2f3a4b5c6d7e8f901f3',
+  ),
+];
 
-DateTime _ms(int ms) =>
-    DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
+DateTime _ms(int ms) => DateTime.fromMillisecondsSinceEpoch(ms, isUtc: true);
 
 final _headTime = _ms(1796407920000);
 final _v6Time = _ms(1796118000000);
@@ -167,7 +166,11 @@ class PocApp extends StatelessWidget {
 }
 
 class PocHomePage extends StatefulWidget {
-  const PocHomePage({super.key, required this.mode, this.autoOpenDialog = false});
+  const PocHomePage({
+    super.key,
+    required this.mode,
+    this.autoOpenDialog = false,
+  });
 
   final PocMode mode;
   final bool autoOpenDialog;
@@ -210,7 +213,8 @@ class PocHomePageState extends State<PocHomePage> {
                         child: Container(
                           decoration: BoxDecoration(
                             border: Border.all(
-                                color: Theme.of(context).colorScheme.outline),
+                              color: Theme.of(context).colorScheme.outline,
+                            ),
                             borderRadius: BorderRadius.circular(16),
                           ),
                           child: ClipRRect(
@@ -262,17 +266,20 @@ class _DialogLauncher extends StatelessWidget {
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
         FilledButton.icon(
-          onPressed: () => showDialogForPoc(context, PocMode.row, truncated: false),
+          onPressed: () =>
+              showDialogForPoc(context, PocMode.row, truncated: false),
           label: const Text('Open the real dialog (row mode)'),
         ),
         const SizedBox(height: 8),
         FilledButton.tonalIcon(
-          onPressed: () => showDialogForPoc(context, PocMode.panel, truncated: false),
+          onPressed: () =>
+              showDialogForPoc(context, PocMode.panel, truncated: false),
           label: const Text('Open the real dialog (panel mode)'),
         ),
         const SizedBox(height: 8),
         FilledButton.tonalIcon(
-          onPressed: () => showDialogForPoc(context, PocMode.row, truncated: true),
+          onPressed: () =>
+              showDialogForPoc(context, PocMode.row, truncated: true),
           label: const Text('Open with truncated-walk banner'),
         ),
       ],
@@ -280,8 +287,11 @@ class _DialogLauncher extends StatelessWidget {
   }
 }
 
-void showDialogForPoc(BuildContext context, PocMode mode,
-    {required bool truncated}) {
+void showDialogForPoc(
+  BuildContext context,
+  PocMode mode, {
+  required bool truncated,
+}) {
   showDialog<void>(
     context: context,
     builder: (_) => VersionHistoryDialog(mode: mode, truncated: truncated),
@@ -291,7 +301,11 @@ void showDialogForPoc(BuildContext context, PocMode mode,
 /// What the real app's `showVerbDialog` would wrap: constrained size so the
 /// crammed-dialog density happens against a real Flutter dialog.
 class VersionHistoryDialog extends StatelessWidget {
-  const VersionHistoryDialog({super.key, required this.mode, this.truncated = false});
+  const VersionHistoryDialog({
+    super.key,
+    required this.mode,
+    this.truncated = false,
+  });
 
   final PocMode mode;
   final bool truncated;
@@ -395,7 +409,9 @@ class VersionHistoryContentState extends State<VersionHistoryContent> {
   void didUpdateWidget(VersionHistoryContent oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!widget.versions.any((v) => v.fileId == selectedId)) {
-      selectedId = widget.versions.isEmpty ? null : widget.versions.first.fileId;
+      selectedId = widget.versions.isEmpty
+          ? null
+          : widget.versions.first.fileId;
     }
     if (!widget.versions.any((v) => v.fileId == openRowId)) {
       openRowId = null;
@@ -403,11 +419,10 @@ class VersionHistoryContentState extends State<VersionHistoryContent> {
   }
 
   void toggleRow(String fileId) => setState(() {
-        openRowId = openRowId == fileId ? null : fileId;
-      });
+    openRowId = openRowId == fileId ? null : fileId;
+  });
 
-  void selectVersion(String fileId) =>
-      setState(() => selectedId = fileId);
+  void selectVersion(String fileId) => setState(() => selectedId = fileId);
 
   PocVersion? get _head =>
       widget.versions.isEmpty ? null : widget.versions.first;
@@ -439,8 +454,10 @@ class VersionHistoryContentState extends State<VersionHistoryContent> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('Version history — keynote-v2.pdf',
-                        style: theme.textTheme.titleMedium),
+                    Text(
+                      'Version history — keynote-v2.pdf',
+                      style: theme.textTheme.titleMedium,
+                    ),
                     Text(
                       '${versions.length} versions · newest first · '
                       '${bytes.prettyBytes()} stored',
@@ -467,13 +484,15 @@ class VersionHistoryContentState extends State<VersionHistoryContent> {
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 48),
             child: Center(
-                child: Text('0 versions — this key is gone from the bucket '
-                    '(POC: the deletion landed)')),
+              child: Text(
+                '0 versions — this key is gone from the bucket '
+                '(POC: the deletion landed)',
+              ),
+            ),
           )
         else if (widget.mode == PocMode.panel)
           Expanded(
-            child: _PanelLayout(
-                versions: versions, hostState: this),
+            child: _PanelLayout(versions: versions, hostState: this),
           )
         else
           Expanded(
@@ -496,7 +515,10 @@ class VersionHistoryContentState extends State<VersionHistoryContent> {
         Padding(
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
           child: PermDeleteFooter(
-              versions: versions, hostState: this, theme: theme),
+            versions: versions,
+            hostState: this,
+            theme: theme,
+          ),
         ),
       ],
     );
@@ -547,13 +569,16 @@ class RowExpansionCard extends StatelessWidget {
                   Text(
                     fmtPocTime(version.uploadedAt),
                     style: theme.textTheme.bodyMedium?.copyWith(
-                        decoration: version.hidden
-                            ? TextDecoration.lineThrough
-                            : null),
+                      decoration: version.hidden
+                          ? TextDecoration.lineThrough
+                          : null,
+                    ),
                   ),
                   const SizedBox(width: 10),
-                  Text(version.sizeBytes.prettyBytes(),
-                      style: theme.textTheme.bodySmall),
+                  Text(
+                    version.sizeBytes.prettyBytes(),
+                    style: theme.textTheme.bodySmall,
+                  ),
                   const Spacer(),
                   if (isHead) const Pill(label: 'current', color: Colors.green),
                   if (version.hidden)
@@ -604,16 +629,15 @@ class _PanelLayout extends StatelessWidget {
                   title: Text(
                     fmtPocTime(v.uploadedAt),
                     style: TextStyle(
-                        decoration: v.hidden
-                            ? TextDecoration.lineThrough
-                            : null),
+                      decoration: v.hidden ? TextDecoration.lineThrough : null,
+                    ),
                   ),
                   subtitle: Text(v.sizeBytes.prettyBytes()),
                   trailing: (head != null && v.fileId == head.fileId)
                       ? const Pill(label: 'current', color: Colors.green)
                       : (v.hidden
-                          ? const Pill(label: 'hidden', color: Colors.orange)
-                          : null),
+                            ? const Pill(label: 'hidden', color: Colors.orange)
+                            : null),
                 ),
             ],
           ),
@@ -627,9 +651,11 @@ class _PanelLayout extends StatelessWidget {
                   padding: const EdgeInsets.all(12),
                   child: SingleChildScrollView(
                     child: VersionInfoList(
-                        version: versions.firstWhere(
-                            (v) => v.fileId == hostState.selectedId),
-                        hostState: hostState),
+                      version: versions.firstWhere(
+                        (v) => v.fileId == hostState.selectedId,
+                      ),
+                      hostState: hostState,
+                    ),
                   ),
                 ),
         ),
@@ -643,8 +669,11 @@ class _PanelLayout extends StatelessWidget {
 // ---------------------------------------------------------------------------
 
 class VersionInfoList extends StatelessWidget {
-  const VersionInfoList(
-      {super.key, required this.version, required this.hostState});
+  const VersionInfoList({
+    super.key,
+    required this.version,
+    required this.hostState,
+  });
 
   final PocVersion version;
   final VersionHistoryContentState hostState;
@@ -670,8 +699,9 @@ class VersionInfoList extends StatelessWidget {
             child: Text(
               "This version's content is already the current content — "
               'restoring would add a byte-identical copy.',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.outline),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.outline,
+              ),
             ),
           ),
         const SizedBox(height: 10),
@@ -705,8 +735,9 @@ class VersionInfoList extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           SizedBox(
-              width: 108,
-              child: Text(label, style: theme.textTheme.bodySmall)),
+            width: 108,
+            child: Text(label, style: theme.textTheme.bodySmall),
+          ),
           Expanded(
             child: SelectableText(value, style: theme.textTheme.bodySmall),
           ),
@@ -760,8 +791,9 @@ class PermDeleteFooter extends StatelessWidget {
             foregroundColor: theme.colorScheme.error,
             side: BorderSide(color: theme.colorScheme.error),
           ),
-          onPressed:
-              versions.isEmpty ? null : () => hostState.confirmPermDelete(context),
+          onPressed: versions.isEmpty
+              ? null
+              : () => hostState.confirmPermDelete(context),
           icon: const Icon(Icons.delete_forever_outlined),
           label: const Text('Permanently delete all versions…'),
         ),
@@ -769,8 +801,9 @@ class PermDeleteFooter extends StatelessWidget {
         Flexible(
           child: Text(
             'browsing removes nothing — the verbs act on one version each',
-            style: theme.textTheme.bodySmall
-                ?.copyWith(color: theme.colorScheme.outline),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.outline,
+            ),
           ),
         ),
       ],
@@ -813,37 +846,42 @@ extension PocVerbs on VersionHistoryContentState {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-                'Copies the ${fmtPocTime(version.uploadedAt)} version '
-                "(${version.sizeBytes.prettyBytes()}) back in as a NEW "
-                'version of keynote-v2.pdf.'),
+              'Copies the ${fmtPocTime(version.uploadedAt)} version '
+              "(${version.sizeBytes.prettyBytes()}) back in as a NEW "
+              'version of keynote-v2.pdf.',
+            ),
             const SizedBox(height: 8),
             if (head != null)
               Text(
-                  'The current version (${fmtPocTime(head.uploadedAt)}, '
-                  '${head.sizeBytes.prettyBytes()}) stays untouched — '
-                  'restoring never removes anything.'),
+                'The current version (${fmtPocTime(head.uploadedAt)}, '
+                '${head.sizeBytes.prettyBytes()}) stays untouched — '
+                'restoring never removes anything.',
+              ),
           ],
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                // Accumulation made visible: the copy lands as a new row.
-                widget.onChanged([
-                  PocVersion(
-                    fileId: 'poc_restored_${version.uploadedAt.millisecondsSinceEpoch}',
-                    action: 'upload',
-                    uploadedAt: DateTime.now(),
-                    sizeBytes: version.sizeBytes,
-                    sha1: version.sha1,
-                  ),
-                  ...widget.versions,
-                ]);
-              },
-              child: const Text('Restore')),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              // Accumulation made visible: the copy lands as a new row.
+              widget.onChanged([
+                PocVersion(
+                  fileId:
+                      'poc_restored_${version.uploadedAt.millisecondsSinceEpoch}',
+                  action: 'upload',
+                  uploadedAt: DateTime.now(),
+                  sizeBytes: version.sizeBytes,
+                  sha1: version.sha1,
+                ),
+                ...widget.versions,
+              ]);
+            },
+            child: const Text('Restore'),
+          ),
         ],
       ),
     );
@@ -855,29 +893,33 @@ extension PocVerbs on VersionHistoryContentState {
       builder: (dialogContext) => AlertDialog(
         title: const Text('Remove hide marker'),
         content: const Text(
-            'Removes the hide marker on this version — it becomes visible '
-            'again. Nothing else on the file changes.'),
+          'Removes the hide marker on this version — it becomes visible '
+          'again. Nothing else on the file changes.',
+        ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Cancel'),
+          ),
           FilledButton(
-              onPressed: () {
-                Navigator.pop(dialogContext);
-                widget.onChanged([
-                  for (final v in widget.versions)
-                    if (v.fileId == version.fileId)
-                      PocVersion(
-                          fileId: v.fileId,
-                          action: 'upload',
-                          uploadedAt: v.uploadedAt,
-                          sizeBytes: v.sizeBytes,
-                          sha1: v.sha1)
-                    else
-                      v,
-                ]);
-              },
-              child: const Text('Remove hide marker')),
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              widget.onChanged([
+                for (final v in widget.versions)
+                  if (v.fileId == version.fileId)
+                    PocVersion(
+                      fileId: v.fileId,
+                      action: 'upload',
+                      uploadedAt: v.uploadedAt,
+                      sizeBytes: v.sizeBytes,
+                      sha1: v.sha1,
+                    )
+                  else
+                    v,
+              ]);
+            },
+            child: const Text('Remove hide marker'),
+          ),
         ],
       ),
     );
@@ -885,8 +927,10 @@ extension PocVerbs on VersionHistoryContentState {
 
   void confirmPermDelete(BuildContext context) {
     final alive = widget.versions.where((v) => !v.hidden).length;
-    final bytes = widget.versions
-        .fold<BigInt>(BigInt.zero, (a, v) => v.hidden ? a : a + v.sizeBytes);
+    final bytes = widget.versions.fold<BigInt>(
+      BigInt.zero,
+      (a, v) => v.hidden ? a : a + v.sizeBytes,
+    );
     showDialog<void>(
       context: context,
       builder: (step1Context) => AlertDialog(
@@ -895,28 +939,36 @@ extension PocVerbs on VersionHistoryContentState {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('"keynote-v2.pdf"',
-                style: TextStyle(fontWeight: FontWeight.bold)),
+            const Text(
+              '"keynote-v2.pdf"',
+              style: TextStyle(fontWeight: FontWeight.bold),
+            ),
             const SizedBox(height: 8),
-            Text('$alive versions will be destroyed, together with their '
-                'entire history. Frees about ${bytes.prettyBytes()}.'),
+            Text(
+              '$alive versions will be destroyed, together with their '
+              'entire history. Frees about ${bytes.prettyBytes()}.',
+            ),
             const SizedBox(height: 8),
             const Text('Take a moment — this cannot be undone.'),
           ],
         ),
         actions: [
           TextButton(
-              onPressed: () => Navigator.pop(step1Context),
-              child: const Text('Cancel')),
+            onPressed: () => Navigator.pop(step1Context),
+            child: const Text('Cancel'),
+          ),
           FilledButton.icon(
             style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(step1Context).colorScheme.error),
+              backgroundColor: Theme.of(step1Context).colorScheme.error,
+            ),
             onPressed: () {
               Navigator.pop(step1Context); // step 1 down…
               // The history dialog pops only when it IS a showDialog route
               // (real-dialog mode). Page-embedded POC content is not a route
               // and just stays put under step 2.
-              if (widget.dialogContext != null) Navigator.pop(widget.dialogContext!);
+              if (widget.dialogContext != null) {
+                Navigator.pop(widget.dialogContext!);
+              }
               showDialog<void>(
                 context: context,
                 builder: (step2Context) => AlertDialog(
@@ -926,23 +978,28 @@ extension PocVerbs on VersionHistoryContentState {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                          'Deletes every version of "keynote-v2.pdf" from B2 '
-                          '— there is NO undo and NO copy survives.'),
+                        'Deletes every version of "keynote-v2.pdf" from B2 '
+                        '— there is NO undo and NO copy survives.',
+                      ),
                       const SizedBox(height: 6),
-                      Text('Frees about ${bytes.prettyBytes()}.',
-                          style: TextStyle(
-                              color:
-                                  Theme.of(step2Context).colorScheme.error)),
+                      Text(
+                        'Frees about ${bytes.prettyBytes()}.',
+                        style: TextStyle(
+                          color: Theme.of(step2Context).colorScheme.error,
+                        ),
+                      ),
                     ],
                   ),
                   actions: [
                     TextButton(
-                        onPressed: () => Navigator.pop(step2Context),
-                        child: const Text('Cancel')),
+                      onPressed: () => Navigator.pop(step2Context),
+                      child: const Text('Cancel'),
+                    ),
                     FilledButton.icon(
                       style: FilledButton.styleFrom(
-                        backgroundColor:
-                            Theme.of(step2Context).colorScheme.error,
+                        backgroundColor: Theme.of(
+                          step2Context,
+                        ).colorScheme.error,
                       ),
                       onPressed: () {
                         Navigator.pop(step2Context);
