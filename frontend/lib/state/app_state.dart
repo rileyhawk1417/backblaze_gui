@@ -61,6 +61,13 @@ class AppState extends ChangeNotifier {
   transfer.TransferEngineHandle? engine;
   BigInt? engineConnectionId;
   final Map<BigInt, transfer.JobSnapshotDto> jobs = {};
+
+  /// T016 4c — engine batches (directory fan-outs) with their per-child
+  /// membership snapshots. The shells carry attach-time aggregates; the
+  /// verbose rows render children live from [jobs] (same JobSnapshotDto),
+  /// so progress rides the ordinary event tail.
+  final Map<BigInt, transfer.BatchSnapshotDto> batches = {};
+  final Map<BigInt, List<transfer.JobSnapshotDto>> batchChildren = {};
   final Map<BigInt, String> retryNotes = {};
   String? engineError;
   bool engineBusy = false;
@@ -156,6 +163,8 @@ class AppState extends ChangeNotifier {
     engineConnectionId = null;
     liveConnectionId = null;
     jobs.clear();
+    batches.clear();
+    batchChildren.clear();
     retryNotes.clear();
     connection?.dispose();
     connection = null;
@@ -199,6 +208,7 @@ class AppState extends ChangeNotifier {
         ..addEntries([
           for (final s in await engineHandle.snapshots()) MapEntry(s.jobId, s),
         ]);
+      await _pullBatches(engineHandle);
       engineError = null;
     } on BridgeError catch (e) {
       engineError = describeError(e);
@@ -207,6 +217,19 @@ class AppState extends ChangeNotifier {
     } finally {
       engineBusy = false;
       notifyListeners();
+    }
+  }
+
+  /// Refresh the batch shells + child membership (one quiet child pull per
+  /// batch; membership is fixed at enqueue, snapshots give attach truth).
+  Future<void> _pullBatches(transfer.TransferEngineHandle handle) async {
+    final batchList = await handle.batchSnapshots();
+    batches
+      ..clear()
+      ..addEntries([for (final b in batchList) MapEntry(b.batchId, b)]);
+    for (final b in batchList) {
+      batchChildren[b.batchId] =
+          await handle.batchChildSnapshots(batchId: b.batchId) ?? const [];
     }
   }
 
@@ -219,6 +242,7 @@ class AppState extends ChangeNotifier {
         ..addEntries([
           for (final s in await engine!.snapshots()) MapEntry(s.jobId, s),
         ]);
+      await _pullBatches(engine!);
       engineError = null;
     } on BridgeError catch (e) {
       engineError = describeError(e);
@@ -846,6 +870,62 @@ class AppState extends ChangeNotifier {
       engineError = describeError(e);
       notifyListeners();
     }
+  }
+
+  // --- batch verbs (T016 4c) --- the batch-retry law: retry_batch_failed
+  // requeues ONLY the failed children; pause/resume/cancel fan out to all.
+
+  Future<void> pauseBatch(BigInt batchId) async {
+    try {
+      await engine?.pauseBatch(batchId: batchId);
+      await _refreshBatchShell(batchId);
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      notifyListeners();
+    }
+  }
+
+  Future<void> resumeBatch(BigInt batchId) async {
+    try {
+      await engine?.resumeBatch(batchId: batchId);
+      await _refreshBatchShell(batchId);
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      notifyListeners();
+    }
+  }
+
+  Future<void> cancelBatch(BigInt batchId) async {
+    try {
+      await engine?.cancelBatch(batchId: batchId);
+      await _refreshBatchShell(batchId);
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      notifyListeners();
+    }
+  }
+
+  /// "Retry failed…" — nothing queued or running is disturbed; fresh
+  /// attempts only for the children that failed (T015 law).
+  Future<void> retryBatchFailed(BigInt batchId) async {
+    try {
+      await engine?.retryBatchFailed(batchId: batchId);
+      await _refreshBatchShell(batchId);
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      notifyListeners();
+    }
+  }
+
+  /// One-shell refresh after a verb: the pill updates even before the
+  /// children's events arrive (shells are the attach-time truth).
+  Future<void> _refreshBatchShell(BigInt batchId) async {
+    final engineHandle = engine;
+    if (engineHandle == null) return;
+    batches[batchId] = await engineHandle.batchSnapshot(batchId: batchId);
+    batchChildren[batchId] =
+        await engineHandle.batchChildSnapshots(batchId: batchId) ?? const [];
+    notifyListeners();
   }
 
   Future<void> refreshBuckets() async {

@@ -49,7 +49,20 @@ class _TransfersPageState extends State<TransfersPage> {
       return const Center(child: Text('Connect first — the engine rides the live session.'));
     }
 
-    final jobs = state.jobs.values.toList()..sort((a, b) => a.jobId.compareTo(b.jobId));
+    final jobs = state.jobs.values.toList()
+      ..sort((a, b) => a.jobId.compareTo(b.jobId));
+
+    // T016 4c — batch children never render as flat job cards: membership
+    // comes from the child pulls, and the freshest per-child state rides
+    // the ordinary jobs map (live deltas).
+    final batchIds = {
+      for (final children in state.batchChildren.values)
+        for (final child in children) child.jobId: true,
+    };
+    final standalone = [
+      for (final job in jobs)
+        if (!batchIds.containsKey(job.jobId)) job,
+    ];
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -76,7 +89,10 @@ class _TransfersPageState extends State<TransfersPage> {
           }),
         ),
         const SizedBox(height: 12),
-        if (jobs.isEmpty)
+        if (state.batches.isNotEmpty)
+          for (final entry in state.batches.entries)
+            _BatchCard(key: ValueKey('batch:${entry.key}'), batch: entry.value),
+        if (standalone.isEmpty && state.batches.isEmpty)
           Center(
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 32),
@@ -87,7 +103,7 @@ class _TransfersPageState extends State<TransfersPage> {
             ),
           )
         else
-          for (final job in jobs) _JobCard(job: job, retryNote: state.retryNotes[job.jobId]),
+          for (final job in standalone) _JobCard(job: job, retryNote: state.retryNotes[job.jobId]),
       ],
     );
   }
@@ -466,6 +482,313 @@ class _JobCard extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// T016 4c — a batch row (collapsed by default: status pill + aggregate
+/// bar + one counts line + controls). Expanding shows the live per-child
+/// rows sorted running → waiting → failed, with done children folded into
+/// a "N done above" expander. Children render from the freshest snapshot
+/// available ([AppState.jobs] wins over the pulled membership copy — the
+/// event tail keeps it live).
+class _BatchCard extends StatefulWidget {
+  const _BatchCard({super.key, required this.batch});
+
+  final transfer.BatchSnapshotDto batch;
+
+  @override
+  State<_BatchCard> createState() => _BatchCardState();
+}
+
+class _BatchCardState extends State<_BatchCard> {
+  bool _expanded = false;
+  bool _showDone = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = AppStateScope.of(context, listen: true);
+    final batch = widget.batch;
+    final children = state.batchChildren[batch.batchId] ?? const [];
+    // Freshest wins: engine events update `jobs`; the pulled membership
+    // only supplies identity (and a fallback before events arrive).
+    final live = [
+      for (final child in children)
+        state.jobs[child.jobId] ?? child,
+    ];
+
+    final total = batch.bytesTotal;
+    final done = batch.bytesDone;
+    final percent = total > BigInt.zero
+        ? ((done * BigInt.from(100)) ~/ total).toInt().clamp(0, 100)
+        : null;
+    final doneCount =
+        live.where((c) => c.state == transfer.JobStateDto.done).length;
+    final failedCount = live
+        .where((c) => c.state == transfer.JobStateDto.failed)
+        .length;
+    final countsLine =
+        '${doneCount > 0 ? '$doneCount done · ' : ''}'
+        '${failedCount > 0 ? '$failedCount failed · ' : ''}'
+        '${live.length} file${live.length == 1 ? '' : 's'} · '
+        '${done.prettyBytes()}'
+        '${total > BigInt.zero ? ' of ${total.prettyBytes()}' : ''}';
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(_batchIcon(batch.kind)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  batch.name,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleSmall,
+                ),
+              ),
+              _BatchStateChip(state: batch.state),
+            ]),
+            const SizedBox(height: 6),
+            Text(countsLine, style: theme.textTheme.bodySmall),
+            if (percent != null &&
+                batch.state != transfer.BatchStateDto.done &&
+                batch.state != transfer.BatchStateDto.failed) ...[
+              const SizedBox(height: 6),
+              LinearProgressIndicator(value: percent / 100),
+            ],
+            const SizedBox(height: 6),
+            Wrap(children: [
+              if (batch.state == transfer.BatchStateDto.running ||
+                  batch.state == transfer.BatchStateDto.queued)
+                TextButton.icon(
+                  icon: const Icon(Icons.pause_outlined),
+                  label: const Text('Pause'),
+                  onPressed: () => state.pauseBatch(batch.batchId),
+                ),
+              if (batch.state == transfer.BatchStateDto.paused)
+                TextButton.icon(
+                  icon: const Icon(Icons.play_arrow_outlined),
+                  label: const Text('Resume'),
+                  onPressed: () => state.resumeBatch(batch.batchId),
+                ),
+              if (batch.state == transfer.BatchStateDto.queued ||
+                  batch.state == transfer.BatchStateDto.running)
+                TextButton.icon(
+                  icon: const Icon(Icons.cancel_outlined),
+                  label: const Text('Cancel'),
+                  onPressed: () => state.cancelBatch(batch.batchId),
+                ),
+              TextButton.icon(
+                icon: Icon(_expanded
+                    ? Icons.unfold_less_outlined
+                    : Icons.unfold_more_outlined),
+                label: Text(_expanded ? 'View less' : 'View more'),
+                onPressed: () => setState(() {
+                  _expanded = !_expanded;
+                  _showDone = false;
+                }),
+              ),
+            ]),
+            if (_expanded)
+              _BatchChildren(
+                  children: live,
+                  batchId: batch.batchId,
+                  showDone: _showDone,
+                  onToggleDone: () => setState(() => _showDone = !_showDone)),
+          ],
+        ),
+      ),
+    );
+  }
+
+  IconData _batchIcon(transfer.BatchKindDto kind) => switch (kind) {
+        transfer.BatchKindDto.directoryMove => Icons.drive_file_move_outlined,
+        transfer.BatchKindDto.directoryCopy => Icons.copy_all_outlined,
+        transfer.BatchKindDto.directoryUpload => Icons.upload_outlined,
+        transfer.BatchKindDto.directoryDownload => Icons.download_outlined,
+      };
+}
+
+/// Sort order running → waiting → failed (done folded behind the expander).
+int _batchChildRank(transfer.JobStateDto state) => switch (state) {
+      transfer.JobStateDto.running => 0,
+      transfer.JobStateDto.pausing => 1,
+      transfer.JobStateDto.paused => 1,
+      transfer.JobStateDto.queued => 2,
+      transfer.JobStateDto.cancelling => 2,
+      transfer.JobStateDto.failed => 3,
+      transfer.JobStateDto.done => 4,
+    };
+
+class _BatchChildren extends StatelessWidget {
+  const _BatchChildren({
+    required this.children,
+    required this.batchId,
+    required this.showDone,
+    required this.onToggleDone,
+  });
+
+  final List<transfer.JobSnapshotDto> children;
+  final BigInt batchId;
+  final bool showDone;
+  final void Function() onToggleDone;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final state = AppStateScope.of(context, listen: false);
+    final sorted = [...children]..sort((a, b) {
+        final byRank =
+            _batchChildRank(a.state).compareTo(_batchChildRank(b.state));
+        return byRank != 0 ? byRank : a.jobId.compareTo(b.jobId);
+      });
+    final active = sorted
+        .where((c) => c.state != transfer.JobStateDto.done)
+        .toList(growable: false);
+    final doneCount =
+        sorted.length - active.length;
+    // Scroll cap: at most 8 non-done rows render; the rest are counted.
+    const cap = 8;
+    final visible = active.take(cap).toList(growable: false);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(height: 16),
+        if (doneCount > 0)
+          InkWell(
+            key: const Key('batch-show-done'),
+            onTap: onToggleDone,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Row(children: [
+                Text(
+                  '$doneCount done above',
+                  style: theme.textTheme.bodySmall,
+                ),
+                Icon(showDone ? Icons.expand_less : Icons.expand_more, size: 18),
+              ]),
+            ),
+          ),
+        for (final child in (showDone ? sorted : visible))
+          Padding(
+            key: Key('batch-child:${child.jobId}'),
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(children: [
+              Icon(
+                switch (child.kind) {
+                  transfer.JobKindDto.copy => Icons.copy_outlined,
+                  transfer.JobKindDto.move => Icons.drive_file_move_outlined,
+                  transfer.JobKindDto.upload => Icons.upload_outlined,
+                  transfer.JobKindDto.download => Icons.download_outlined,
+                  _ => Icons.delete_outlined,
+                },
+                size: 16,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(child.name,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall
+                            ?.copyWith(fontWeight: FontWeight.w500)),
+                    Text(_childStage(child, theme),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                            color: child.state == transfer.JobStateDto.failed
+                                ? theme.colorScheme.error
+                                : null)),
+                  ],
+                ),
+              ),
+            ]),
+          ),
+        if (!showDone && active.length > cap)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text('… and ${active.length - cap} more',
+                style: theme.textTheme.bodySmall),
+          ),
+        if (failedCount > 0) ...[
+          const SizedBox(height: 4),
+          OutlinedButton.icon(
+            key: const Key('batch-retry-failed'),
+            icon: const Icon(Icons.replay_outlined),
+            label: Text(
+              'Retry failed…',
+              style: theme.textTheme.bodySmall?.copyWith(
+                  color: failedCount > 0 ? theme.colorScheme.error : null),
+            ),
+            onPressed: () => state.retryBatchFailed(batchId),
+          ),
+        ],
+      ],
+    );
+  }
+
+  int get failedCount => children
+      .where((c) => c.state == transfer.JobStateDto.failed)
+      .length;
+}
+
+/// One stage line per child: verb + percent while byte-progress exists,
+/// the plain state otherwise; failed children surface their sentence.
+String _childStage(transfer.JobSnapshotDto child, ThemeData theme) {
+  final verb = switch (child.kind) {
+    transfer.JobKindDto.upload => 'uploading',
+    transfer.JobKindDto.download => 'downloading',
+    transfer.JobKindDto.copy => 'copying',
+    transfer.JobKindDto.move => 'moving',
+    _ => 'working',
+  };
+  return switch (child.state) {
+    transfer.JobStateDto.queued => 'waiting',
+    transfer.JobStateDto.running => child.bytesTotal > BigInt.zero
+        ? () {
+            final percent = ((child.bytesDone * BigInt.from(100)) ~/
+                    child.bytesTotal)
+                .toInt()
+                .clamp(0, 100);
+            return '$verb · $percent%';
+          }()
+        : verb,
+    transfer.JobStateDto.pausing => 'pausing',
+    transfer.JobStateDto.paused => 'paused',
+    transfer.JobStateDto.cancelling => 'cancelling',
+    transfer.JobStateDto.done => 'done',
+    transfer.JobStateDto.failed =>
+      (child.outcome is transfer.JobOutcomeDto_Failed)
+          ? (child.outcome as transfer.JobOutcomeDto_Failed).message
+          : 'failed',
+  };
+}
+
+class _BatchStateChip extends StatelessWidget {
+  const _BatchStateChip({required this.state});
+
+  final transfer.BatchStateDto state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final (label, color) = switch (state) {
+      transfer.BatchStateDto.queued => ('queued', Colors.blueGrey),
+      transfer.BatchStateDto.running => ('running', Colors.green),
+      transfer.BatchStateDto.paused => ('paused', Colors.orange),
+      transfer.BatchStateDto.done => ('done', Colors.blue),
+      transfer.BatchStateDto.failed => ('failed', theme.colorScheme.error),
+    };
+    return Chip(
+      label: Text(label),
+      labelStyle: TextStyle(color: color, fontSize: 12),
+      side: BorderSide(color: color),
+      visualDensity: VisualDensity.compact,
     );
   }
 }
