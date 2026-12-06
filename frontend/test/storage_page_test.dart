@@ -1,7 +1,9 @@
 import 'package:backblaze_gui/pages/storage_page.dart';
 import 'package:backblaze_gui/src/rust/api/app_surface.dart';
 import 'package:backblaze_gui/src/rust/api/browse_surface.dart' as browse;
+import 'package:backblaze_gui/src/rust/api/versions_surface.dart' as versions;
 import 'package:backblaze_gui/state/app_state.dart';
+import 'package:backblaze_gui/util/format.dart';
 import 'package:flutter/material.dart';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -18,31 +20,29 @@ browse.FileEntryDto _file(
   String key, {
   BigInt? size,
   String type = 'application/pdf',
-}) =>
-    browse.FileEntryDto(
-      key: key,
-      displayName: key.split('/').last,
-      fileId: 'file4-$key',
-      contentLength: size ?? BigInt.zero,
-      contentSha1: 'digest-4-$key',
-      contentType: type,
-      uploadTimestamp: BigInt.from(1733400000000),
-    );
+}) => browse.FileEntryDto(
+  key: key,
+  displayName: key.split('/').last,
+  fileId: 'file4-$key',
+  contentLength: size ?? BigInt.zero,
+  contentSha1: 'digest-4-$key',
+  contentType: type,
+  uploadTimestamp: BigInt.from(1733400000000),
+);
 
 browse.FolderListingDto _listing(
   String prefix, {
   List<String> folders = const [],
   List<browse.FileEntryDto> files = const [],
   bool truncated = false,
-}) =>
-    browse.FolderListingDto(
-      prefix: prefix,
-      folders: folders,
-      files: files,
-      fromCache: false,
-      truncated: truncated,
-      pagesWalked: 2,
-    );
+}) => browse.FolderListingDto(
+  prefix: prefix,
+  folders: folders,
+  files: files,
+  fromCache: false,
+  truncated: truncated,
+  pagesWalked: 2,
+);
 
 /// Fakes the browse walk; `connection` stays null so no other bridge call
 /// can fire — the pane only reads fields and taps route through the
@@ -131,6 +131,50 @@ class FakeAppState extends AppState {
     dirCopies.add((keyPrefix, newPrefix, renames));
     return BigInt.one;
   }
+
+  // T017 UI slice: version-history captures + canned live walks.
+  final Map<String, versions.VersionListingDto> versionListings = {};
+  final List<String> versionWalkKeys = [];
+  final List<String> restoreCalls = []; // versionFileIds
+  final List<String> unhideCalls = [];
+  final List<String> permDeleteCalls = [];
+
+  @override
+  Future<versions.VersionListingDto?> listFileVersions(
+    String bucketId,
+    String key,
+  ) async {
+    versionWalkKeys.add(key);
+    return versionListings[key];
+  }
+
+  @override
+  Future<BigInt?> restoreVersion({
+    required String bucketId,
+    required String key,
+    required String versionFileId,
+  }) async {
+    restoreCalls.add(versionFileId);
+    return BigInt.one;
+  }
+
+  @override
+  Future<void> unhideVersion({
+    required String bucketId,
+    required String key,
+  }) async {
+    unhideCalls.add(key);
+    engineError = null;
+  }
+
+  @override
+  Future<bool> deleteKeyPermanently({
+    required String bucketId,
+    required String key,
+  }) async {
+    permDeleteCalls.add(key);
+    return true;
+  }
 }
 
 /// Real [AppState.selectBucket] (bridge early-returns on the null handle),
@@ -146,7 +190,10 @@ Future<FakeAppState> _pumpPane(
   await tester.pumpWidget(
     MaterialApp(
       home: Scaffold(
-        body: AppStateScope(notifier: state, child: FilesPane(state: state)),
+        body: AppStateScope(
+          notifier: state,
+          child: FilesPane(state: state),
+        ),
       ),
     ),
   );
@@ -201,9 +248,16 @@ void main() {
   ) async {
     await _pumpPane(
       tester,
-      rootListing: _listing('', files: [_file('readme-1.txt')], truncated: true),
+      rootListing: _listing(
+        '',
+        files: [_file('readme-1.txt')],
+        truncated: true,
+      ),
     );
-    expect(find.textContaining('truncated prefix of the real one'), findsOneWidget);
+    expect(
+      find.textContaining('truncated prefix of the real one'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('refresh re-opens the current prefix with forceRefresh', (
@@ -235,21 +289,16 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('kebab:file:keynote-v2.pdf')));
     await tester.pumpAndSettle();
 
-    // The four verbs render in the floating menu; the row rect is the
-    // SAME rect as before the menu opened (popover law).
+    // The five verbs render in the floating menu; the row rect is the
+    // SAME rect as before the menu opened (popover law). The two T017
+    // file-only verbs ride the file menu too.
     expect(find.text('Copy…'), findsOneWidget);
     expect(find.text('Move…'), findsOneWidget);
     expect(find.text('Rename…'), findsOneWidget);
+    expect(find.text('Version history…'), findsOneWidget);
     expect(find.text('Permanently delete…'), findsOneWidget);
     final rowDuring = tester.getRect(find.text('keynote-v2.pdf'));
     expect(rowDuring, rowBefore);
-
-    // Permanently delete is still the disabled verb: tapping it leaves
-    // the menu open (an ENABLED item would pop it).
-    await tester.tap(find.text('Permanently delete…'), warnIfMissed: false);
-    await tester.pumpAndSettle();
-    expect(find.text('Permanently delete…'), findsOneWidget,
-        reason: 'a disabled verb never closes the menu');
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
     expect(find.text('Copy…'), findsNothing);
@@ -261,8 +310,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Copy…'));
     await tester.pumpAndSettle();
-    expect(find.text('Copy keynote-v2.pdf to '), findsOneWidget,
-        reason: 'the informative dialog, not an immediate enqueue');
+    expect(
+      find.text('Copy keynote-v2.pdf to '),
+      findsOneWidget,
+      reason: 'the informative dialog, not an immediate enqueue',
+    );
     expect(state.quietCalls, contains(''));
 
     // The full route: walk into raw/, confirm — the plan lands as the
@@ -274,8 +326,7 @@ void main() {
     expect(find.text('Copy file'), findsOneWidget);
     await tester.tap(find.byKey(const Key('verb-confirm')));
     await tester.pumpAndSettle();
-    expect(state.copyCalls.single,
-        ('keynote-v2.pdf', 'raw/keynote-v2.pdf'));
+    expect(state.copyCalls.single, ('keynote-v2.pdf', 'raw/keynote-v2.pdf'));
     expect(state.engineError, isNull);
 
     // Outside tap closes the menu; the row is still there afterwards.
@@ -283,7 +334,154 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Copy…'), findsNothing);
     expect(find.text('keynote-v2.pdf'), findsOneWidget);
+
+    // Folder rows stay on the fan-out set: no history, no delete verb —
+    // those are file-row-only (T017 UI slice law).
+    await tester.tap(find.byKey(const ValueKey('kebab:folder:assets/')));
+    await tester.pumpAndSettle();
+    expect(find.text('Copy…'), findsOneWidget);
+    expect(find.text('Version history…'), findsNothing);
+    expect(find.text('Permanently delete…'), findsNothing);
   });
+
+  testWidgets(
+    'version-history verb: menu → live walk renders rows → confirm captures the versionFileId for a restore',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final state = await _pumpPane(
+        tester,
+        rootListing: _listing(
+          '',
+          files: [_file('keynote-v2.pdf', size: BigInt.from(50_000_000))],
+        ),
+      );
+      final tsOlder = BigInt.from(1690000000000);
+      versions.VersionRowDto vrow(
+        String id,
+        BigInt ts, {
+        bool marker = false,
+      }) => versions.VersionRowDto(
+        fileId: id,
+        key: 'keynote-v2.pdf',
+        displayName: 'keynote-v2.pdf',
+        deleteMarker: marker,
+        action: marker ? 'hide' : 'upload',
+        contentLength: BigInt.from(50_000_000),
+        contentSha1: 'sha-$id',
+        contentType: 'application/pdf',
+        uploadTimestamp: ts,
+      );
+      state.versionListings['keynote-v2.pdf'] = versions.VersionListingDto(
+        key: 'keynote-v2.pdf',
+        rows: [
+          vrow('v-head', BigInt.from(1700000100000)),
+          vrow('v-older', BigInt.from(1690000000000)),
+        ],
+        truncated: false,
+        pagesWalked: 1,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('kebab:file:keynote-v2.pdf')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Version history…'));
+      await tester.pumpAndSettle();
+      expect(state.versionWalkKeys, ['keynote-v2.pdf']);
+      expect(find.text('Version history — keynote-v2.pdf'), findsOneWidget);
+      expect(
+        find.text('2 versions · newest first · 95.4 MiB stored'),
+        findsOneWidget,
+      );
+
+      // Expand the older row, restore it — the confirm dialog carries the
+      // accumulation language and the confirm captures the fileId.
+      await tester.tap(find.text(tsOlder.prettyTimestampMs()));
+      await tester.pump();
+
+      await tester.tap(find.text('Restore this file version'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('back in as a NEW version'), findsOneWidget);
+      await tester.tap(find.widgetWithText(FilledButton, 'Restore'));
+      await tester.pumpAndSettle();
+      expect(state.restoreCalls, ['v-older']);
+      expect(find.textContaining('Restore queued'), findsOneWidget);
+
+      // Close the dialog — the walk stays LIVE (second open re-walks).
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      expect(find.text('Version history — keynote-v2.pdf'), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'permanent-delete verb from the row: the two-step confirm walks the same live stack and captures the key',
+    (tester) async {
+      tester.view.physicalSize = const Size(1400, 2000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final state = await _pumpPane(
+        tester,
+        rootListing: _listing(
+          '',
+          files: [_file('keynote-v2.pdf', size: BigInt.from(50_000_000))],
+        ),
+      );
+      state.versionListings['keynote-v2.pdf'] = versions.VersionListingDto(
+        key: 'keynote-v2.pdf',
+        rows: [
+          versions.VersionRowDto(
+            fileId: 'v-marker',
+            key: 'keynote-v2.pdf',
+            displayName: 'keynote-v2.pdf',
+            deleteMarker: true,
+            action: 'hide',
+            contentLength: BigInt.zero,
+            contentSha1: 'sha-marker',
+            contentType: '',
+            uploadTimestamp: BigInt.from(1700000100000),
+          ),
+          versions.VersionRowDto(
+            fileId: 'v-content',
+            key: 'keynote-v2.pdf',
+            displayName: 'keynote-v2.pdf',
+            deleteMarker: false,
+            action: 'upload',
+            contentLength: BigInt.from(50_000_000),
+            contentSha1: 'sha-c',
+            contentType: 'application/pdf',
+            uploadTimestamp: BigInt.from(1690000000000),
+          ),
+        ],
+        truncated: false,
+        pagesWalked: 1,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('kebab:file:keynote-v2.pdf')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Permanently delete…'));
+      await tester.pumpAndSettle();
+      // Step 1 names the exact key + the honest count from the LIVE walk
+      // (2 rows incl. the hide marker) and the real bytes back.
+      expect(find.text('"keynote-v2.pdf"'), findsOneWidget);
+      expect(
+        find.textContaining('2 versions will be destroyed'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('1 hide marker row'), findsOneWidget);
+      expect(find.textContaining('Frees about 47.7'), findsOneWidget);
+
+      await tester.tap(find.text('Review and confirm'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('NO undo and NO copy survives'),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Permanently delete 2 versions'));
+      await tester.pumpAndSettle();
+      expect(state.permDeleteCalls, ['keynote-v2.pdf']);
+    },
+  );
 
   testWidgets('folder rows carry the same Popover trigger', (tester) async {
     await _pumpPane(tester, rootListing: _listing('', folders: ['assets/']));
