@@ -1,6 +1,6 @@
 # T028 — Recycle bin: trash mode, timed server-side purge, restore
 
-- **Status:** `designed` — direction LOCKED (2026-12-06, user call): **architecture B, trash-prefix trash**. Not started.
+- **Status:** `slices 1–3 LANDED (2026-12-08)` — s1 typed lifecycle rules on update/get (`35b0c7c`-chain), s2 trash walker + data layer + writeBuckets capability helper, s3 composite `JobSpec::TrashMove` engine job + delete/restore/empty verbs (engine `35abcb5`, bridge `48ec786`). Slice-4 UI waits for the user design pass (placeholder Settings row allowed). Not started: live-verification legs (scratch-bucket fixtures).
 - **Milestone:** M4 ([index.md](../index.md))
 - **Depends on:** [T014](T014-browse-ui-cache-rules.md) (walk/cache machinery), [T016](T016-copy-move-rename.md) (CopyMove = the delete AND restore verb), [T017](T017-version-history-restore.md) (capability gate law + versions-walk pattern), [T007](T007-client-auth-session-core-calls.md). Settings surface rides app-level config now; [T025](T025-editions-capabilities-config.md) (editions) may later own the default per edition — cross-link, not a blocker.
 
