@@ -71,9 +71,50 @@ Code: `crates/b2-client/src/types/large_file.rs` (`CopyPartRequest`) + `large_fi
 
 **Parked:** the LIVE leg (one synthetic ~5.2 GB upload → copy → kill/resume proof against real B2) needs a wired connection — scheduled as an overnight run; doc-sourced facts above carry the implementation until then.
 
+### Slice 3 — persisted kill-window batch registry (2026-12-06, `57d3da0`)
+
+The folder verbs were kill-blind between "children claimed" and "children settled": the registry
+lived only in RAM, so a `SIGKILL` stranded claimed-but-unfinished children with no grouping to
+repair from. Slice 3 persists the grouping itself.
+
+**Laws (each pinned by a test):**
+
+1. **Plan-then-fire, register-last** — directory verbs enqueue EVERY child first, then persist the
+   grouping (`transfer_batches`: batch_id, kind token, name, root, key_prefix, children =
+   `[(job_id, PersistedSpec JSON)]`). A register persist failure fails loud AND cancels every child
+   of the half-batch — an orphaned grouping is worse than no grouping.
+2. **Kind tokens are stable strings** (`directory_upload` / `directory_download` / `directory_move`)
+   — Display labels may be reworded, tokens never. Unknown token at boot fails loud and DROPS the
+   batch (never guessed against); an unreadable child spec is dropped loud too.
+3. **Boot repair** — every persisted child is examined at boot: kept if LIVE (recovered ledger
+   shell) or SETTLED (history row, `has_history`), otherwise re-enqueued as a fresh job from the
+   PERSISTED spec. The gap class the engine audit found — a child killed queued-but-unclaimed — is
+   closed here (its initial ledger shell makes the ENGINE-durable case; the registry owns the
+   pre-persist instant and the grouping itself).
+4. **Fresh-id ceiling rides BOTH maps** — fresh enqueues mint above max(live ledger ids, settled
+   history max). History rows are keyed by job_id; a minted id colliding with a settled row would
+   upsert over it. `max_seen_job_id` is best-effort (broken db → ledger ceiling only).
+   Registry batch ids continue above the max persisted row id.
+5. **Deterministic engine kill audit** (`killed_folder_move_lands_each_child_exactly_once_or_repeats_safely`)
+   — 6/6 green. The kill window holds TWO durable shells (c2 absorbed-copy + c3 initial) and ONE
+   settled history row (c1); recovery returns shells `ResumedAsPaused` under the SAME ids; the
+   resumed CopyMove restarts AT the copy (copy ran exactly once again, delete exactly once, never
+   re-deleted); the end state is one settled history row per child. The kill-window settle tail
+   (history write + ledger clear racing the budget handoff) is a SAFE window.
+6. **Test-infrastructure law** — a facade recover boot MUST use the db-backed checkpoint sink
+   (`DbCheckpoints`): `MemoryCheckpoints` scans nothing, which is the very gap the registry exists
+   to close.
+
+**Suites:** app-core 171 (+4, `--skip keyring`), bridge 16 (`--skip vault_status`), flutter 34,
+clippy clean, fmt clean.
+
+**Parked:** directory verbs' UI slice (confirm dialog + resumable-batch panel) awaits the user
+design pass; the S2 live leg (synthetic ~5.2 GB kill/resume proof against real B2) rides the
+overnight wired run.
+
 ### Remaining (later slices)
 
 - [x] Slice 2 (engine path): >5 GB copy via `b2_copy_part` — LANDED offline (2026-12-06): 4-stage `CopyLarge` jobs, resume-at-first-non-absorbed-slice, delete-flag persistence, ceiling routing + clamp. **Live leg parked** (one synthetic ~5.2 GB upload → copy → kill/resume proof against real B2; scheduled for an overnight wired run).
-- [ ] Slice 3: kill-test verification for interrupted folder moves (checkpoint → restart → end-state audit).
+- [x] Slice 3: kill-test verification for interrupted folder moves — LANDED (2026-12-06, `57d3da0`): persisted `transfer_batches` registry + plan-then-fire enqueue + boot repair (keep live/settled, re-enqueue the rest) + id-minting ceiling across ledger AND history + deterministic kill audit. **UI slice still parked** (needs the design pass).
 - [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language (needs the user's design pass — parked; spec to be pre-drafted so the pass is review-and-decide).
 - [x] **Cache-drop law DECIDED (user, 2026-12-06) — option A, UI-owned re-list; landed same day (+2 gate tests).** The cache is browse-owned: the engine NEVER writes `object_cache` rows at settle; completed moves/renames (and T028's future deletes) leave §12's freshness walk to reconcile. The stale-verb window is closed by the enqueue gate instead: `cached_row_for` requires the bucket freshness stamp in-window ([`browse::listing_is_fresh`], same `LISTING_TTL` law as the folder view) — stale/never-walked refuses loud ("listing is stale … browse the folder again, then retry"). Seeding a destination row from copy receipts was REJECTED (a row the walk never saw violates the stamp-from-real-listing law; receipts can't fill content_type/upload_timestamp honestly). T017 verbs are immune by construction — restore/unhide/perm-delete walk the LIVE version stack, never this cache. Option 2/4 (engine writes cache) revisit ONLY if the UI slice can't guarantee re-listing after completion.
