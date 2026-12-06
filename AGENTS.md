@@ -22,5 +22,6 @@ This file holds time-stable laws only. It is never a notebook: history and decis
 
 ## Behavior
 - Hard blocker: bank the state, park the task with findings, move to the next — never grind unattended.
-- Computer-use/UI-test bursts only outside the user's working hours.
+- Computer-use/UI-test bursts only outside the user's working hours — explicit user request in-thread is the only carve-out.
+- Windows a task launches are closed by that task before it ends (kill strictly by saved PID); POC/preview windows never sit on the user's desktop after the verdict is given.
 - Side chats and watchers may read the board, never write it.
