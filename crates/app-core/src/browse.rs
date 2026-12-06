@@ -291,6 +291,22 @@ fn rows_under<'a>(entries: impl IntoIterator<Item = &'a WalkEntry>) -> Vec<Objec
 /// `next_file_name` continuation chain: the walk passes the previous page's
 /// `next` back in until it returns `None`. The seam owns networking,
 /// retry, and re-auth (this function is offline-friendly by construction).
+///
+/// The same law serves the T016 enqueue-side freshness gate
+/// ([`listing_is_fresh`]): ids handed to copy/move/rename come from the
+/// cache the freshness walk currently believes — §12 originals re-listed,
+/// not assumed.
+pub fn listing_is_fresh(db: &Database, bucket_id: &str, now: SystemTime) -> bool {
+    // A Db failure means freshness cannot be PROVEN — refuse (false). The
+    // browse view reports Db errors as errors instead; the enqueue side
+    // takes the conservative branch because its caller is about to send
+    // wire calls shaped by possibly-dead ids.
+    db.bucket_last_listed(bucket_id)
+        .unwrap_or(None)
+        .and_then(|stamp| stamp_to_age(&stamp, now))
+        .is_some_and(|age| age < LISTING_TTL)
+}
+
 pub fn list_folder<F>(
     db: &Database,
     bucket_id: &str,

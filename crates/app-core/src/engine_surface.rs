@@ -582,6 +582,35 @@ impl TransferEngine {
     }
 
     fn cached_row_for(bucket_id: &str, key: &str) -> Result<ObjectCacheRow, EngineFacadeError> {
+        // T016 cache-drop law (user decision 2026-12-06, option A): the
+        // cache is browse-owned — the engine NEVER writes rows at settle;
+        // completed moves/per-deletes leave §12's freshness walk to
+        // reconcile. The enqueue-side guard is therefore freshness, not
+        // mere row existence: outside the [`crate::browse::LISTING_TTL`]
+        // window, a row may point at a version the delete leg already
+        // removed — refuse loud and steer to a re-list instead of firing
+        // wire calls at ghosts (a completed move/rename/per-delete makes
+        // every row under the bucket possibly-ghost; T017 verbs are immune
+        // — they walk the LIVE stack, never this cache).
+        let fresh = shared_db()
+            .with_sql(|db| {
+                Ok(crate::browse::listing_is_fresh(
+                    db,
+                    bucket_id,
+                    std::time::SystemTime::now(),
+                ))
+            })
+            .map_err(|e| EngineFacadeError::Io {
+                what: format!("freshness read for copy/move: {e}"),
+            })?;
+        if !fresh {
+            return Err(EngineFacadeError::Plan {
+                what: format!(
+                    "{bucket_id}:{key} — its listing is stale (older than the freshness window,\
+                     or never walked); browse the folder again, then retry"
+                ),
+            });
+        }
         shared_db()
             .with(|db| db.list_objects_under_prefix(bucket_id, key))
             .map_err(|e| EngineFacadeError::Io {
@@ -1334,5 +1363,98 @@ mod tests {
 
     fn take_reset(taken: &mut std::collections::HashSet<std::path::PathBuf>) {
         taken.clear();
+    }
+
+    // ---- T016 cache-drop law, option A: enqueue gate = freshness ----
+
+    /// Seed a bucket + one cached row. `upsert_object` stamps
+    /// `bucket_cache.last_listed` NOW, so post-seed the bucket is fresh (the
+    /// accept case); the refuse cases backdate or never walked.
+    fn seed_cached_row(bucket: &str, key: &str) {
+        shared_db()
+            .with_sql(|db| {
+                db.upsert_bucket(&crate::db::BucketCacheRow {
+                    bucket_id: bucket.to_owned(),
+                    bucket_name: format!("{bucket}-name"),
+                    bucket_type: "allPrivate".to_owned(),
+                    revision: 1,
+                })?;
+                db.upsert_object(
+                    bucket,
+                    &crate::db::ObjectCacheRow {
+                        original_key: key.to_owned(),
+                        file_id: format!("4_{bucket}_row"),
+                        content_length: 150,
+                        content_sha1: "deadbeef".to_owned(),
+                        content_type: "application/octet-stream".to_owned(),
+                        upload_timestamp: 0,
+                    },
+                )?;
+                Ok(())
+            })
+            .expect("seed cached row");
+    }
+
+    #[test]
+    fn copy_verb_refuses_when_listing_stale_or_never_walked() {
+        let engine = small_engine();
+        let conn = engine.attach_session(fake_session(100));
+
+        // Stale: a row exists, but the walk that earned it is ancient — the
+        // delete leg of some completed move may have removed this version
+        // long ago. Row existence must NOT be the gate; freshness is.
+        seed_cached_row("4_zz_t016_gate_stale", "docs/gone.txt");
+        shared_db()
+            .with_sql(|db| {
+                db.backdate_last_listed("4_zz_t016_gate_stale", "2020-01-01T00:00:00.000Z")
+            })
+            .expect("backdate");
+        let refusal = engine
+            .enqueue_copy_file(
+                conn,
+                "4_zz_t016_gate_stale".into(),
+                "4_zz_t016_gate_stale_row".into(),
+                "docs/gone.txt".into(),
+                "docs/new.txt".into(),
+            )
+            .expect_err("stale listing must refuse copy");
+        assert!(
+            refusal.to_string().contains("stale"),
+            "refusal must steer to a re-list: {refusal}"
+        );
+
+        // Never walked: no bucket row at all -> no stamp -> not fresh, same
+        // refusal even though the cache is trivially empty too.
+        let refusal = engine
+            .enqueue_copy_file(
+                conn,
+                "4_zz_t016_gate_neverwalked".into(),
+                "4_ghost".into(),
+                "docs/other.txt".into(),
+                "docs/dst.txt".into(),
+            )
+            .expect_err("never-walked listing must refuse copy");
+        assert!(
+            refusal.to_string().contains("stale"),
+            "refusal must steer to a re-list: {refusal}"
+        );
+    }
+
+    #[test]
+    fn copy_verb_accepts_fresh_listing_rows() {
+        let engine = small_engine();
+        let conn = engine.attach_session(fake_session(100));
+        seed_cached_row("4_zz_t016_gate_fresh", "docs/a.txt");
+        let job = engine
+            .enqueue_copy_file(
+                conn,
+                "4_zz_t016_gate_fresh".into(),
+                "4_zz_t016_gate_fresh_row".into(),
+                "docs/a.txt".into(),
+                "docs/b.txt".into(),
+            )
+            .expect("fresh listing must accept copy");
+        let snap = engine.snapshot(job).expect("job exists after enqueue");
+        assert_eq!(snap.kind, crate::engine::JobKind::Copy);
     }
 }
