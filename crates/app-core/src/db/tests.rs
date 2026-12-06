@@ -116,7 +116,7 @@ fn no_connection_row_persists_a_maybe_secret() {
 }
 
 /// Up-migrations: a fresh database walks to [`MIGRATION_VERSION`] and exposes
-/// exactly the minimal schema — the seven tables, no more, no less.
+/// exactly the minimal schema — the eight tables, no more, no less.
 #[test]
 fn up_migration_builds_the_minimal_schema() {
     let conn = Connection::open_in_memory().unwrap();
@@ -132,11 +132,12 @@ fn up_migration_builds_the_minimal_schema() {
             "connections".to_owned(),
             "object_cache".to_owned(),
             "preferences".to_owned(),
+            "transfer_batches".to_owned(),
             "transfer_checkpoints".to_owned(),
             "transfer_history".to_owned(),
             "transfer_jobs".to_owned(),
         ],
-        "minimal schema = exactly these 7 tables",
+        "minimal schema = exactly these 8 tables",
     );
 }
 
@@ -168,7 +169,7 @@ fn down_migration_to_zero_leaves_no_application_tables() {
              VALUES ('c', 'd', 'k', 'a', 'd', 'b', 'n');",
     )
     .unwrap();
-    assert_eq!(app_table_names(&conn).len(), 7);
+    assert_eq!(app_table_names(&conn).len(), 8);
 
     schema::migrate(&conn, MIGRATIONS, DOWN_MIGRATIONS, 0).unwrap();
     assert_eq!(user_version_of(&conn).unwrap(), 0);

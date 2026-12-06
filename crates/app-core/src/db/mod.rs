@@ -216,6 +216,21 @@ pub struct HistoryRecord {
     pub error: Option<String>,
 }
 
+/// One persisted batch grouping (T015) with each child's originating spec.
+/// `children` pairs the child job id with the engine spec serialized as
+/// `PersistedSpec` JSON — written by the facade at register time and read
+/// back at boot so recovery can re-enqueue children that neither live, nor
+/// settled, nor resumed (a killed folder move must resume WHOLE).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BatchRecord {
+    pub batch_id: u64,
+    pub kind: String,
+    pub name: String,
+    pub root: String,
+    pub key_prefix: String,
+    pub children: Vec<(u64, String)>,
+}
+
 impl Database {
     // -----------------------------------------------------------------------
     // connections
@@ -667,6 +682,98 @@ impl Database {
             })?
             .collect::<Result<Vec<_>, _>>()?;
         Ok(rows)
+    }
+
+    // -----------------------------------------------------------------------
+    // batches (T016 slice 3: the persisted grouping + child specs)
+    // -----------------------------------------------------------------------
+
+    /// Insert or replace one batch registry row. `children` rides as a JSON
+    /// array of `(job_id, spec_json)` pairs (serde tuples; full-width u64).
+    pub fn upsert_transfer_batch(&self, row: &BatchRecord) -> rusqlite::Result<()> {
+        let children_json = serde_json::to_string(&row.children)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let conn = self.conn_ref();
+        conn.execute(
+            "INSERT INTO transfer_batches
+                (batch_id, kind, name, root, key_prefix, children)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(batch_id) DO UPDATE SET
+                kind = excluded.kind,
+                name = excluded.name,
+                root = excluded.root,
+                key_prefix = excluded.key_prefix,
+                children = excluded.children",
+            params![
+                row.batch_id,
+                row.kind,
+                row.name,
+                row.root,
+                row.key_prefix,
+                children_json
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// Every persisted batch, ordered by id. Parse errors fail loud — a
+    /// corrupt registry row must never silently shrink a folder move.
+    pub fn list_transfer_batches(&self) -> rusqlite::Result<Vec<BatchRecord>> {
+        let conn = self.conn_ref();
+        let mut stmt = conn.prepare(
+            "SELECT batch_id, kind, name, root, key_prefix, children
+             FROM transfer_batches ORDER BY batch_id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| {
+                Ok((
+                    r.get::<_, i64>(0)? as u64,
+                    r.get::<_, String>(1)?,
+                    r.get::<_, String>(2)?,
+                    r.get::<_, String>(3)?,
+                    r.get::<_, String>(4)?,
+                    r.get::<_, String>(5)?,
+                ))
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter()
+            .map(|(batch_id, kind, name, root, key_prefix, children_json)| {
+                let children =
+                    serde_json::from_str::<Vec<(u64, String)>>(&children_json).map_err(|e| {
+                        rusqlite::Error::FromSqlConversionFailure(
+                            batch_id as usize,
+                            rusqlite::types::Type::Text,
+                            Box::new(e),
+                        )
+                    })?;
+                Ok(BatchRecord {
+                    batch_id,
+                    kind,
+                    name,
+                    root,
+                    key_prefix,
+                    children,
+                })
+            })
+            .collect()
+    }
+
+    /// Whether `job_id` settled into history (batch registry repair uses
+    /// this to distinguish settled children from never-claimed ones).
+    pub fn has_history(&self, job_id: u64) -> rusqlite::Result<bool> {
+        let conn = self.conn_ref();
+        let mut stmt = conn.prepare("SELECT 1 FROM transfer_history WHERE job_id = ?1")?;
+        let mut rows = stmt.query([job_id])?;
+        Ok(rows.next()?.is_some())
+    }
+
+    /// Highest settled job id (the recovery id-ceiling lift reads this —
+    /// fresh ids must never collide with settled history rows).
+    pub fn max_history_job_id(&self) -> rusqlite::Result<Option<u64>> {
+        let conn = self.conn_ref();
+        conn.query_row("SELECT MAX(job_id) FROM transfer_history", [], |r| {
+            r.get::<_, Option<i64>>(0).map(|v| v.map(|v| v as u64))
+        })
     }
 
     // -----------------------------------------------------------------------

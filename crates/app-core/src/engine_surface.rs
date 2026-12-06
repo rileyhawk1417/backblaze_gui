@@ -39,8 +39,8 @@ use crate::connection::{ConnectionError, runtime};
 use crate::db::{ObjectCacheRow, shared_db};
 use crate::engine::{
     Batch, BatchId, BatchKind, BatchSnapshot, BudgetConfig, Budgets, ConnectionId, DeleteTarget,
-    EngineHandle, JobId, JobSnapshot, JobSpec, JobState, PartSlice, PayloadSource, RetryPolicy,
-    TransferEvent, walk_directory,
+    EngineHandle, JobId, JobSnapshot, JobSpec, JobState, PartSlice, PayloadSource, PersistedSpec,
+    RetryPolicy, TransferEvent, spec_from_persisted, walk_directory,
 };
 use crate::transport::{Connections, TransportExecutor};
 use crate::versions::{self, VersionListing};
@@ -149,6 +149,103 @@ pub struct TransferEngine {
     next_batch_id: AtomicU64,
 }
 
+/// Rehydrate (and repair) the persisted batch registry at boot (T016 slice
+/// 3): the engine's batch map is in-memory only, and a folder move's
+/// grouping is NOT derivable after a process death — children that were
+/// queued-but-unclaimed never became durable (fresh-boot law), and settled
+/// children leave only a history row. So the registry persists the batch's
+/// identity and each child's originating spec, and this boot pass re-enqueues
+/// every child that neither lives (a recovered shell is a live paused job),
+/// nor settled (history row). Without it a killed folder move would silently
+/// shrink — AND the derived batch snapshot would count the missing children
+/// as done, a lying end state.
+fn boot_batch_registry(inner: &EngineHandle<TransportExecutor>) -> (HashMap<BatchId, Batch>, u64) {
+    let rows = match shared_db().with_sql(|db| db.list_transfer_batches()) {
+        Ok(rows) => rows,
+        Err(e) => {
+            eprintln!("batch registry: load failed loud: {e}");
+            return (HashMap::new(), 1);
+        }
+    };
+    let mut batches = HashMap::new();
+    let mut max_id = 0u64;
+    for row in rows {
+        max_id = max_id.max(row.batch_id);
+        let kind = match BatchKind::from_key(&row.kind) {
+            Some(kind) => kind,
+            None => {
+                eprintln!(
+                    "batch registry: batch {} has unknown kind '{}' — dropped loud",
+                    row.batch_id, row.kind
+                );
+                continue;
+            }
+        };
+        let mut repaired: Vec<(u64, String)> = Vec::with_capacity(row.children.len());
+        let mut changed = false;
+        for (job_id, spec_json) in row.children {
+            let settled = matches!(shared_db().with(|db| db.has_history(job_id)), Ok(true));
+            if inner.snapshot(job_id).is_some() || settled {
+                repaired.push((job_id, spec_json));
+                continue;
+            }
+            // Never claimed, never settled, never durable: re-enqueue from
+            // the persisted spec under a fresh job id. The safe direction
+            // (D5): a move re-run just copies again — its delete still rides
+            // the re-run copy, so no re-delete can ever fire on a moved
+            // source.
+            changed = true;
+            let spec = serde_json::from_str::<PersistedSpec>(&spec_json)
+                .ok()
+                .and_then(|persisted| spec_from_persisted(&persisted).ok());
+            match spec {
+                Some(spec) => {
+                    let fresh = inner.enqueue(spec);
+                    eprintln!(
+                        "batch registry: batch {} child {job_id} never became durable — \
+                         re-enqueued as job {fresh}",
+                        row.batch_id
+                    );
+                    repaired.push((fresh, spec_json));
+                }
+                None => eprintln!(
+                    "batch registry: batch {} child {job_id} spec unreadable — child dropped loud",
+                    row.batch_id
+                ),
+            }
+        }
+        let ids: Vec<JobId> = repaired.iter().map(|(id, _)| *id).collect();
+        batches.insert(
+            row.batch_id,
+            Batch {
+                id: row.batch_id,
+                kind,
+                name: row.name.clone(),
+                children: ids,
+                root: row.root.clone(),
+                key_prefix: row.key_prefix.clone(),
+            },
+        );
+        if changed {
+            let record = crate::db::BatchRecord {
+                batch_id: row.batch_id,
+                kind: row.kind.clone(),
+                name: row.name.clone(),
+                root: row.root.clone(),
+                key_prefix: row.key_prefix.clone(),
+                children: repaired,
+            };
+            if let Err(e) = shared_db().with_sql(|db| db.upsert_transfer_batch(&record)) {
+                eprintln!(
+                    "batch registry: repair-write of batch {} failed loud: {e}",
+                    row.batch_id
+                );
+            }
+        }
+    }
+    (batches, max_id + 1)
+}
+
 impl TransferEngine {
     /// Start an engine on the process-global runtime. Public (tests, future
     /// hosts) but most consumers want the [`engine`] singleton. History
@@ -173,13 +270,22 @@ impl TransferEngine {
         checkpoints: std::sync::Arc<dyn crate::engine::CheckpointSink>,
         recover: bool,
     ) -> Arc<Self> {
+        // Test isolation (T016 slice 3): every facade boot rehydrates the
+        // batch registry from the shared db, so the redirect must precede
+        // the FIRST shared-db open. Dead in release builds.
+        #[cfg(test)]
+        crate::test_support::test_data_dir();
         let connections = Arc::new(Connections::new());
         let executor = TransportExecutor::new(Arc::clone(&connections));
         // EngineHandle boot needs a reactor context for its tokio::spawn —
         // boot it inside the global runtime and hand the handle back
         // through a channel (the spawned task ends immediately; the
         // engine's own tasks keep the runtime alive).
-        let (tx, rx) = mpsc::channel::<EngineHandle<TransportExecutor>>();
+        let (tx, rx) = mpsc::channel::<(
+            EngineHandle<TransportExecutor>,
+            HashMap<BatchId, Batch>,
+            u64,
+        )>();
         runtime().spawn(async move {
             // D2 (T011): the headless engine's durability contract — a fresh
             // boot NEVER scans (queued-but-unclaimed work was never
@@ -217,15 +323,20 @@ impl TransferEngine {
                 )
             };
             let _ = engine_boot;
-            let _ = tx.send(ret);
+            // The batch registry is in-memory ONLY in the engine — the
+            // facade rehydrates + repairs it from the persisted rows (T016
+            // slice 3) before the handle is handed out.
+            let (batches, next_batch_id) = boot_batch_registry(&ret);
+            let _ = tx.send((ret, batches, next_batch_id));
         });
-        let inner = rx.recv().expect("engine boot task must send its handle");
+        let (inner, batches, next_batch_id) =
+            rx.recv().expect("engine boot task must send its handle");
         Arc::new(Self {
             inner,
             connections,
             next_connection_id: AtomicU64::new(1),
-            batches: Mutex::new(HashMap::new()),
-            next_batch_id: AtomicU64::new(1),
+            batches: Mutex::new(batches),
+            next_batch_id: AtomicU64::new(next_batch_id),
         })
     }
 
@@ -413,7 +524,7 @@ impl TransferEngine {
             .session(connection_id)
             .ok_or(EngineFacadeError::UnknownConnection { connection_id })?;
         let storage = runtime().block_on(session.storage_api());
-        let mut children = Vec::with_capacity(files.len());
+        let mut planned: Vec<JobSpec> = Vec::with_capacity(files.len());
         for file in &files {
             let spec = Self::spec_for_upload(
                 &storage,
@@ -426,9 +537,19 @@ impl TransferEngine {
                 &file.abs,
                 None,
             )?;
-            children.push(self.inner.enqueue(spec));
+            planned.push(spec);
         }
-        Ok(self.register_batch(
+        // Plan-then-fire (T016 slice 3 half-batch law): every child is
+        // planned before any is enqueued — a plan failure must leave no
+        // half-registered batch behind.
+        let children = planned
+            .into_iter()
+            .map(|spec| {
+                let id = self.inner.enqueue(spec.clone());
+                (id, spec)
+            })
+            .collect();
+        self.register_batch(
             BatchKind::DirectoryUpload,
             format!(
                 "{} → {}:{}{}",
@@ -444,7 +565,7 @@ impl TransferEngine {
             children,
             source_dir.display().to_string(),
             key_prefix.to_owned(),
-        ))
+        )
     }
 
     /// Enqueue a directory download from the CACHE under `key_prefix`
@@ -479,7 +600,11 @@ impl TransferEngine {
                 ),
             });
         }
-        let mut children = Vec::with_capacity(rows.len());
+        // Plan-then-fire (T016 slice 3 half-batch law). Destination prep
+        // (mirror paths + parent dirs) is pure planning — it must finish for
+        // EVERY child before any is enqueued, so a plan/prepare failure
+        // leaves nothing enqueued and no batch id is ever handed out.
+        let mut planned: Vec<JobSpec> = Vec::with_capacity(rows.len());
         let mut taken: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
         for row in &rows {
             let rel = row
@@ -492,16 +617,23 @@ impl TransferEngine {
                     what: format!("{}: {e}", parent.display()),
                 })?;
             }
-            children.push(self.inner.enqueue(JobSpec::Download {
+            planned.push(JobSpec::Download {
                 connection_id,
                 bucket_id: bucket_id.clone(),
                 file_id: row.file_id.clone(),
                 file_name: row.original_key.clone(),
                 expected_sha1: row.content_sha1.clone(),
                 destination: Some(dest),
-            }));
+            });
         }
-        Ok(self.register_batch(
+        let children = planned
+            .into_iter()
+            .map(|spec| {
+                let id = self.inner.enqueue(spec.clone());
+                (id, spec)
+            })
+            .collect();
+        self.register_batch(
             BatchKind::DirectoryDownload,
             format!(
                 "{}:{} → {}",
@@ -512,7 +644,7 @@ impl TransferEngine {
             children,
             destination_dir.display().to_string(),
             key_prefix.to_owned(),
-        ))
+        )
     }
 
     /// Server-side single-file copy (T016). The copy does not move bytes
@@ -919,14 +1051,18 @@ impl TransferEngine {
             .session(connection_id)
             .expect("walk/rows call already verified the session");
         let storage = runtime().block_on(session.storage_api());
-        let children = rows
+        // Plan-then-fire (T016 slice 3 half-batch law): every child spec is
+        // planned against the one auth snapshot before any is enqueued — a
+        // plan failure (oversized child, bad naming) must leave NOTHING
+        // enqueued, never a batch with fewer children than folders moved.
+        let planned: Vec<JobSpec> = rows
             .iter()
             .map(|row| {
                 let rel = row
                     .original_key
                     .strip_prefix(key_prefix)
                     .unwrap_or(&row.original_key);
-                let spec = Self::copy_spec_from_row(
+                Self::copy_spec_from_row(
                     connection_id,
                     &bucket_id,
                     row.file_id.clone(),
@@ -937,40 +1073,79 @@ impl TransferEngine {
                     row,
                     &storage,
                     None,
-                )?;
-                Ok(self.inner.enqueue(spec))
+                )
             })
             .collect::<Result<Vec<_>, EngineFacadeError>>()?;
-        Ok(self.register_batch(
+        let children = planned
+            .into_iter()
+            .map(|spec| {
+                let id = self.inner.enqueue(spec.clone());
+                (id, spec)
+            })
+            .collect();
+        self.register_batch(
             BatchKind::DirectoryMove,
             format!("{}: {} → {}", bucket_id, key_prefix, new_prefix),
             children,
             new_prefix.to_owned(),
             key_prefix.to_owned(),
-        ))
+        )
     }
 
     fn register_batch(
         &self,
         kind: BatchKind,
         name: String,
-        children: Vec<JobId>,
+        children: Vec<(JobId, JobSpec)>,
         root: String,
         key_prefix: String,
-    ) -> BatchId {
+    ) -> Result<BatchId, EngineFacadeError> {
         let id = self.next_batch_id.fetch_add(1, Ordering::SeqCst);
+        // T016 slice 3: persist the grouping AND each child's originating
+        // spec (the batch's own "initial persist" — per-child enqueues
+        // already persisted themselves). A register failure fails loud and
+        // cancels every child: a batch that exists in the UI must exist on
+        // disk, never a UI-only grouping.
+        let mut child_rows = Vec::with_capacity(children.len());
+        for (job_id, spec) in &children {
+            let json = serde_json::to_string(&PersistedSpec::from(spec)).map_err(|e| {
+                EngineFacadeError::Io {
+                    what: format!("serialize batch child spec: {e}"),
+                }
+            })?;
+            child_rows.push((*job_id, json));
+        }
+        let record = crate::db::BatchRecord {
+            batch_id: id,
+            kind: kind.key().to_owned(),
+            name: name.clone(),
+            root: root.clone(),
+            key_prefix: key_prefix.clone(),
+            children: child_rows,
+        };
+        if let Err(e) = shared_db().with_sql(|db| db.upsert_transfer_batch(&record)) {
+            eprintln!(
+                "batch registry: persist of batch {id} failed loud — cancelling its children: {e}"
+            );
+            for (job_id, _) in &children {
+                self.inner.cancel(*job_id);
+            }
+            return Err(EngineFacadeError::Io {
+                what: format!("persist the batch registry: {e}"),
+            });
+        }
         self.batches.lock().expect("engine: batches lock").insert(
             id,
             Batch {
                 id,
                 kind,
                 name,
-                children,
+                children: children.into_iter().map(|(job_id, _)| job_id).collect(),
                 root,
                 key_prefix,
             },
         );
-        id
+        Ok(id)
     }
 
     /// Aggregate snapshot for one batch (derived from live children; a
@@ -1448,6 +1623,7 @@ mod tests {
     /// `bucket_cache.last_listed` NOW, so post-seed the bucket is fresh (the
     /// accept case); the refuse cases backdate or never walked.
     fn seed_cached_row(bucket: &str, key: &str) {
+        crate::test_support::test_data_dir();
         shared_db()
             .with_sql(|db| {
                 db.upsert_bucket(&crate::db::BucketCacheRow {
@@ -1740,6 +1916,7 @@ mod tests {
     // impossible) while small children keep the one-call branch.
 
     fn seed_row_with_len(bucket: &str, key: &str, len: u64) {
+        crate::test_support::test_data_dir();
         shared_db()
             .with_sql(|db| {
                 db.upsert_bucket(&crate::db::BucketCacheRow {
@@ -1844,5 +2021,255 @@ mod tests {
             .enqueue_move_directory(conn, "4_zz_t016s2_dir_noplan_big".into(), "docs/", "docs2/")
             .expect_err("the oversized child's plan must refuse");
         assert!(matches!(err, EngineFacadeError::Plan { .. }), "{err:?}");
+    }
+    // ---- T016 slice 3: the persisted batch registry ----
+
+    /// A CopyMove spec (the folder-move children) built inline — the
+    /// connection id is irrelevant for registry rows (no wire fires).
+    fn move_spec_child(connection: u64, name: &str) -> JobSpec {
+        crate::engine::JobSpec::CopyMove {
+            connection_id: connection,
+            bucket_id: "bkt-seed".into(),
+            source_file_id: format!("4_{name}"),
+            source_file_name: format!("{name}.txt"),
+            dest_file_name: format!("{name}-dest.txt"),
+            delete_source: true,
+            expected_sha1: None,
+            expected_bytes: None,
+        }
+    }
+
+    fn registry_engine(recover: bool) -> Arc<TransferEngine> {
+        crate::test_support::test_data_dir();
+        // The db-backed checkpoint sink matters: a recover=true boot scans
+        // THE SINK for shells — a MemoryCheckpoints boot would see nothing
+        // (that gap is exactly why the repair re-enqueues from the
+        // registry), while the production singleton boots over DbCheckpoints.
+        TransferEngine::spawn_with_sinks(
+            RetryPolicy::default(),
+            BudgetConfig::default(),
+            64,
+            std::sync::Arc::new(crate::engine::DbHistory),
+            std::sync::Arc::new(crate::engine::DbCheckpoints),
+            recover,
+        )
+    }
+
+    fn list_batches() -> Vec<crate::db::BatchRecord> {
+        shared_db()
+            .with_sql(|db| db.list_transfer_batches())
+            .expect("list transfer batches")
+    }
+
+    #[test]
+    fn register_batch_persists_grouping_and_child_specs() {
+        let engine = registry_engine(false);
+        let s1 = move_spec_child(1, "reg-a");
+        let s2 = move_spec_child(1, "reg-b");
+        let c1 = engine.inner.enqueue(s1.clone());
+        let c2 = engine.inner.enqueue(s2.clone());
+        let id = engine
+            .register_batch(
+                crate::engine::BatchKind::DirectoryMove,
+                "docs move".into(),
+                vec![(c1, s1.clone()), (c2, s2.clone())],
+                "docs".into(),
+                "docs/".into(),
+            )
+            .expect("register must persist");
+        let rows = list_batches();
+        let row = rows
+            .iter()
+            .find(|r| r.batch_id == id)
+            .expect("the registered batch must land in the db");
+        assert_eq!(
+            row.kind, "directory_move",
+            "persisted kind is the stable token"
+        );
+        assert_eq!(row.name, "docs move");
+        assert_eq!(row.root, "docs");
+        assert_eq!(row.key_prefix, "docs/");
+        assert_eq!(row.children.len(), 2, "both children persisted");
+        for ((job_id, json), spec) in row.children.iter().zip(&[&s1, &s2]) {
+            assert_eq!(*job_id, if job_id == &c1 { c1 } else { c2 });
+            let persisted: crate::engine::PersistedSpec =
+                serde_json::from_str(json).expect("child json");
+            assert_eq!(
+                persisted,
+                crate::engine::PersistedSpec::from(*spec),
+                "the row's spec round-trips exactly"
+            );
+        }
+        // The in-memory registry holds the LIVE ids (not the persisted copy).
+        let snap = engine.batch_snapshot(id).expect("batch registered");
+        assert_eq!(snap.children_total, 2);
+    }
+
+    #[test]
+    fn boot_repairs_the_registry_and_lifts_the_fresh_id_ceiling() {
+        // Seed the world the KILL leaves behind, then boot a recovering
+        // engine over it: child 50041 settled (history row), child 50042's
+        // ledger shell is live (recovery rehydrates it Paused), child 50043
+        // was killed queued-but-unclaimed (no ledger row — a gap), and
+        // child 50999's persisted spec is garbage (corrupt row).
+        let engine0 = registry_engine(false); // boots the (empty) registry
+        let specs = [
+            move_spec_child(1, "repair-a"),
+            move_spec_child(1, "repair-b"),
+            move_spec_child(1, "repair-c"),
+        ];
+        let j41 =
+            serde_json::to_string(&crate::engine::PersistedSpec::from(&specs[0])).expect("json 41");
+        let j42 =
+            serde_json::to_string(&crate::engine::PersistedSpec::from(&specs[1])).expect("json 42");
+        let j43 =
+            serde_json::to_string(&crate::engine::PersistedSpec::from(&specs[2])).expect("json 43");
+        shared_db()
+            .with_sql(|db| {
+                // 50041 settled: history row only.
+                db.record_history(&crate::db::HistoryRecord {
+                    job_id: 50041,
+                    kind: "copy_move".into(),
+                    bucket_id: "bkt-seed".into(),
+                    remote_key: "repair-a-dest.txt".into(),
+                    local_path: "repair-a-dest.txt".into(),
+                    total_bytes: 8,
+                    outcome: "completed".into(),
+                    error: None,
+                })?;
+                // 50042 live-but-paused: durable ledger shell + payload.
+                let spec42 = &specs[1];
+                let ledger = crate::engine::ledger_row_of(50042, spec42, None);
+                db.record_job_with_checkpoint(
+                    &ledger,
+                    &crate::engine::payload_of(spec42, None, None, None)
+                        .to_json()
+                        .expect("payload json 42"),
+                )?;
+                // The batch registry row itself: the grouping the facade
+                // persisted before the kill.
+                db.upsert_transfer_batch(&crate::db::BatchRecord {
+                    batch_id: 9201,
+                    kind: "directory_move".into(),
+                    name: "killed move".into(),
+                    root: "docs".into(),
+                    key_prefix: "docs/".into(),
+                    children: vec![
+                        (50041, j41.clone()),
+                        (50042, j42.clone()),
+                        (50043, j43.clone()),
+                        (50999, "{not json".into()),
+                    ],
+                })?;
+                Ok(())
+            })
+            .expect("seed kill-window world");
+        drop(engine0);
+
+        // Boot a RECOVERING engine: the ledger rehydrates 50042 (Paused)
+        // BEFORE the registry repair walks its children.
+        let engine = registry_engine(true);
+        let live42 = engine
+            .snapshot(50042)
+            .expect("the ledger shell rehydrates as a live job");
+        assert_eq!(live42.state, crate::engine::JobState::Paused);
+
+        let batches_db = list_batches();
+        let row = batches_db
+            .iter()
+            .find(|r| r.batch_id == 9201)
+            .expect("the seeded batch row is repaired in place");
+        let ids: Vec<u64> = row.children.iter().map(|(id, _)| *id).collect();
+        assert_eq!(
+            ids.len(),
+            3,
+            "the settled, the live, and ONE fresh re-enqueue; the corrupt spec dropped loud"
+        );
+        assert_eq!(ids[0], 50041, "the settled child is kept verbatim");
+        assert_eq!(ids[1], 50042, "the live recovered shell is kept verbatim");
+        let fresh = ids[2];
+        // The ceiling law: the fresh id mints ABOVE the history high-water
+        // (50041 < 50042 < ... but history's max is 50041) AND above every
+        // live id (50042 from the rehydrated ledger).
+        let max_history = shared_db()
+            .with(|db| db.max_history_job_id())
+            .expect("history ceiling")
+            .expect("a settled row exists");
+        // Live ceiling EXCLUDING the repair's own fresh children (their rows
+        // only exist because the repair minted them above the PRE-repair
+        // world's ceilings — comparing against themselves would be nonsense).
+        let max_live = shared_db()
+            .with_sql(|db| db.load_unfinished_jobs())
+            .expect("ledger scan")
+            .iter()
+            .map(|(r, _)| r.job_id)
+            .filter(|id| !ids[2..].contains(id))
+            .max()
+            .unwrap_or(0);
+        assert!(
+            fresh > max_history && fresh > max_live,
+            "fresh id {fresh} must clear BOTH ceilings (history {max_history}, live {max_live})"
+        );
+        assert!(
+            engine.snapshot(fresh).is_some(),
+            "the re-enqueued child lives on the repaired engine"
+        );
+        // The re-enqueue used the PERSISTED spec (the never-claimed child's
+        // own origin), so the new job's shape matches child 50043's.
+        let fresh_snap = engine.snapshot(fresh).expect("fresh job");
+        let _ = fresh_snap; // shape law asserted via the snapshot kind below
+        assert_eq!(
+            fresh_snap.kind,
+            crate::engine::JobKind::Move,
+            "the re-enqueued child re-materialized from the persisted spec"
+        );
+        // The map holds the full grouping; derive counts live children.
+        let snap = engine.batch_snapshot(9201).expect("batch rehydrated");
+        assert_eq!(snap.children_total, 3);
+        // Registry id minting continues above the max ROW id.
+        drop(engine);
+        let engine2 = registry_engine(false);
+        let s = move_spec_child(1, "after-boot");
+        let j = engine2.inner.enqueue(s.clone());
+        let bid = engine2
+            .register_batch(
+                crate::engine::BatchKind::DirectoryMove,
+                "post".into(),
+                vec![(j, s.clone())],
+                "docs".into(),
+                "docs/".into(),
+            )
+            .expect("register after repair");
+        assert!(
+            bid > 9201,
+            "batch ids continue above the highest persisted row, got {bid}"
+        );
+    }
+
+    #[test]
+    fn unknown_batch_kind_drops_loud_at_boot() {
+        let engine0 = registry_engine(false);
+        shared_db()
+            .with_sql(|db| {
+                db.upsert_transfer_batch(&crate::db::BatchRecord {
+                    batch_id: 9301,
+                    // A Display-label relic: reworded labels must never
+                    // orphan a row's meaning — unknown tokens fail loud and
+                    // the batch is DROPPED (never guessed against).
+                    kind: "directory_rename".into(),
+                    name: "orphan".into(),
+                    root: "x".into(),
+                    key_prefix: "x/".into(),
+                    children: vec![(61001, "{\"connection_id\":1}".into())],
+                })?;
+                Ok(())
+            })
+            .expect("seed unknown-kind row");
+        drop(engine0);
+        let engine = registry_engine(false);
+        assert!(
+            engine.batch_snapshot(9301).is_none(),
+            "an unknown kind token never resurrects as a live batch"
+        );
     }
 }

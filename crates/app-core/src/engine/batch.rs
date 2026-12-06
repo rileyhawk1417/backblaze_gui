@@ -42,6 +42,29 @@ impl std::fmt::Display for BatchKind {
     }
 }
 
+impl BatchKind {
+    /// Stable registry token. The Display text above is for humans; THIS is
+    /// what the persisted batch table stores (T016 slice 3), so a reworded
+    /// label can never orphan a row.
+    pub fn key(&self) -> &'static str {
+        match self {
+            BatchKind::DirectoryUpload => "directory_upload",
+            BatchKind::DirectoryDownload => "directory_download",
+            BatchKind::DirectoryMove => "directory_move",
+        }
+    }
+
+    /// Inverse of [`key`](Self::key); unknown tokens fail loud at boot.
+    pub fn from_key(key: &str) -> Option<BatchKind> {
+        match key {
+            "directory_upload" => Some(BatchKind::DirectoryUpload),
+            "directory_download" => Some(BatchKind::DirectoryDownload),
+            "directory_move" => Some(BatchKind::DirectoryMove),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Batch {
     pub id: BatchId,

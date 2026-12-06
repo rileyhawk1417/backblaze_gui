@@ -36,6 +36,9 @@ pub use vault::{
 /// sessions built from it never make wire calls in tests.
 #[cfg(test)]
 pub(crate) mod test_support {
+    use std::path::{Path, PathBuf};
+    use std::sync::OnceLock;
+
     use b2_client::types::auth::AuthAccount;
 
     pub fn auth_shell() -> AuthAccount {
@@ -48,5 +51,20 @@ pub(crate) mod test_support {
                 "allowed":{"capabilities":["listKeys"],"buckets":[],"namePrefix":null}}}}"#,
         )
         .expect("auth shell shape decodes")
+    }
+
+    /// ONE throwaway data dir for the whole test process, pointed at the
+    /// shared-db singleton before its first open. Engine-surface tests seed
+    /// `4_zz_*` rows — they must NEVER land in the developer's real app.db.
+    /// Call this first in any test/helper that reaches `shared_db()`.
+    pub(crate) fn test_data_dir() -> &'static Path {
+        static DIR: OnceLock<PathBuf> = OnceLock::new();
+        DIR.get_or_init(|| {
+            let dir = std::env::temp_dir().join(format!("b2ui-test-data-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("throwaway shared-db dir for surface tests");
+            crate::db::SharedDb::point_tests_at(&dir);
+            dir
+        })
     }
 }

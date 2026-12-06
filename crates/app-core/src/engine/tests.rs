@@ -3795,3 +3795,166 @@ async fn reconcile_sweep_spares_an_owned_sliced_copy_destination() {
         "the owned half-filled copy is spared; only the orphan is swept"
     );
 }
+
+#[tokio::test]
+async fn killed_folder_move_lands_each_child_exactly_once_or_repeats_safely() {
+    // T016 slice 3 — the folder-move crash audit itself. Three CopyMove
+    // children (the server-side folder move is one batch of them). Each
+    // child is enqueued or released only once the previous stage has fully
+    // landed, pinning every role deterministically: child 1 flows through
+    // copy+delete and settles; child 2 claims the freed budget and its COPY
+    // is absorbed but its DELETE parks (killed there); child 3 — enqueued
+    // only after child 2 claimed — stays queued on its INITIAL shell (the
+    // persist precedes the budget acquire, so even queued-but-unclaimed
+    // work was durable). Pinned laws: children resume at the COPY (never
+    // the delete); a copy may repeat exactly once; a delete never does;
+    // the end state is one settled history row per child under the SAME
+    // job ids. The batch REGISTRY owns the grouping itself, the pre-persist
+    // instant, and mid-fan-out kills — this audit pins the engine ledger's
+    // guarantees underneath it.
+    use crate::engine::{MemoryCheckpoints, RecoveryAction};
+    let history = Arc::new(CaptureSink::default());
+    let sink = Arc::new(MemoryCheckpoints::new());
+
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(1, 1),
+        no_retry(),
+        256,
+        history.clone(),
+        sink.clone(),
+    );
+    let c1 = engine.enqueue(copy_move_spec(1, "folder-a", true));
+    assert!(fake.wait_started(1, Duration::from_secs(5)).await);
+    let c2 = engine.enqueue(copy_move_spec(1, "folder-b", true));
+
+    fake.release(1); // child 1's copy flows and absorbs; its delete parks
+    assert!(fake.wait_started(2, Duration::from_secs(5)).await);
+    fake.release(1); // child 1's delete flows; it settles; child 2 claims
+    assert!(
+        fake.wait_started(3, Duration::from_secs(5)).await,
+        "child 2 claimed the freed budget and parked its copy"
+    );
+    let c3 = engine.enqueue(copy_move_spec(1, "folder-c", true));
+    fake.release(1); // child 2's copy flows and absorbs; its delete parks
+    assert!(
+        fake.wait_started(4, Duration::from_secs(5)).await,
+        "child 2's delete staged after its copy absorbed"
+    );
+
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let settled_ids = || {
+        history
+            .rows()
+            .iter()
+            .map(|r| (r.job_id, r.outcome.clone()))
+            .collect::<Vec<_>>()
+    };
+    while Instant::now() < deadline {
+        // child 1 fully settled (history + cleared ledger); both shells durable.
+        if settled_ids().contains(&(c1, "completed".to_owned()))
+            && sink.payload_of(c1).is_none()
+            && sink.payload_of(c2).is_some()
+            && sink.payload_of(c3).is_some()
+        {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    assert!(
+        settled_ids().contains(&(c1, "completed".to_owned())) && sink.payload_of(c1).is_none(),
+        "child 1 fully settled (history row + cleared ledger) at the kill"
+    );
+    assert!(sink.payload_of(c2).is_some(), "child 2's shell is durable");
+
+    drop(engine); // process death: child 2's delete parked, child 3 queued
+
+    // Kill-window audit: TWO durable shells — child 2's (absorbed copy)
+    // and child 3's INITIAL shell — and NO trace of anything else.
+    assert_eq!(sink.len(), 2, "child 1 cleared at settle; 2 and 3 durable");
+    assert_eq!(
+        settled_ids(),
+        vec![(c1, "completed".to_owned())],
+        "exactly one settled child at the kill"
+    );
+
+    // Recover on a fresh engine: BOTH children resurface as Paused
+    // resumables — child 2's absorbed-copy shell and child 3's initial
+    // shell. (The pre-persist instant and the grouping itself are the
+    // facade registry's job, not the engine ledger's.)
+    let fake2 = Fake::new(vec![]);
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        fake2.clone(),
+        test_budgets(1, 1),
+        no_retry(),
+        256,
+        history.clone(),
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 2, "both durable children resurface");
+    assert_eq!(outcomes[0].job_id, c2);
+    assert_eq!(outcomes[1].job_id, c3);
+    assert!(
+        outcomes
+            .iter()
+            .all(|o| matches!(&o.action, RecoveryAction::ResumedAsPaused))
+    );
+
+    // Resume child 2: a fresh CopyMoveProgress restarts AT the copy.
+    assert!(engine2.resume(c2), "recovered child resumes");
+    assert!(fake2.wait_started(1, Duration::from_secs(5)).await);
+    fake2.release(2); // re-copy + delete flow; child 2 settles
+    let snap2 = engine2.settled(c2).await;
+    assert_eq!(snap2.state, crate::engine::JobState::Done);
+
+    // Child 3 rehydrated Paused as well — the resume path carries it to
+    // the same end state under the SAME job id (no re-enqueue needed).
+    assert!(engine2.resume(c3), "the recovered queued child resumes");
+    assert!(
+        fake2.wait_started(3, Duration::from_secs(5)).await,
+        "child 3's copy parked after child 2 settled"
+    );
+    fake2.release(2); // copy + delete flow; child 3 settles
+    let snap3 = engine2.settled(c3).await;
+    assert_eq!(snap3.state, crate::engine::JobState::Done);
+
+    // End-state audit across both "processes" — exact tag lists:
+    assert_eq!(
+        fake.started_tags(),
+        vec![
+            "copy:4_folder-a\u{2192}folder-a-dest.txt".to_string(),
+            "delete:4_folder-a:folder-a.txt".to_string(),
+            "copy:4_folder-b\u{2192}folder-b-dest.txt".to_string(),
+            "delete:4_folder-b:folder-b.txt".to_string(),
+        ],
+        "fake 1: child 1 executed both legs; child 2's delete only STAGED          (started records at op entry — it was killed parked, never executed)"
+    );
+    assert_eq!(
+        fake2.started_tags(),
+        vec![
+            "copy:4_folder-b\u{2192}folder-b-dest.txt".to_string(),
+            "delete:4_folder-b:folder-b.txt".to_string(),
+            "copy:4_folder-c\u{2192}folder-c-dest.txt".to_string(),
+            "delete:4_folder-c:folder-c.txt".to_string(),
+        ],
+        "fake 2: the resumed copy re-ran exactly once (accumulation, not          loss); the delete executed exactly once — NEVER re-deleted"
+    );
+    assert_eq!(sink.len(), 0, "everything settled: the ledger is clear");
+    let mut settled_ids: Vec<(u64, String)> = history
+        .rows()
+        .iter()
+        .map(|r| (r.job_id, r.outcome.clone()))
+        .collect();
+    settled_ids.sort();
+    assert_eq!(
+        settled_ids,
+        vec![
+            (c1, "completed".to_owned()),
+            (c2, "completed".to_owned()),
+            (c3, "completed".to_owned()),
+        ],
+        "the folder move's end state: one settled history row per child, \
+         same job ids across the kill"
+    );
+}

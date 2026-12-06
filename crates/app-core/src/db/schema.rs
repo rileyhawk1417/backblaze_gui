@@ -97,6 +97,23 @@ pub const MIGRATIONS: &[&str] = &[
         key   TEXT PRIMARY KEY,
         value TEXT
     )",
+    // Step 4 — T016 slice 3: the batch registry. A batch is a GROUPING over
+    // normal jobs (T015 law), but the grouping itself is not derivable after
+    // a process death: children that were queued-but-unclaimed never became
+    // durable (fresh-boot law), and settled children leave only a history
+    // row. The registry therefore persists the batch's identity AND each
+    // child's originating spec (as `PersistedSpec` JSON, additive-law JSON
+    // like the checkpoint shells), so a boot can re-enqueue every child that
+    // neither lives, nor settled, nor resumed — an interrupted folder move
+    // resumes to a correct end state instead of silently shrinking.
+    "CREATE TABLE transfer_batches (
+        batch_id   INTEGER PRIMARY KEY,
+        kind       TEXT NOT NULL,
+        name       TEXT NOT NULL,
+        root       TEXT NOT NULL,
+        key_prefix TEXT NOT NULL,
+        children   TEXT NOT NULL
+    )",
 ];
 
 /// Down migrations: `DOWN_MIGRATIONS[k]` undoes `MIGRATIONS[k]`, aligned with
@@ -115,6 +132,8 @@ pub const DOWN_MIGRATIONS: &[&str] = &[
      DROP TABLE IF EXISTS transfer_checkpoints;
      DROP TABLE IF EXISTS transfer_history;
      DROP TABLE IF EXISTS transfer_jobs",
+    // Undoes step 4 (batch registry).
+    "DROP TABLE IF EXISTS transfer_batches",
 ];
 
 /// Highest `user_version` this build understands; opening through

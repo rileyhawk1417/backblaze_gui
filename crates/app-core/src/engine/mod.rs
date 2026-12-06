@@ -34,7 +34,8 @@ pub use batch::{
 pub use budget::{BudgetConfig, BudgetPermit, Budgets};
 pub use checkpoint::{
     CHECKPOINT_PAYLOAD_VERSION, CheckpointPayload, CheckpointSink, DbCheckpoints, LoadedLedger,
-    MemoryCheckpoints, NoopCheckpoints,
+    MemoryCheckpoints, NoopCheckpoints, PersistedSpec, ledger_row_of, payload_of,
+    spec_from_persisted,
 };
 pub use core::{CopyMoveProgress, EngineHandle};
 pub use events::{EventBus, TransferEvent};

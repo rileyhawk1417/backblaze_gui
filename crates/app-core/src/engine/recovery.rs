@@ -116,10 +116,15 @@ pub(crate) fn recover<E: super::executor::TransferOpExecutor>(
         .collect(seeds);
     // Job-id continuity: recovered jobs keep their ledger ids; fresh
     // enqueues mint above the recovery ceiling (history rows are keyed by
-    // job_id — reuse would splice old rows into new runs).
+    // job_id — reuse would splice old rows into new runs). The ceiling
+    // also lifts above every SETTLED id the history sink knows: registry
+    // repair re-enqueues killed children, whose fresh ids must clear both
+    // the live map and settled history.
     let ceiling = {
         let jobs = handle.inner.jobs.lock().expect("engine: jobs lock");
-        jobs.keys().copied().max().unwrap_or(0)
+        let live = jobs.keys().copied().max().unwrap_or(0);
+        let settled = handle.inner.history.max_seen_job_id().unwrap_or(0);
+        live.max(settled)
     };
     handle.inner.seq.store(ceiling, Ordering::SeqCst);
     outcomes

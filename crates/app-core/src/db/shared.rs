@@ -44,6 +44,13 @@ pub struct SharedDb(Mutex<Option<Database>>);
 
 impl SharedDb {
     fn open_path() -> Result<std::path::PathBuf, String> {
+        // Test-only redirect takes precedence: engine-surface tests share
+        // the singleton, so their rows must land in a throwaway dir — the
+        // kill-test isolation law, applied to in-process tests.
+        #[cfg(test)]
+        if let Some(parent) = TEST_DB_PARENT.lock().expect("shared db test lock").as_ref() {
+            return Ok(parent.join("app.db"));
+        }
         app_data_dir()
             .map(|dir| dir.join("app.db"))
             .map_err(|e| e.to_string())
@@ -89,22 +96,47 @@ pub fn shared_db() -> &'static SharedDb {
     SHARED_DB.get_or_init(|| SharedDb(Mutex::new(None)))
 }
 
+/// Test-only parent dir override for [`Self::open_path`]. A static (not
+/// env) override: `XDG_DATA_HOME` mutation races across parallel tests,
+/// while this stays process-stable for the whole run.
+#[cfg(test)]
+static TEST_DB_PARENT: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+#[cfg(test)]
+impl SharedDb {
+    /// Point the shared-db path at `parent` (so the singleton opens
+    /// `parent/app.db`) and forget any cached handle so the next `with`
+    /// actually reopens there. Engine-surface tests keep their `4_zz_*`
+    /// seeds inside a throwaway dir — the real app.db must never absorb
+    /// test rows.
+    pub(crate) fn point_tests_at(parent: &std::path::Path) {
+        *TEST_DB_PARENT.lock().expect("shared db test lock") = Some(parent.to_path_buf());
+        shared_db().forget_cached();
+    }
+
+    /// Drop any cached handle; the next `with` reopens the current path.
+    pub(crate) fn forget_cached(&self) {
+        *self.0.lock().expect("shared db lock") = None;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// One test for env-backed path behaviour — `XDG_DATA_HOME` is a
-    /// process-global, so both scenarios run sequentially INSIDE this test
-    /// (parallel tests would race on the env).
+    /// One test for open-path behaviour — the test redirect is a
+    /// process-global, so both scenarios run INSIDE this test (parallel
+    /// tests would race on the override).
     #[test]
     fn open_lazily_failures_uncached_and_closure_errors_stay_in_tact() {
+        let restore = TEST_DB_PARENT.lock().unwrap().clone();
         // 1. A file-in-place-of-dir fails loud on the outer Open arm and
         //    stays uncached (the next call retries the open).
         let blocked = tempfile::tempdir().unwrap();
         std::fs::write(blocked.path().join("backblaze-gui"), b"x").unwrap();
-        unsafe {
-            std::env::set_var("XDG_DATA_HOME", blocked.path());
-        }
+        // open_path joins `app.db` onto this, and a FILE parent can only
+        // fail the open (ENOTDIR).
+        *TEST_DB_PARENT.lock().unwrap() = Some(blocked.path().join("backblaze-gui"));
         let db = SharedDb(Mutex::new(None));
         let err = db
             .with(|d: &Database| d.row_counts().map(|_| ()).map_err(|e| e.to_string()))
@@ -116,9 +148,7 @@ mod tests {
         // 2. A good path opens + migrates, hands the handle through, and
         //    closure errors come back as Inner (taxonomy preserved).
         let base = tempfile::tempdir().unwrap();
-        unsafe {
-            std::env::set_var("XDG_DATA_HOME", base.path());
-        }
+        *TEST_DB_PARENT.lock().unwrap() = Some(base.path().to_path_buf());
         let db = SharedDb(Mutex::new(None));
         let counts = db
             .with(|d: &Database| {
@@ -136,8 +166,8 @@ mod tests {
             "{inner:?}"
         );
         drop(db);
-        unsafe {
-            std::env::remove_var("XDG_DATA_HOME");
-        }
+        // Restore the process-wide override (surface tests re-point it at
+        // their own throwaway dir; leave nothing env-shaped behind).
+        *TEST_DB_PARENT.lock().unwrap() = restore;
     }
 }

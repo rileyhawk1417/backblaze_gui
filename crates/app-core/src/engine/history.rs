@@ -40,6 +40,17 @@ pub struct TransferSummary {
 /// engine's `Arc` and outlast individual pump tasks.
 pub trait TransferHistory: Send + Sync + 'static {
     fn record(&self, summary: &TransferSummary);
+
+    /// Highest job id this sink has already recorded (a settled history
+    /// row). Recovery lifts the id ceiling to it so fresh enqueues can
+    /// NEVER mint an id that collides with a settled row's id — a later
+    /// settle would upsert-over the old row (T016 slice 3: the batch
+    /// registry re-enqueues killed children, whose fresh ids must not
+    /// splice over settled siblings). `None` = unknown; hostless sinks
+    /// keep the ledger-only ceiling.
+    fn max_seen_job_id(&self) -> Option<u64> {
+        None
+    }
 }
 
 /// The default sink: history writes go nowhere (tests, examples, hostless
@@ -73,6 +84,13 @@ impl TransferHistory for DbHistory {
                 summary.job_id, summary.kind, summary.outcome
             );
         }
+    }
+
+    fn max_seen_job_id(&self) -> Option<u64> {
+        // Best-effort by law: a broken db just keeps the ledger ceiling.
+        crate::db::shared_db()
+            .with(|db| db.max_history_job_id())
+            .unwrap_or(None)
     }
 }
 
