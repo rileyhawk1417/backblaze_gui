@@ -1,0 +1,82 @@
+# T029 — Download UX skeleton: destination + dedupe gate
+
+- **Status:** `designed` — dedupe UX LOCKED (2026-12-07, user: settings gate + per-download override; "Ask" default, never silently baked). Not started.
+- **Milestone:** M4 ([index.md](../index.md))
+- **Depends on:** [T010](T010-transfer-engine-core.md) (Download spec + sha1 integrity, landed), [T012](T012-bridge-surface-app-shell.md) (bridge enqueue_download, landed), [T015](T015-transfer-ux-directory-transfers.md) (drop-enqueue rides picker seams, landed), [T025](T025-editions-capabilities-config.md) (settings/config surface), [T014](T014-browse-ui-cache-rules.md) (browse rows carry size/sha1 for the dedupe check).
+
+## Goal
+
+A download UX people can trust: pick a destination (single file or many), know what happens
+when a file with the same name already exists there — explicitly, per the user's own setting —
+and never overwrite silently. Multi-file downloads (directory fetch) ride the same answers.
+
+## Landed primitives this builds on (no new engine work for those)
+
+- `JobSpec::Download { destination: Option<PathBuf>, expected_sha1, .. }` — the engine
+  verifies sha1 FIRST, persists only after integrity passes (a failed write fails loud).
+- Bridge `enqueue_download` (single) + `enqueue_download_directory` (fan-out children).
+- T015 drop-to-enqueue rides the same picker seams as the browse verbs.
+
+## APPROACH — LOCKED: settings gate + per-download override
+
+**The question:** "When I already have this file" — a settings gate with a default, plus a
+per-download override selector. **NEVER a silent baked-in default.**
+
+1. **Settings gate (global default)**, three modes:
+   - **Ask** (default) — every collision opens a decision dialog at ENQUEUE time (never
+     mid-transfer: a download whose destination question is unanswered must not hold an
+     engine slot or stream bytes).
+   - **Skip identical** — only a byte-identical existing file counts as "already have it".
+     Identity = same size, and (when cheap to get) matching sha1. A same-name DIFFERENT
+     file is a NEW question ("name.txt exists with different content — save as
+     name (1).txt / overwrite / cancel"), never auto-skipped.
+   - **Always save-as-new** — never overwrite: colliding names get the next free
+     `name (N).ext`; the transfer view names the chosen target honestly.
+2. **Per-download override** — the download confirm (single + directory) carries a
+   selector defaulting to the global gate's mode; choosing here overrides for THIS
+   download only and never writes the global setting.
+3. **Directory downloads** resolve the collision per-child at enqueue planning (the
+   engine surface plans frozen children — T016 directory law): Ask collapses to one
+   dialog listing colliding names with per-name choices + apply-to-all; Skip-identical
+   and Always-save-as-new are computed per child from listings.
+4. **Overwrite is a REAL overwate**: with Ask, choosing "Overwrite" names the exact file
+   being replaced (path + its size/sha1 when known). The engine needs no new verbs —
+   overwrite = same destination path, the write lands after integrity; the only new law
+   is that overwrite is never the SILENT outcome of any mode.
+5. **Never hold the gate mid-flight**: skip/ask/save-as-new decisions happen at enqueue
+   (frozen plan) or per-child plan time; a resumed engine job keeps its frozen
+   destination (T011 shell) — the gate never re-asks on resume.
+
+## Open questions (user owns)
+
+- Does "Skip identical" hash the local file (slow for big ones) or trust size-only with
+  a sha1 spot-check? Default proposal: size + sha1 only when the listing's sha1 is
+  available AND the file is < ~100 MB; bigger files size-only with a "verified size
+  only" label in the decision dialog.
+- Where does the override selector live for directory downloads — one selector for the
+  whole directory, or per-child on collision only? Default proposal: one selector on
+  the directory confirm; collisions still list per-child when Ask is chosen.
+- Default destination policy (remember last, per-bucket subfolder?) — T014 settings
+  surface shape decides; not a dedupe concern.
+
+## Slices (proposal — user to confirm/renumber)
+
+1. Settings gate plumbing (mode field in config + Settings UI row + bridge/app-state
+   plumbing; Ask default) — small.
+2. Single-file download dialog: destination + override selector + the three collision
+   behaviors for single files; enqueue-time Ask dialog. Engine unchanged.
+3. Directory download planning: per-child collision resolution (Ask = one aggregate
+   dialog w/ apply-to-all), save-as-new numbering, skip-identical checks; children
+   enqueue with frozen final paths (T016 directory law).
+4. Transfers view honesty: skipped children settle as Completed-skipped-orphan? —
+   DECISION owed: skipped children should NOT appear as jobs at all (the plan dropped
+   them before enqueue) vs. appear as one settled row each with "skipped (identical)".
+   Proposal: a directory Summary chip shows "N skipped (already had them)" — no rows.
+
+## Done-conditions
+
+- [ ] No mode can overwrite silently; overwrite appears only as an explicit choice in Ask.
+- [ ] Skip-identical never skips a different file; the mismatch path opens the question.
+- [ ] Save-as-new names are collision-free and shown before enqueue (frozen plan).
+- [ ] Directory Ask = one dialog (not N), apply-to-all works, per-name overrides stick.
+- [ ] Cancel at the gate leaves zero engine jobs, zero local writes.

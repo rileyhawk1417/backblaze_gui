@@ -74,7 +74,8 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 | [T019](tasks/T019-sharing-links.md) | Sharing links | not-started | T007, T014 |
 | [T020](tasks/T020-quota-usage-display.md) | Quota / usage display | not-started | T007, T014 |
 | [T021](tasks/T021-previews-thumbnails.md) | Previews / thumbnails (stretch) | not-started | T014, T011 |
-| [T028](tasks/T028-recycle-bin.md) | Recycle bin (trash mode, timed server-side purge, restore) | designed — direction B locked (trash prefix + lifecycle rule, 2026-12-06) | T014, T016, T017 |
+| [T028](tasks/T028-recycle-bin.md) | Recycle bin (trash mode, timed server-side purge, restore) | slices 1–3 **landed 2026-12-08** (s1 typed lifecycle `6e36267`/`3572456`, s2 walker+capability `5f837b7`, s3 TrashMove engine `35abcb5` + bridge verbs `48ec786`); slice-4 UI waits for design pass; live fixtures owed (tier-B) | T014, T016, T017 |
+| [T029](tasks/T029-download-ux.md) | Download UX (destination + dedupe settings gate) | designed — dedupe locked 2026-12-07 (settings gate + per-download override, Ask default); not started | T010, T012, T015, T014, T025 |
 
 ### M5 — Phase 5: Android
 
