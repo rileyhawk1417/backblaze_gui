@@ -1,6 +1,6 @@
 # T016 — Copy / move / rename + multi-object fan-out
 
-- **Status:** `in-progress` — slices 1–3 landed (engine path is done); UI slice DESIGN LOCKED (2026-12-06, see below), 4a+4b LANDED, 4c next
+- **Status:** `in-progress` — slices 1–3 landed (engine path is done); UI slice DESIGN LOCKED (2026-12-06, see below), 4a+4b+4c LANDED
 - **Milestone:** M4 ([index.md](../index.md))
 - **Depends on:** [T014](T014-browse-ui-cache-rules.md), [T007](T007-client-auth-session-core-calls.md) — copy_file semantics from T004 verdict
 
@@ -176,6 +176,21 @@ to `state.enqueueCopyFile`/`enqueueMoveFile`/`enqueueRenameFile`/`enqueueCopyDir
 engine fan-out tests (6× deterministic), 8 dialog widget tests, popover flow routed
 end-to-end offline — flutter 47 green, analyze clean, app-core 174 (`--skip keyring`), bridge 16.
 
+**4c — LANDED (2026-12-06).** Batch rows on the Transfers page, per decision 7: `app_state`
+mirrors `batches`/`batchChildren` at attach/resync (cleared on detach/disconnect) and its
+pause/resume/cancel/retryFailed verbs refresh the batch shell so the pill moves before events
+land. `transfers_page` partitions children OUT of the standalone job-card list; `_BatchCard`
+renders the collapsed shell — status pill, aggregate bytes bar, one counts line ("- failed · -
+done · - files · bytes") — with row controls, and expands to live per-child rows straight from
+`state.jobs` (freshest wins), sorted running → pausing/paused → queued/cancelling → failed, each
+stage line "verb · N%", done children folded behind "N done above", non-done scroll-capped at 8
++ "… and N more". Retry failed… routes `retryBatchFailed(batchId)` (T015: only failed children
+of THIS batch); interrupted batches resurface on relaunch because the boot registry seeds the
+engine batch map — Resume is the same row control. Offline widget tests: 7 in
+`transfers_batch_test.dart` (shell, order/percent/done-folder, no leakage into flat cards,
+done form, verb routing, retry routing, cap) — flutter 54 green, analyze clean, app-core 174
+(`--skip keyring`), bridge 17, fmt/clippy clean.
+
 **4a — LANDED.** Storage's files pane is now the folder browser over T014's `list_folder`:
 breadcrumb chips (bucket = first crumb), folder rows drill by join, the truncation honesty
 banner renders, refresh force-walks. Row verb menu = floating Popover (row size NEVER changes;
@@ -190,5 +205,5 @@ rect identical with menu open — disabled verbs never close the menu, folder ro
 
 - [x] Slice 2 (engine path): >5 GB copy via `b2_copy_part` — LANDED offline (2026-12-06): 4-stage `CopyLarge` jobs, resume-at-first-non-absorbed-slice, delete-flag persistence, ceiling routing + clamp. **Live leg parked** (one synthetic ~5.2 GB upload → copy → kill/resume proof against real B2; scheduled for an overnight wired run).
 - [x] Slice 3: kill-test verification for interrupted folder moves — LANDED (2026-12-06, `57d3da0`): persisted `transfer_batches` registry + plan-then-fire enqueue + boot repair (keep live/settled, re-enqueue the rest) + id-minting ceiling across ledger AND history + deterministic kill audit. **UI slice still parked** (needs the design pass).
-- [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language — **DESIGN LOCKED (user, 2026-12-06)**: popover verb menu, breadcrumb drill-down (4a), informative single dialogs for copy/move/rename with collision auto-rename (4b), short/verbose batch rows with per-child percent (4c). Multi-select parked until single-file works. **4a + 4b LANDED**; 4c next.
+- [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language — **DESIGN LOCKED (user, 2026-12-06)**: popover verb menu, breadcrumb drill-down (4a), informative single dialogs for copy/move/rename with collision auto-rename (4b), short/verbose batch rows with per-child percent (4c). Multi-select parked until single-file works. **4a + 4b + 4c LANDED**.
 - [x] **Cache-drop law DECIDED (user, 2026-12-06) — option A, UI-owned re-list; landed same day (+2 gate tests).** The cache is browse-owned: the engine NEVER writes `object_cache` rows at settle; completed moves/renames (and T028's future deletes) leave §12's freshness walk to reconcile. The stale-verb window is closed by the enqueue gate instead: `cached_row_for` requires the bucket freshness stamp in-window ([`browse::listing_is_fresh`], same `LISTING_TTL` law as the folder view) — stale/never-walked refuses loud ("listing is stale … browse the folder again, then retry"). Seeding a destination row from copy receipts was REJECTED (a row the walk never saw violates the stamp-from-real-listing law; receipts can't fill content_type/upload_timestamp honestly). T017 verbs are immune by construction — restore/unhide/perm-delete walk the LIVE version stack, never this cache. Option 2/4 (engine writes cache) revisit ONLY if the UI slice can't guarantee re-listing after completion.
