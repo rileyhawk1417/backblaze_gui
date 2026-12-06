@@ -84,11 +84,8 @@ Future<VerbPlan?> showVerbDialog(
 }) {
   return showDialog<VerbPlan>(
     context: context,
-    builder: (_) => VerbDialog(
-      request: request,
-      loader: loader,
-      bucketName: bucketName,
-    ),
+    builder: (_) =>
+        VerbDialog(request: request, loader: loader, bucketName: bucketName),
   );
 }
 
@@ -119,7 +116,9 @@ class _VerbDialogState extends State<VerbDialog> {
   /// Final leaf: editable for rename (file) and folder targets; derived
   /// for plain file copy/move.
   late final TextEditingController _nameField = TextEditingController(
-    text: (kind == VerbKind.rename || isFolder) ? widget.request.sourceName : '',
+    text: (kind == VerbKind.rename || isFolder)
+        ? widget.request.sourceName
+        : '',
   );
 
   /// Immediate subfolder suggestions of the current dest prefix.
@@ -153,10 +152,10 @@ class _VerbDialogState extends State<VerbDialog> {
 
   /// Rel paths (under the folder prefix) of every known child.
   List<String> get _childRels => widget.request.subtreeKeys.map((key) {
-        return key.startsWith(widget.request.sourcePrefix)
-            ? key.substring(widget.request.sourcePrefix.length)
-            : key;
-      }).toList();
+    return key.startsWith(widget.request.sourcePrefix)
+        ? key.substring(widget.request.sourcePrefix.length)
+        : key;
+  }).toList();
 
   List<String> get _childDestKeys =>
       _childRels.map((rel) => '$_folderTargetPrefix$rel').toList();
@@ -168,7 +167,8 @@ class _VerbDialogState extends State<VerbDialog> {
 
   /// The file's own-name destination key (before any auto-rename) — for
   /// a rename that is the TYPED name.
-  String get _fileOwnNameKey => '$_destPrefix'
+  String get _fileOwnNameKey =>
+      '$_destPrefix'
       '${kind == VerbKind.rename ? _nameField.text.trim() : widget.request.sourceName}';
 
   /// The file's final leaf: rename uses the typed name; plain copy/move
@@ -191,7 +191,7 @@ class _VerbDialogState extends State<VerbDialog> {
     final dot = leaf.lastIndexOf('.');
     final base = dot <= 0 ? leaf : leaf.substring(0, dot);
     final ext = dot <= 0 ? '' : leaf.substring(dot);
-    for (var n = 1;; n++) {
+    for (var n = 1; ; n++) {
       final candidate = '$base ($n)$ext';
       if (!_collidesAtDest('$destPrefix$candidate')) return candidate;
     }
@@ -222,10 +222,8 @@ class _VerbDialogState extends State<VerbDialog> {
       final shown = listing.prefix;
       final segments = shown.isEmpty
           ? <String>[]
-          : (shown.endsWith('/')
-                  ? shown.substring(0, shown.length - 1)
-                  : shown)
-              .split('/');
+          : (shown.endsWith('/') ? shown.substring(0, shown.length - 1) : shown)
+                .split('/');
       setState(() {
         _destSegments
           ..clear()
@@ -304,9 +302,9 @@ class _VerbDialogState extends State<VerbDialog> {
 
   List<TextSpan> _whatHappens() {
     TextSpan bold(String s) => TextSpan(
-          text: s,
-          style: const TextStyle(fontWeight: FontWeight.w600),
-        );
+      text: s,
+      style: const TextStyle(fontWeight: FontWeight.w600),
+    );
     final name = widget.request.sourceName;
     final destKey = isFolder
         ? '${_folderTargetPrefix.substring(0, _folderTargetPrefix.length - 1)}/'
@@ -320,7 +318,9 @@ class _VerbDialogState extends State<VerbDialog> {
                 TextSpan(text: ' (${_childRels.length} files) to '),
                 bold(destKey),
                 const TextSpan(
-                    text: ': each file is copied; the source folder is untouched.'),
+                  text:
+                      ': each file is copied; the source folder is untouched.',
+                ),
               ]
             : [
                 const TextSpan(text: 'A new version of '),
@@ -337,18 +337,22 @@ class _VerbDialogState extends State<VerbDialog> {
                 TextSpan(text: ' (${_childRels.length} files) to '),
                 bold(destKey),
                 const TextSpan(
-                    text: ': each file is copied, then removed under its old '
-                        'name. Older versions of the source names stay in '
-                        'their version lists.'),
+                  text:
+                      ': each file is copied, then removed under its old '
+                      'name. Older versions of the source names stay in '
+                      'their version lists.',
+                ),
               ]
             : [
                 TextSpan(text: '$name is copied to '),
                 bold(destKey),
                 TextSpan(
-                    text: ', then the current version under '
-                        '${widget.request.sourcePrefix.isEmpty ? 'the bucket root' : widget.request.sourcePrefix} '
-                        'is removed; older versions of the source name stay '
-                        'in its version list.'),
+                  text:
+                      ', then the current version under '
+                      '${widget.request.sourcePrefix.isEmpty ? 'the bucket root' : widget.request.sourcePrefix} '
+                      'is removed; older versions of the source name stay '
+                      'in its version list.',
+                ),
               ];
       case VerbKind.rename:
         return isFolder
@@ -356,15 +360,18 @@ class _VerbDialogState extends State<VerbDialog> {
                 const TextSpan(text: 'The folder becomes '),
                 bold(destKey),
                 const TextSpan(
-                    text: ': every file is copied under the new name, then '
-                        'removed from the old one. Older versions of the '
-                        'source names stay in their version lists.'),
+                  text:
+                      ': every file is copied under the new name, then '
+                      'removed from the old one. Older versions of the '
+                      'source names stay in their version lists.',
+                ),
               ]
             : [
                 const TextSpan(text: 'The file is renamed to '),
                 bold(destKey),
                 const TextSpan(
-                    text: '; the old name keeps its version history.'),
+                  text: '; the old name keeps its version history.',
+                ),
               ];
     }
   }
@@ -414,8 +421,9 @@ class _VerbDialogState extends State<VerbDialog> {
                   'If a file appears at the destination after this check, the '
                   'move becomes an extra version there — nothing is '
                   'overwritten either way.',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.outline),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.outline,
+                  ),
                 ),
               ],
               const SizedBox(height: 12),
@@ -425,8 +433,9 @@ class _VerbDialogState extends State<VerbDialog> {
                 Text(
                   'Nothing is cached under ${widget.request.sourceName}/ yet — '
                   'browse the folder first, then retry.',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.error),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
                 ),
               if (_verbCollides) ...[
                 const SizedBox(height: 12),
@@ -436,8 +445,9 @@ class _VerbDialogState extends State<VerbDialog> {
                 const SizedBox(height: 8),
                 Text(
                   _destError!,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.error),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.error,
+                  ),
                 ),
               ],
               if (_walkingDest)
@@ -456,8 +466,9 @@ class _VerbDialogState extends State<VerbDialog> {
         ),
         FilledButton(
           key: const Key('verb-confirm'),
-          onPressed:
-              _planReady ? () => Navigator.of(context).pop(_buildPlan()) : null,
+          onPressed: _planReady
+              ? () => Navigator.of(context).pop(_buildPlan())
+              : null,
           child: Text(_confirmLabel),
         ),
       ],
@@ -467,7 +478,11 @@ class _VerbDialogState extends State<VerbDialog> {
   Widget _buildCollisionCard(ThemeData theme) {
     final names = isFolder
         ? _collidedChildKeys.map(_leafOf).toList()
-        : [kind == VerbKind.rename ? _nameField.text.trim() : widget.request.sourceName];
+        : [
+            kind == VerbKind.rename
+                ? _nameField.text.trim()
+                : widget.request.sourceName,
+          ];
     final showNames = names.take(6);
     return Container(
       width: double.infinity,
@@ -494,16 +509,21 @@ class _VerbDialogState extends State<VerbDialog> {
           ),
           const SizedBox(height: 4),
           ...showNames.map(
-            (n) => Text('  •  $n',
-                style: theme.textTheme.bodySmall),
+            (n) => Text('  •  $n', style: theme.textTheme.bodySmall),
           ),
           if (names.length > 6)
-            Text('  … and ${names.length - 6} more',
-                style: theme.textTheme.bodySmall),
+            Text(
+              '  … and ${names.length - 6} more',
+              style: theme.textTheme.bodySmall,
+            ),
           const SizedBox(height: 8),
           Row(
             children: [
-              Switch(key: const Key('verb-auto-rename'), value: _autoRename, onChanged: (v) => setState(() => _autoRename = v)),
+              Switch(
+                key: const Key('verb-auto-rename'),
+                value: _autoRename,
+                onChanged: (v) => setState(() => _autoRename = v),
+              ),
               const SizedBox(width: 6),
               Expanded(child: autoRenameNote(theme)),
             ],
@@ -519,8 +539,9 @@ class _VerbDialogState extends State<VerbDialog> {
           if (_pickAnother)
             Text(
               'Choose a different branch above — everything you set so far is kept.',
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.outline),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.outline,
+              ),
             ),
         ],
       ),
@@ -559,8 +580,9 @@ class _VerbDialogState extends State<VerbDialog> {
           borderRadius: BorderRadius.circular(6),
           child: Text(
             '${widget.bucketName} ›',
-            style: theme.textTheme.bodyMedium
-                ?.copyWith(fontWeight: FontWeight.w600),
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       ),
@@ -569,12 +591,14 @@ class _VerbDialogState extends State<VerbDialog> {
           padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
           child: InkWell(
             key: Key('dest-crumb:$i'),
-            onTap: () => _walkDest('${_destSegments.sublist(0, i + 1).join('/')}/'),
+            onTap: () =>
+                _walkDest('${_destSegments.sublist(0, i + 1).join('/')}/'),
             borderRadius: BorderRadius.circular(6),
             child: Text(
               '${_destSegments[i]}/ ›',
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(fontWeight: FontWeight.w600),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
             ),
           ),
         ),
@@ -613,8 +637,8 @@ class _VerbDialogState extends State<VerbDialog> {
             labelText: isFolder
                 ? 'Folder keeps this name'
                 : kind == VerbKind.rename
-                    ? 'New file name'
-                    : 'File name at the destination',
+                ? 'New file name'
+                : 'File name at the destination',
             helperText: isFolder
                 ? 'Typing a new name moves it into a new folder of that name'
                 : null,

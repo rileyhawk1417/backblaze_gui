@@ -46,7 +46,9 @@ class _TransfersPageState extends State<TransfersPage> {
     final theme = Theme.of(context);
 
     if (!state.isConnected) {
-      return const Center(child: Text('Connect first — the engine rides the live session.'));
+      return const Center(
+        child: Text('Connect first — the engine rides the live session.'),
+      );
     }
 
     final jobs = state.jobs.values.toList()
@@ -97,13 +99,16 @@ class _TransfersPageState extends State<TransfersPage> {
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 32),
               child: Text(
-                state.watching ? 'No transfers yet.' : 'Attaching to the engine…',
+                state.watching
+                    ? 'No transfers yet.'
+                    : 'Attaching to the engine…',
                 style: theme.textTheme.bodySmall,
               ),
             ),
           )
         else
-          for (final job in standalone) _JobCard(job: job, retryNote: state.retryNotes[job.jobId]),
+          for (final job in standalone)
+            _JobCard(job: job, retryNote: state.retryNotes[job.jobId]),
       ],
     );
   }
@@ -124,8 +129,9 @@ String? destinationFor(String? pickedDirectory, String remoteName) {
   final dir = pickedDirectory;
   if (dir == null || dir.isEmpty) return null;
   final base = remoteName.split('/').last;
-  final sep =
-      dir.endsWith(Platform.pathSeparator) ? '' : Platform.pathSeparator;
+  final sep = dir.endsWith(Platform.pathSeparator)
+      ? ''
+      : Platform.pathSeparator;
   return '$dir$sep$base';
 }
 
@@ -144,16 +150,21 @@ class _ErrorBanner extends StatelessWidget {
       color: theme.colorScheme.errorContainer,
       child: Padding(
         padding: const EdgeInsets.all(12),
-        child: Row(children: [
-          Icon(Icons.warning_amber_outlined, color: theme.colorScheme.onErrorContainer),
-          const SizedBox(width: 8),
-          Expanded(child: Text(state.engineError!)),
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            tooltip: 'Re-sync (attach-time truth from the engine)',
-            onPressed: state.resyncEngine,
-          ),
-        ]),
+        child: Row(
+          children: [
+            Icon(
+              Icons.warning_amber_outlined,
+              color: theme.colorScheme.onErrorContainer,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(state.engineError!)),
+            IconButton(
+              icon: const Icon(Icons.refresh),
+              tooltip: 'Re-sync (attach-time truth from the engine)',
+              onPressed: state.resyncEngine,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -269,9 +280,11 @@ class _EnqueueCard extends StatelessWidget {
                 ),
                 FilledButton.icon(
                   icon: const Icon(Icons.upload_outlined),
-                  label: Text(bucket == null
-                      ? 'Upload — pick a bucket first'
-                      : 'Upload → ${bucket.bucketName}'),
+                  label: Text(
+                    bucket == null
+                        ? 'Upload — pick a bucket first'
+                        : 'Upload → ${bucket.bucketName}',
+                  ),
                   onPressed: bucket == null ? null : _upload,
                 ),
                 const SizedBox(width: 12),
@@ -280,7 +293,8 @@ class _EnqueueCard extends StatelessWidget {
                   child: TextField(
                     controller: fileId,
                     decoration: const InputDecoration(
-                      labelText: 'Download: file id (4_z…) — copy from Storage row',
+                      labelText:
+                          'Download: file id (4_z…) — copy from Storage row',
                       isDense: true,
                     ),
                   ),
@@ -320,7 +334,10 @@ class _EnqueueCard extends StatelessWidget {
             ),
             if (formError != null) ...[
               const SizedBox(height: 8),
-              Text(formError!, style: TextStyle(color: theme.colorScheme.error)),
+              Text(
+                formError!,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
             ],
           ],
         ),
@@ -405,22 +422,24 @@ class _JobCard extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(children: [
-              Icon(
-                job.kind == transfer.JobKindDto.upload
-                    ? Icons.upload_outlined
-                    : Icons.download_outlined,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  job.name,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall,
+            Row(
+              children: [
+                Icon(
+                  job.kind == transfer.JobKindDto.upload
+                      ? Icons.upload_outlined
+                      : Icons.download_outlined,
                 ),
-              ),
-              _StateChip(state: job.state),
-            ]),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    job.name,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
+                  ),
+                ),
+                _StateChip(state: job.state),
+              ],
+            ),
             const SizedBox(height: 6),
             Text(
               '#${job.jobId} · ${done.prettyBytes()}'
@@ -451,34 +470,36 @@ class _JobCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 6),
-            Wrap(children: [
-              if (job.state == transfer.JobStateDto.running ||
-                  job.state == transfer.JobStateDto.queued)
-                TextButton.icon(
-                  icon: const Icon(Icons.pause_outlined),
-                  label: const Text('Pause'),
-                  onPressed: () => state.pauseJob(job.jobId),
-                ),
-              if (job.state == transfer.JobStateDto.paused)
-                TextButton.icon(
-                  icon: const Icon(Icons.play_arrow_outlined),
-                  label: const Text('Resume'),
-                  onPressed: () => state.resumeJob(job.jobId),
-                ),
-              if (job.state != transfer.JobStateDto.done &&
-                  job.state != transfer.JobStateDto.failed)
-                TextButton.icon(
-                  icon: const Icon(Icons.cancel_outlined),
-                  label: const Text('Cancel'),
-                  onPressed: () => state.cancelJob(job.jobId),
-                ),
-              if (job.state == transfer.JobStateDto.failed)
-                TextButton.icon(
-                  icon: const Icon(Icons.replay_outlined),
-                  label: const Text('Requeue'),
-                  onPressed: () => state.requeueJob(job.jobId),
-                ),
-            ]),
+            Wrap(
+              children: [
+                if (job.state == transfer.JobStateDto.running ||
+                    job.state == transfer.JobStateDto.queued)
+                  TextButton.icon(
+                    icon: const Icon(Icons.pause_outlined),
+                    label: const Text('Pause'),
+                    onPressed: () => state.pauseJob(job.jobId),
+                  ),
+                if (job.state == transfer.JobStateDto.paused)
+                  TextButton.icon(
+                    icon: const Icon(Icons.play_arrow_outlined),
+                    label: const Text('Resume'),
+                    onPressed: () => state.resumeJob(job.jobId),
+                  ),
+                if (job.state != transfer.JobStateDto.done &&
+                    job.state != transfer.JobStateDto.failed)
+                  TextButton.icon(
+                    icon: const Icon(Icons.cancel_outlined),
+                    label: const Text('Cancel'),
+                    onPressed: () => state.cancelJob(job.jobId),
+                  ),
+                if (job.state == transfer.JobStateDto.failed)
+                  TextButton.icon(
+                    icon: const Icon(Icons.replay_outlined),
+                    label: const Text('Requeue'),
+                    onPressed: () => state.requeueJob(job.jobId),
+                  ),
+              ],
+            ),
           ],
         ),
       ),
@@ -514,8 +535,7 @@ class _BatchCardState extends State<_BatchCard> {
     // Freshest wins: engine events update `jobs`; the pulled membership
     // only supplies identity (and a fallback before events arrive).
     final live = [
-      for (final child in children)
-        state.jobs[child.jobId] ?? child,
+      for (final child in children) state.jobs[child.jobId] ?? child,
     ];
 
     final total = batch.bytesTotal;
@@ -523,8 +543,9 @@ class _BatchCardState extends State<_BatchCard> {
     final percent = total > BigInt.zero
         ? ((done * BigInt.from(100)) ~/ total).toInt().clamp(0, 100)
         : null;
-    final doneCount =
-        live.where((c) => c.state == transfer.JobStateDto.done).length;
+    final doneCount = live
+        .where((c) => c.state == transfer.JobStateDto.done)
+        .length;
     final failedCount = live
         .where((c) => c.state == transfer.JobStateDto.failed)
         .length;
@@ -541,18 +562,20 @@ class _BatchCardState extends State<_BatchCard> {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(children: [
-              Icon(_batchIcon(batch.kind)),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  batch.name,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.titleSmall,
+            Row(
+              children: [
+                Icon(_batchIcon(batch.kind)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    batch.name,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.titleSmall,
+                  ),
                 ),
-              ),
-              _BatchStateChip(state: batch.state),
-            ]),
+                _BatchStateChip(state: batch.state),
+              ],
+            ),
             const SizedBox(height: 6),
             Text(countsLine, style: theme.textTheme.bodySmall),
             if (percent != null &&
@@ -562,44 +585,49 @@ class _BatchCardState extends State<_BatchCard> {
               LinearProgressIndicator(value: percent / 100),
             ],
             const SizedBox(height: 6),
-            Wrap(children: [
-              if (batch.state == transfer.BatchStateDto.running ||
-                  batch.state == transfer.BatchStateDto.queued)
+            Wrap(
+              children: [
+                if (batch.state == transfer.BatchStateDto.running ||
+                    batch.state == transfer.BatchStateDto.queued)
+                  TextButton.icon(
+                    icon: const Icon(Icons.pause_outlined),
+                    label: const Text('Pause'),
+                    onPressed: () => state.pauseBatch(batch.batchId),
+                  ),
+                if (batch.state == transfer.BatchStateDto.paused)
+                  TextButton.icon(
+                    icon: const Icon(Icons.play_arrow_outlined),
+                    label: const Text('Resume'),
+                    onPressed: () => state.resumeBatch(batch.batchId),
+                  ),
+                if (batch.state == transfer.BatchStateDto.queued ||
+                    batch.state == transfer.BatchStateDto.running)
+                  TextButton.icon(
+                    icon: const Icon(Icons.cancel_outlined),
+                    label: const Text('Cancel'),
+                    onPressed: () => state.cancelBatch(batch.batchId),
+                  ),
                 TextButton.icon(
-                  icon: const Icon(Icons.pause_outlined),
-                  label: const Text('Pause'),
-                  onPressed: () => state.pauseBatch(batch.batchId),
+                  icon: Icon(
+                    _expanded
+                        ? Icons.unfold_less_outlined
+                        : Icons.unfold_more_outlined,
+                  ),
+                  label: Text(_expanded ? 'View less' : 'View more'),
+                  onPressed: () => setState(() {
+                    _expanded = !_expanded;
+                    _showDone = false;
+                  }),
                 ),
-              if (batch.state == transfer.BatchStateDto.paused)
-                TextButton.icon(
-                  icon: const Icon(Icons.play_arrow_outlined),
-                  label: const Text('Resume'),
-                  onPressed: () => state.resumeBatch(batch.batchId),
-                ),
-              if (batch.state == transfer.BatchStateDto.queued ||
-                  batch.state == transfer.BatchStateDto.running)
-                TextButton.icon(
-                  icon: const Icon(Icons.cancel_outlined),
-                  label: const Text('Cancel'),
-                  onPressed: () => state.cancelBatch(batch.batchId),
-                ),
-              TextButton.icon(
-                icon: Icon(_expanded
-                    ? Icons.unfold_less_outlined
-                    : Icons.unfold_more_outlined),
-                label: Text(_expanded ? 'View less' : 'View more'),
-                onPressed: () => setState(() {
-                  _expanded = !_expanded;
-                  _showDone = false;
-                }),
-              ),
-            ]),
+              ],
+            ),
             if (_expanded)
               _BatchChildren(
-                  children: live,
-                  batchId: batch.batchId,
-                  showDone: _showDone,
-                  onToggleDone: () => setState(() => _showDone = !_showDone)),
+                children: live,
+                batchId: batch.batchId,
+                showDone: _showDone,
+                onToggleDone: () => setState(() => _showDone = !_showDone),
+              ),
           ],
         ),
       ),
@@ -607,23 +635,23 @@ class _BatchCardState extends State<_BatchCard> {
   }
 
   IconData _batchIcon(transfer.BatchKindDto kind) => switch (kind) {
-        transfer.BatchKindDto.directoryMove => Icons.drive_file_move_outlined,
-        transfer.BatchKindDto.directoryCopy => Icons.copy_all_outlined,
-        transfer.BatchKindDto.directoryUpload => Icons.upload_outlined,
-        transfer.BatchKindDto.directoryDownload => Icons.download_outlined,
-      };
+    transfer.BatchKindDto.directoryMove => Icons.drive_file_move_outlined,
+    transfer.BatchKindDto.directoryCopy => Icons.copy_all_outlined,
+    transfer.BatchKindDto.directoryUpload => Icons.upload_outlined,
+    transfer.BatchKindDto.directoryDownload => Icons.download_outlined,
+  };
 }
 
 /// Sort order running → waiting → failed (done folded behind the expander).
 int _batchChildRank(transfer.JobStateDto state) => switch (state) {
-      transfer.JobStateDto.running => 0,
-      transfer.JobStateDto.pausing => 1,
-      transfer.JobStateDto.paused => 1,
-      transfer.JobStateDto.queued => 2,
-      transfer.JobStateDto.cancelling => 2,
-      transfer.JobStateDto.failed => 3,
-      transfer.JobStateDto.done => 4,
-    };
+  transfer.JobStateDto.running => 0,
+  transfer.JobStateDto.pausing => 1,
+  transfer.JobStateDto.paused => 1,
+  transfer.JobStateDto.queued => 2,
+  transfer.JobStateDto.cancelling => 2,
+  transfer.JobStateDto.failed => 3,
+  transfer.JobStateDto.done => 4,
+};
 
 class _BatchChildren extends StatelessWidget {
   const _BatchChildren({
@@ -642,16 +670,17 @@ class _BatchChildren extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = AppStateScope.of(context, listen: false);
-    final sorted = [...children]..sort((a, b) {
-        final byRank =
-            _batchChildRank(a.state).compareTo(_batchChildRank(b.state));
+    final sorted = [...children]
+      ..sort((a, b) {
+        final byRank = _batchChildRank(
+          a.state,
+        ).compareTo(_batchChildRank(b.state));
         return byRank != 0 ? byRank : a.jobId.compareTo(b.jobId);
       });
     final active = sorted
         .where((c) => c.state != transfer.JobStateDto.done)
         .toList(growable: false);
-    final doneCount =
-        sorted.length - active.length;
+    final doneCount = sorted.length - active.length;
     // Scroll cap: at most 8 non-done rows render; the rest are counted.
     const cap = 8;
     final visible = active.take(cap).toList(growable: false);
@@ -666,54 +695,66 @@ class _BatchChildren extends StatelessWidget {
             onTap: onToggleDone,
             child: Padding(
               padding: const EdgeInsets.symmetric(vertical: 4),
-              child: Row(children: [
-                Text(
-                  '$doneCount done above',
-                  style: theme.textTheme.bodySmall,
-                ),
-                Icon(showDone ? Icons.expand_less : Icons.expand_more, size: 18),
-              ]),
+              child: Row(
+                children: [
+                  Text(
+                    '$doneCount done above',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  Icon(
+                    showDone ? Icons.expand_less : Icons.expand_more,
+                    size: 18,
+                  ),
+                ],
+              ),
             ),
           ),
         for (final child in (showDone ? sorted : visible))
           Padding(
             key: Key('batch-child:${child.jobId}'),
             padding: const EdgeInsets.symmetric(vertical: 3),
-            child: Row(children: [
-              Icon(
-                switch (child.kind) {
+            child: Row(
+              children: [
+                Icon(switch (child.kind) {
                   transfer.JobKindDto.copy => Icons.copy_outlined,
                   transfer.JobKindDto.move => Icons.drive_file_move_outlined,
                   transfer.JobKindDto.upload => Icons.upload_outlined,
                   transfer.JobKindDto.download => Icons.download_outlined,
                   _ => Icons.delete_outlined,
-                },
-                size: 16,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(child.name,
+                }, size: 16),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        child.name,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(fontWeight: FontWeight.w500)),
-                    Text(_childStage(child, theme),
                         style: theme.textTheme.bodySmall?.copyWith(
-                            color: child.state == transfer.JobStateDto.failed
-                                ? theme.colorScheme.error
-                                : null)),
-                  ],
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      Text(
+                        _childStage(child, theme),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: child.state == transfer.JobStateDto.failed
+                              ? theme.colorScheme.error
+                              : null,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
-            ]),
+              ],
+            ),
           ),
         if (!showDone && active.length > cap)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
-            child: Text('… and ${active.length - cap} more',
-                style: theme.textTheme.bodySmall),
+            child: Text(
+              '… and ${active.length - cap} more',
+              style: theme.textTheme.bodySmall,
+            ),
           ),
         if (failedCount > 0) ...[
           const SizedBox(height: 4),
@@ -723,7 +764,8 @@ class _BatchChildren extends StatelessWidget {
             label: Text(
               'Retry failed…',
               style: theme.textTheme.bodySmall?.copyWith(
-                  color: failedCount > 0 ? theme.colorScheme.error : null),
+                color: failedCount > 0 ? theme.colorScheme.error : null,
+              ),
             ),
             onPressed: () => state.retryBatchFailed(batchId),
           ),
@@ -732,9 +774,8 @@ class _BatchChildren extends StatelessWidget {
     );
   }
 
-  int get failedCount => children
-      .where((c) => c.state == transfer.JobStateDto.failed)
-      .length;
+  int get failedCount =>
+      children.where((c) => c.state == transfer.JobStateDto.failed).length;
 }
 
 /// One stage line per child: verb + percent while byte-progress exists,
@@ -749,15 +790,16 @@ String _childStage(transfer.JobSnapshotDto child, ThemeData theme) {
   };
   return switch (child.state) {
     transfer.JobStateDto.queued => 'waiting',
-    transfer.JobStateDto.running => child.bytesTotal > BigInt.zero
-        ? () {
-            final percent = ((child.bytesDone * BigInt.from(100)) ~/
-                    child.bytesTotal)
-                .toInt()
-                .clamp(0, 100);
-            return '$verb · $percent%';
-          }()
-        : verb,
+    transfer.JobStateDto.running =>
+      child.bytesTotal > BigInt.zero
+          ? () {
+              final percent =
+                  ((child.bytesDone * BigInt.from(100)) ~/ child.bytesTotal)
+                      .toInt()
+                      .clamp(0, 100);
+              return '$verb · $percent%';
+            }()
+          : verb,
     transfer.JobStateDto.pausing => 'pausing',
     transfer.JobStateDto.paused => 'paused',
     transfer.JobStateDto.cancelling => 'cancelling',

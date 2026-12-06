@@ -39,17 +39,20 @@ void main() {
       expect(destinationFor('', 'file.bin'), isNull);
     });
 
-    test('joins directory + remote base name with the platform separator',
-        () {
+    test('joins directory + remote base name with the platform separator', () {
       if (Platform.pathSeparator != '/') return;
-      expect(destinationFor('/home/riley/drop', 'a/b/file.bin'),
-          '/home/riley/drop/file.bin');
+      expect(
+        destinationFor('/home/riley/drop', 'a/b/file.bin'),
+        '/home/riley/drop/file.bin',
+      );
     });
 
     test('remote name with / parents uses only the final segment', () {
       if (Platform.pathSeparator != '/') return;
-      expect(destinationFor('/srv/dl', 'archive/2026/recording-01.mkv'),
-          '/srv/dl/recording-01.mkv');
+      expect(
+        destinationFor('/srv/dl', 'archive/2026/recording-01.mkv'),
+        '/srv/dl/recording-01.mkv',
+      );
     });
 
     test('directory already ending in the separator does not double it', () {

@@ -21,36 +21,34 @@ void main() {
     int bytesDone = 0,
     int bytesTotal = 0,
     transfer.JobOutcomeDto? outcome,
-  }) =>
-      transfer.JobSnapshotDto(
-        jobId: id,
-        kind: kind,
-        connectionId: BigInt.one,
-        name: name,
-        state: state,
-        outcome: outcome,
-        bytesTotal: BigInt.from(bytesTotal),
-        bytesDone: BigInt.from(bytesDone),
-        attempts: 1,
-      );
+  }) => transfer.JobSnapshotDto(
+    jobId: id,
+    kind: kind,
+    connectionId: BigInt.one,
+    name: name,
+    state: state,
+    outcome: outcome,
+    bytesTotal: BigInt.from(bytesTotal),
+    bytesDone: BigInt.from(bytesDone),
+    attempts: 1,
+  );
 
   transfer.BatchSnapshotDto makeBatch(
     BigInt id, {
     transfer.BatchStateDto state = transfer.BatchStateDto.running,
     int bytesDone = 50,
     int bytesTotal = 100,
-  }) =>
-      transfer.BatchSnapshotDto(
-        batchId: id,
-        kind: transfer.BatchKindDto.directoryCopy,
-        name: 'docs/ → docs2/',
-        state: state,
-        childrenTotal: BigInt.from(5),
-        childrenDone: BigInt.from(2),
-        childrenFailed: BigInt.from(1),
-        bytesTotal: BigInt.from(bytesTotal),
-        bytesDone: BigInt.from(bytesDone),
-      );
+  }) => transfer.BatchSnapshotDto(
+    batchId: id,
+    kind: transfer.BatchKindDto.directoryCopy,
+    name: 'docs/ → docs2/',
+    state: state,
+    childrenTotal: BigInt.from(5),
+    childrenDone: BigInt.from(2),
+    childrenFailed: BigInt.from(1),
+    bytesTotal: BigInt.from(bytesTotal),
+    bytesDone: BigInt.from(bytesDone),
+  );
 
   /// Seeds one running batch of 5 children + one standalone job.
   Future<FakeEngineState> pump(
@@ -69,21 +67,32 @@ void main() {
     state.batches[batch_.batchId] = batch_;
     state.batchChildren[batch_.batchId] =
         children ??
-            [
-             addChild(BigInt.one, 'docs2/a.txt', state: transfer.JobStateDto.done),
-             addChild(BigInt.two, 'docs2/b.txt', state: transfer.JobStateDto.done),
-             addChild(BigInt.from(3), 'docs2/c.txt',
-                  state: transfer.JobStateDto.running,
-                  bytesDone: 44,
-                  bytesTotal: 100),
-             addChild(BigInt.from(4), 'docs2/d.txt',
-                  state: transfer.JobStateDto.queued),
-             addChild(BigInt.from(5), 'docs2/e.txt',
-                  state: transfer.JobStateDto.failed,
-                  outcome: transfer.JobOutcomeDto_Failed(
-                      message: "copy of docs2/e.txt failed — destination name "
-                          "rejected by B2 (400)")),
-            ];
+        [
+          addChild(BigInt.one, 'docs2/a.txt', state: transfer.JobStateDto.done),
+          addChild(BigInt.two, 'docs2/b.txt', state: transfer.JobStateDto.done),
+          addChild(
+            BigInt.from(3),
+            'docs2/c.txt',
+            state: transfer.JobStateDto.running,
+            bytesDone: 44,
+            bytesTotal: 100,
+          ),
+          addChild(
+            BigInt.from(4),
+            'docs2/d.txt',
+            state: transfer.JobStateDto.queued,
+          ),
+          addChild(
+            BigInt.from(5),
+            'docs2/e.txt',
+            state: transfer.JobStateDto.failed,
+            outcome: transfer.JobOutcomeDto_Failed(
+              message:
+                  "copy of docs2/e.txt failed — destination name "
+                  "rejected by B2 (400)",
+            ),
+          ),
+        ];
     // Live copies ride the ordinary jobs map (what the event tail updates).
     for (final child in state.batchChildren.values.expand((c) => c)) {
       state.jobs[child.jobId] = child;
@@ -109,12 +118,17 @@ void main() {
     expect(find.text('docs/ → docs2/'), findsOneWidget);
     expect(find.text('Running'), findsNothing); // chip label lowercase
     expect(find.text('running'), findsOneWidget);
-    expect(find.text('2 done · 1 failed · 5 files · 50 B of 100 B'),
-        findsOneWidget);
+    expect(
+      find.text('2 done · 1 failed · 5 files · 50 B of 100 B'),
+      findsOneWidget,
+    );
     expect(find.byType(LinearProgressIndicator), findsOneWidget);
     expect(find.byKey(const Key('batch-child:3')), findsNothing);
-    expect(find.text('Retry failed…'), findsNothing,
-        reason: 'retry lives in the expanded section');
+    expect(
+      find.text('Retry failed…'),
+      findsNothing,
+      reason: 'retry lives in the expanded section',
+    );
     expect(find.text('View more'), findsOneWidget);
   });
 
@@ -129,9 +143,15 @@ void main() {
     expect(find.byKey(const Key('batch-child:3')), findsOneWidget);
     expect(find.byKey(const Key('batch-child:4')), findsOneWidget);
     expect(find.byKey(const Key('batch-child:5')), findsOneWidget);
-    final yRunning = tester.getTopLeft(find.byKey(const Key('batch-child:3'))).dy;
-    final yWaiting = tester.getTopLeft(find.byKey(const Key('batch-child:4'))).dy;
-    final yFailed = tester.getTopLeft(find.byKey(const Key('batch-child:5'))).dy;
+    final yRunning = tester
+        .getTopLeft(find.byKey(const Key('batch-child:3')))
+        .dy;
+    final yWaiting = tester
+        .getTopLeft(find.byKey(const Key('batch-child:4')))
+        .dy;
+    final yFailed = tester
+        .getTopLeft(find.byKey(const Key('batch-child:5')))
+        .dy;
     expect(yRunning, lessThan(yWaiting));
     expect(yWaiting, lessThan(yFailed));
 
@@ -139,12 +159,18 @@ void main() {
     expect(find.text('copying · 44%'), findsOneWidget);
     expect(find.text('waiting'), findsOneWidget);
     expect(
-        find.text("copy of docs2/e.txt failed — destination name rejected by "
-            "B2 (400)"),
-        findsOneWidget,
-        reason: 'failed children surface their error sentence');
-    expect(find.text('docs2/a.txt'), findsNothing,
-        reason: 'done children are folded by default');
+      find.text(
+        "copy of docs2/e.txt failed — destination name rejected by "
+        "B2 (400)",
+      ),
+      findsOneWidget,
+      reason: 'failed children surface their error sentence',
+    );
+    expect(
+      find.text('docs2/a.txt'),
+      findsNothing,
+      reason: 'done children are folded by default',
+    );
     expect(find.text('2 done above'), findsOneWidget);
 
     // Folding the done rows open reveals them as plain 'done' rows.
@@ -154,11 +180,15 @@ void main() {
     expect(find.text('done'), findsWidgets);
   });
 
-  testWidgets('batch children never leak into the flat job-card list',
-      (tester) async {
-    final standalone =addChild(BigInt.from(99), 'standalone.zip',
-        kind: transfer.JobKindDto.upload,
-        state: transfer.JobStateDto.running);
+  testWidgets('batch children never leak into the flat job-card list', (
+    tester,
+  ) async {
+    final standalone = addChild(
+      BigInt.from(99),
+      'standalone.zip',
+      kind: transfer.JobKindDto.upload,
+      state: transfer.JobStateDto.running,
+    );
     await pump(tester, standaloneJobs: [standalone]);
     await tester.tap(find.text('View more'));
     await tester.pumpAndSettle();
@@ -172,18 +202,25 @@ void main() {
     expect(find.text('Pause'), findsNWidgets(2));
   });
 
-  testWidgets('done batch: no bar, no pause/cancel; counts remain',
-      (tester) async {
+  testWidgets('done batch: no bar, no pause/cancel; counts remain', (
+    tester,
+  ) async {
     await pump(
       tester,
-      batch: makeBatch(BigInt.from(42),
-          state: transfer.BatchStateDto.done, bytesDone: 100, bytesTotal: 100),
+      batch: makeBatch(
+        BigInt.from(42),
+        state: transfer.BatchStateDto.done,
+        bytesDone: 100,
+        bytesTotal: 100,
+      ),
     );
     expect(find.byType(LinearProgressIndicator), findsNothing);
     expect(find.text('Pause'), findsNothing);
     expect(find.text('Cancel'), findsNothing);
-    expect(find.text('2 done · 1 failed · 5 files · 100 B of 100 B'),
-        findsOneWidget);
+    expect(
+      find.text('2 done · 1 failed · 5 files · 100 B of 100 B'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('controls route to the state batch verbs', (tester) async {
@@ -193,8 +230,9 @@ void main() {
     expect(state.batchVerbCalls, [('pause', BigInt.from(42))]);
   });
 
-  testWidgets('Retry failed… requeues ONLY this batch id (T015 law)',
-      (tester) async {
+  testWidgets('Retry failed… requeues ONLY this batch id (T015 law)', (
+    tester,
+  ) async {
     final state = await pump(tester);
     await tester.tap(find.text('View more'));
     await tester.pumpAndSettle();
@@ -203,14 +241,18 @@ void main() {
     expect(state.batchVerbCalls, [('retry', BigInt.from(42))]);
   });
 
-  testWidgets('scroll cap: 9 non-done children render 8 + "… and 1 more"',
-      (tester) async {
+  testWidgets('scroll cap: 9 non-done children render 8 + "… and 1 more"', (
+    tester,
+  ) async {
     final children = [
       for (var i = 1; i <= 9; i++)
-       addChild(BigInt.from(i), 'docs2/c$i.txt',
-            state: transfer.JobStateDto.running,
-            bytesDone: 10 * i,
-            bytesTotal: 100),
+        addChild(
+          BigInt.from(i),
+          'docs2/c$i.txt',
+          state: transfer.JobStateDto.running,
+          bytesDone: 10 * i,
+          bytesTotal: 100,
+        ),
     ];
     await pump(tester, children: children);
     await tester.tap(find.text('View more'));

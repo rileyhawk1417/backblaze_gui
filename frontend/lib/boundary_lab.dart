@@ -37,42 +37,49 @@ _ProbeOutcome _probeEcho() {
     deepSearch: true,
   );
   final got = echoCaps(caps: sent);
-  final ok = got.multiConnection == sent.multiConnection &&
+  final ok =
+      got.multiConnection == sent.multiConnection &&
       got.versionManagement == sent.versionManagement &&
       got.permanentDelete == sent.permanentDelete &&
       got.sharingLinks == sent.sharingLinks &&
       got.deepSearch == sent.deepSearch;
   return _ProbeOutcome(
-      ok, 'sent=[$sent] got=[$got] roundtrip ${ok ? 'identical' : 'DIVERGED'}');
+    ok,
+    'sent=[$sent] got=[$got] roundtrip ${ok ? 'identical' : 'DIVERGED'}',
+  );
 }
 
 String _describe(LabStatus s) => switch (s) {
-      LabStatus.pending => 'pending',
-      LabStatus.running => 'running',
-      LabStatus.pass => 'pass',
-      LabStatus.fail => 'fail',
-    };
+  LabStatus.pending => 'pending',
+  LabStatus.running => 'running',
+  LabStatus.pass => 'pass',
+  LabStatus.fail => 'fail',
+};
 
 _ProbeOutcome _probePage() {
   final first = nextPageAfter(cursor: null);
   final second = nextPageAfter(cursor: first.nextCursor);
-  final cursorOk = first.entries.length == 3 &&
+  final cursorOk =
+      first.entries.length == 3 &&
       first.nextCursor == 3 &&
       !first.truncated &&
       first.entries[0].path == 'bucket/notes/file-1.txt' &&
       second.entries[0].path == 'bucket/notes/file-4.txt';
   return _ProbeOutcome(
-      cursorOk,
-      'first(${first.entries.length} entries, cursor=${first.nextCursor}'
-      ') second-first-path=${second.entries[0].path}');
+    cursorOk,
+    'first(${first.entries.length} entries, cursor=${first.nextCursor}'
+    ') second-first-path=${second.entries[0].path}',
+  );
 }
 
 Future<_ProbeOutcome> _probeStream() async {
   final events = <ProgressEvent>[];
   const ticks = 10, tickMs = 20;
   final watch = Stopwatch()..start();
-  await for (final event
-      in progressStream(totalTicks: ticks, tickMs: BigInt.from(tickMs))) {
+  await for (final event in progressStream(
+    totalTicks: ticks,
+    tickMs: BigInt.from(tickMs),
+  )) {
     events.add(event);
   }
   watch.stop();
@@ -80,12 +87,15 @@ Future<_ProbeOutcome> _probeStream() async {
   for (var i = 1; i < events.length; i++) {
     if (events[i - 1].done + 1 != events[i].done) monotonic = false;
   }
-  final ok = events.length == ticks &&
+  final ok =
+      events.length == ticks &&
       monotonic &&
       events.last.done == ticks &&
       events.last.total == ticks;
   return _ProbeOutcome(
-      ok, 'events=${events.length} monotonic=$monotonic wall=${watch.elapsedMilliseconds}ms');
+    ok,
+    'events=${events.length} monotonic=$monotonic wall=${watch.elapsedMilliseconds}ms',
+  );
 }
 
 Future<_ProbeOutcome> _probeError() async {
@@ -97,7 +107,10 @@ Future<_ProbeOutcome> _probeError() async {
     caught = e;
   }
   final ok = okSide == 'step-ran' && caught is LabError;
-  return _ProbeOutcome(ok, 'ok-side=$okSide caught=${caught.runtimeType}: $caught');
+  return _ProbeOutcome(
+    ok,
+    'ok-side=$okSide caught=${caught.runtimeType}: $caught',
+  );
 }
 
 Future<_ProbeOutcome> _probePanic() async {
@@ -118,7 +131,10 @@ Future<_ProbeOutcome> _probePanic() async {
     ),
   );
   final ok = caught != null && caps.deepSearch;
-  return _ProbeOutcome(ok, 'caught=${caught?.runtimeType}: $caught | follow-up-call-alive');
+  return _ProbeOutcome(
+    ok,
+    'caught=${caught?.runtimeType}: $caught | follow-up-call-alive',
+  );
 }
 
 Future<_ProbeOutcome> _probeResource() async {
@@ -139,8 +155,17 @@ Future<_ProbeOutcome> _probeResource() async {
 }
 
 /// All six probes. Returns true when every boundary behaves.
-Future<bool> runProbes({void Function(int n, String name, bool ok, String detail)? onResult}) async {
-  final names = ['echo-dto', 'cursor-page', 'progress-stream', 'typed-error', 'boundary-panic', 'resource-drop'];
+Future<bool> runProbes({
+  void Function(int n, String name, bool ok, String detail)? onResult,
+}) async {
+  final names = [
+    'echo-dto',
+    'cursor-page',
+    'progress-stream',
+    'typed-error',
+    'boundary-panic',
+    'resource-drop',
+  ];
   final outcomes = <bool>[];
   final echo = _probeEcho();
   outcomes.add(echo.ok);
@@ -194,12 +219,15 @@ class _BoundaryLabPageState extends State<BoundaryLabPage> {
 
   Future<void> _runAll() async {
     setState(() => statuses.updateAll((key, value) => LabStatus.pending));
-    await runProbes(onResult: (n, name, ok, detail) {
-      setState(() {
-        statuses[name] = ok ? LabStatus.pass : LabStatus.fail;
-        lastDetail = '[LAB][$n/6] ${_describe(ok ? LabStatus.pass : LabStatus.fail)} | $name | $detail';
-      });
-    });
+    await runProbes(
+      onResult: (n, name, ok, detail) {
+        setState(() {
+          statuses[name] = ok ? LabStatus.pass : LabStatus.fail;
+          lastDetail =
+              '[LAB][$n/6] ${_describe(ok ? LabStatus.pass : LabStatus.fail)} | $name | $detail';
+        });
+      },
+    );
   }
 
   @override
@@ -219,7 +247,10 @@ class _BoundaryLabPageState extends State<BoundaryLabPage> {
           for (final entry in statuses.entries)
             ListTile(
               leading: switch (entry.value) {
-                LabStatus.pass => const Icon(Icons.check_circle, color: Colors.green),
+                LabStatus.pass => const Icon(
+                  Icons.check_circle,
+                  color: Colors.green,
+                ),
                 LabStatus.fail => const Icon(Icons.error, color: Colors.red),
                 LabStatus.running => const Icon(Icons.hourglass_top),
                 LabStatus.pending => const Icon(Icons.circle_outlined),

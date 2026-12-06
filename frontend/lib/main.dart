@@ -13,7 +13,10 @@ import 'src/rust/frb_generated.dart';
 // T002: RUN_BOUNDARY_LAB=true turns the app into a self-driving probe
 // harness (no UI, prints [LAB] lines, exits 0/1). Normal runs get the
 // T012 slice-1 shell.
-const _labAutoRun = bool.fromEnvironment('RUN_BOUNDARY_LAB', defaultValue: false);
+const _labAutoRun = bool.fromEnvironment(
+  'RUN_BOUNDARY_LAB',
+  defaultValue: false,
+);
 
 Future<void> main() async {
   await RustLib.init();
@@ -122,7 +125,9 @@ class _AppShellState extends State<AppShell> {
             icon: switch (state.themeMode) {
               ThemeMode.light => const Icon(Icons.light_mode_outlined),
               ThemeMode.dark => const Icon(Icons.dark_mode_outlined),
-              ThemeMode.system => const Icon(Icons.settings_brightness_outlined),
+              ThemeMode.system => const Icon(
+                Icons.settings_brightness_outlined,
+              ),
             },
             onPressed: state.toggleTheme,
           ),

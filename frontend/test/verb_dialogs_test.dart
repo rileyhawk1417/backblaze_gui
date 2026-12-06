@@ -17,32 +17,34 @@ browse.FolderListingDto _listing(
   String prefix, {
   List<String> folders = const [],
   List<browse.FileEntryDto> files = const [],
-}) =>
-    browse.FolderListingDto(
-      prefix: prefix,
-      folders: folders,
-      files: files,
-      fromCache: false,
-      truncated: false,
-      pagesWalked: 1,
-    );
+}) => browse.FolderListingDto(
+  prefix: prefix,
+  folders: folders,
+  files: files,
+  fromCache: false,
+  truncated: false,
+  pagesWalked: 1,
+);
 
 browse.FileEntryDto _file(String key) => browse.FileEntryDto(
-      key: key,
-      displayName: key.split('/').last,
-      fileId: 'file4-$key',
-      contentLength: BigInt.from(1234),
-      contentSha1: 'digest-$key',
-      contentType: 'application/pdf',
-      uploadTimestamp: BigInt.from(1733400000000),
-    );
+  key: key,
+  displayName: key.split('/').last,
+  fileId: 'file4-$key',
+  contentLength: BigInt.from(1234),
+  contentSha1: 'digest-$key',
+  contentType: 'application/pdf',
+  uploadTimestamp: BigInt.from(1733400000000),
+);
 
-String _allText(WidgetTester tester) =>
-    tester
-        .widgetList<Text>(find.descendant(
-            of: find.byType(AlertDialog), matching: find.byType(Text)))
-        .map((t) => t.data ?? _rich(t.textSpan))
-        .join('\n');
+String _allText(WidgetTester tester) => tester
+    .widgetList<Text>(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(Text),
+      ),
+    )
+    .map((t) => t.data ?? _rich(t.textSpan))
+    .join('\n');
 
 String _rich(InlineSpan? span) {
   final buffer = StringBuffer();
@@ -67,7 +69,9 @@ String _cardText(WidgetTester tester) {
   );
   if (container.evaluate().isEmpty) return '';
   return tester
-      .widgetList<Text>(find.descendant(of: container.first, matching: find.byType(Text)))
+      .widgetList<Text>(
+        find.descendant(of: container.first, matching: find.byType(Text)),
+      )
       .map((t) => t.data ?? _rich(t.textSpan))
       .join('\n');
 }
@@ -75,7 +79,8 @@ String _cardText(WidgetTester tester) {
 /// Pumps the dialog; the loader answers any prefix — explicit map entries
 /// override, everything else walks as an honest empty normalized listing.
 Future<browse.FolderListingDto?> Function(String) _loader(
-        Map<String, browse.FolderListingDto> byPrefix) =>
+  Map<String, browse.FolderListingDto> byPrefix,
+) =>
     (prefix) async => byPrefix[prefix] ?? _listing(prefix);
 
 Future<void> _pumpDialog(
@@ -155,8 +160,9 @@ void main() {
     );
     expect(body, contains('the move becomes an extra version there'));
     expect(
-        find.text('A file with this name already exists at the destination:'),
-        findsOneWidget);
+      find.text('A file with this name already exists at the destination:'),
+      findsOneWidget,
+    );
     expect(_cardText(tester), contains('Auto-rename to "keynote-v2 (1).pdf"'));
 
     await tester.tap(find.byKey(const Key('verb-confirm')));
@@ -168,8 +174,9 @@ void main() {
   });
 
   testWidgets('copy file: same dialog minus the amber block — the '
-      'collision note stays and "nothing is modified at the source"',
-      (tester) async {
+      'collision note stays and "nothing is modified at the source"', (
+    tester,
+  ) async {
     VerbPlan? plan;
     await _pumpDialog(
       tester,
@@ -196,8 +203,9 @@ void main() {
     expect(plan!.destName, 'keynote-v2 (1).pdf');
   });
 
-  testWidgets('auto-rename OFF keeps the name — landing just adds a version',
-      (tester) async {
+  testWidgets('auto-rename OFF keeps the name — landing just adds a version', (
+    tester,
+  ) async {
     VerbPlan? plan;
     await _pumpDialog(
       tester,
@@ -222,8 +230,9 @@ void main() {
     expect(plan!.destName, 'keynote-v2.pdf');
   });
 
-  testWidgets('mint counts past an already-present "(1)": a (2).txt',
-      (tester) async {
+  testWidgets('mint counts past an already-present "(1)": a (2).txt', (
+    tester,
+  ) async {
     VerbPlan? plan;
     await _pumpDialog(
       tester,
@@ -269,8 +278,10 @@ void main() {
         .widget<TextField>(find.byKey(const Key('verb-dest-name')))
         .controller!;
     expect(field.text, 'keynote-v2.pdf');
-    expect(_allText(tester),
-        contains('the old name keeps its version history'));
+    expect(
+      _allText(tester),
+      contains('the old name keeps its version history'),
+    );
 
     await tester.enterText(find.byKey(const Key('verb-dest-name')), 'deck.pdf');
     await tester.pumpAndSettle();
@@ -358,13 +369,20 @@ void main() {
       onPopped: (p) => plan = p,
     );
     expect(_allText(tester), contains('the source folder is untouched'));
-    final confirm =
-        tester.widget<FilledButton>(find.byKey(const Key('verb-confirm')));
-    expect(confirm.onPressed, isNull,
-        reason: 'nothing cached under the folder — a doomed fan-out never '
-            'launches');
+    final confirm = tester.widget<FilledButton>(
+      find.byKey(const Key('verb-confirm')),
+    );
     expect(
-        find.textContaining('Nothing is cached under empty/'), findsOneWidget);
+      confirm.onPressed,
+      isNull,
+      reason:
+          'nothing cached under the folder — a doomed fan-out never '
+          'launches',
+    );
+    expect(
+      find.textContaining('Nothing is cached under empty/'),
+      findsOneWidget,
+    );
     await tester.tap(find.byKey(const Key('verb-confirm')));
     await tester.pumpAndSettle();
     expect(plan, isNull, reason: 'confirm never fired');

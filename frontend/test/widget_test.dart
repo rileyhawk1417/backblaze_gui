@@ -5,7 +5,9 @@ import 'package:backblaze_gui/src/rust/api/app_surface.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('slice-1 shell renders rail destinations + theme toggle', (tester) async {
+  testWidgets('slice-1 shell renders rail destinations + theme toggle', (
+    tester,
+  ) async {
     await tester.pumpWidget(const BackblazeGuiApp());
     expect(find.text('Connection — backblaze_gui'), findsOneWidget);
     expect(find.byType(NavigationRail), findsOneWidget);
@@ -18,7 +20,10 @@ void main() {
     await tester.tap(find.text('Transfers').last);
     await tester.pumpAndSettle();
     expect(find.text('Transfers — backblaze_gui'), findsOneWidget);
-    expect(find.text('Connect first — the engine rides the live session.'), findsOneWidget);
+    expect(
+      find.text('Connect first — the engine rides the live session.'),
+      findsOneWidget,
+    );
 
     await tester.tap(find.text('Diagnostics').last);
     await tester.pumpAndSettle();
@@ -28,7 +33,10 @@ void main() {
 
   testWidgets('theme toggle cycles light → dark → system', (tester) async {
     await tester.pumpWidget(const BackblazeGuiApp());
-    final state = AppStateScope.of(tester.element(find.byType(NavigationRail)), listen: false);
+    final state = AppStateScope.of(
+      tester.element(find.byType(NavigationRail)),
+      listen: false,
+    );
     expect(state.themeMode, ThemeMode.system);
     await tester.tap(find.byTooltip('Cycle theme (light → dark → system)'));
     await tester.pump();
@@ -51,7 +59,9 @@ void main() {
     expect(
       AppState.describeError(
         BridgeError.b2(
-          status: 429, code: 'throttled', message: 'slow down',
+          status: 429,
+          code: 'throttled',
+          message: 'slow down',
           retryAfter: BigInt.from(7),
         ),
       ),
@@ -62,11 +72,15 @@ void main() {
       'Network failure: conn refused',
     );
     expect(
-      AppState.describeError(BridgeError.invalidResponse(what: 'missing x-bz header')),
+      AppState.describeError(
+        BridgeError.invalidResponse(what: 'missing x-bz header'),
+      ),
       'Malformed B2 response (missing x-bz header) — this is a bug, please report it',
     );
     expect(
-      AppState.describeError(BridgeError.local(message: 'part planning failed: too many parts')),
+      AppState.describeError(
+        BridgeError.local(message: 'part planning failed: too many parts'),
+      ),
       'Local error: part planning failed: too many parts',
     );
   });

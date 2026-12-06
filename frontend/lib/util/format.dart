@@ -15,7 +15,9 @@ extension BigBytes on BigInt {
       step++;
     }
     final text = scaled.toStringAsFixed(scaled >= 100 ? 0 : 1);
-    final trimmed = text.endsWith(".0") ? text.substring(0, text.length - 2) : text;
+    final trimmed = text.endsWith(".0")
+        ? text.substring(0, text.length - 2)
+        : text;
     return "$trimmed ${steps[step]}";
   }
 
