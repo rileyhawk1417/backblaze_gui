@@ -1,0 +1,53 @@
+# T028 — Recycle bin: trash mode, timed server-side purge, restore
+
+- **Status:** `designed` — direction LOCKED (2026-12-06, user call): **architecture B, trash-prefix trash**. Not started.
+- **Milestone:** M4 ([index.md](../index.md))
+- **Depends on:** [T014](T014-browse-ui-cache-rules.md) (walk/cache machinery), [T016](T016-copy-move-rename.md) (CopyMove = the delete AND restore verb), [T017](T017-version-history-restore.md) (capability gate law + versions-walk pattern), [T007](T007-client-auth-session-core-calls.md). Settings surface rides app-level config now; [T025](T025-editions-capabilities-config.md) (editions) may later own the default per edition — cross-link, not a blocker.
+
+## Goal
+
+A recycle bin the user opts into via a settings flag: "delete" parks the file in trash with a server-side timer; the user can restore at any point before the timer runs out; trash empties itself with no app scheduler. A plain "delete for real" path exists too (recycle-off users never accumulate pending deletes).
+
+## Approach — LOCKED: architecture B (trash-prefix trash)
+
+All the moving parts already exist as landed primitives; T028 is wiring + the bucket-config leg.
+
+1. **Delete (recycle on) → T016 CopyMove**: copy `<key>` → `trash/<key>`, then delete the original (`delete_source = true`). Byte laws (unicode names, sha1 verify, restart-at-copy recovery) all inherited unchanged.
+2. **The timer → per-bucket lifecycle rule on the trash prefix**: `{ fileNamePrefix: "trash/", daysFromUploadingToHiding: 1, daysFromHidingToDeleting: N }` via `b2_update_bucket`'s `lifecycleRules` param. B2 auto-hides trash copies ~1 day after they arrive, then purges ~N days later — **server-side, no scheduler in the app**. NOTE: our b2-client `update_bucket` is v0 (bucket_type only) — slice 1 extends it and adds the rule read (`b2_get_bucket`).
+3. **Restore → T016 CopyMove back**: `trash/<key>` → `<key>`. The trash copy is left behind and lets its own timer purge it (it lives under the rule's prefix, so it can't haunt anything).
+4. **Trash view → versions-walk under `trash/`**: T017's walk generalized from exact-key to prefix. Auto-hidden trash copies arrive as `delete_marker: true` rows (T017 slice 1 law: hide markers are DATA) — the view renders them honestly.
+5. **Permanent delete / empty trash → T017 slice 3** (all-versions fan-out, confirm-heavy, names the exact thing destroyed; the storage-won estimate is real here).
+6. **Settings + capability law**: global recycle-bin toggle, applied per bucket (rules are bucket-level). Managing a rule needs the **`writeBuckets` capability** — without it the app must refuse LOUD, not silently pretend: fall back to read-only (observe the rule at profile refresh; UI says the rule is "managed in the web console"; the bucket still reads as recycle-on/off from the observed rule). Recycle-off buckets: trash verbs hidden (behavior-gate law, T017 slice-1 refusal pattern).
+
+## Rejected — architecture A (hide-marker trash)
+
+Delete = `b2_hide_file`; restore = delete the marker (instant, free, zero extra storage — seductive). **Fatal catch:** the only timer that fits is a bucket-wide `daysFromHidingToDeleting` rule, and B2 *automatically hides every version replaced by an upload* — so that rule silently prunes ordinary version stacks N days after each overwrite. That breaks the **D5 accumulation law** (T016's confirm-dialog ground truth: versions persist) everywhere, not just in trash. It also makes the trash view expensive: names listings exclude hidden files, so finding markers = bucket-wide versions walks. Rejected 2026-12-06 (user).
+
+## Trade-offs of B (surfaced, never hidden)
+
+- ~2× storage for the window: a trash copy is a full copy. The UI says so at delete-confirm.
+- **Original version history is lost on trash entry** — trash holds the current content only; the delete leg removes the original stack. Visible and honest; emptying trash is what makes it permanent.
+- One copy op per delete/restore — slower than a mark, and it can fail like any copy (retry/recovery rides the engine's existing paths).
+- **Purge timing is approximate**: B2 evaluates lifecycle periodically (can lag ~a day). The UI deadline says "≈", never "guaranteed"; restoring near the deadline is at the user's acknowledged risk.
+- Object-Lock/retention-protected files are exempt from lifecycle purge (contract-doc line owed when slice 1 lands).
+
+## Live-verification debt (BEFORE restore is trusted)
+
+- [ ] `b2_copy_file` of a HIDDEN version (the auto-hidden trash copy) — must restore late windows; pin a capture in the contract doc.
+- [ ] Lifecycle rule roundtrip: set `lifecycleRules` on a scratch bucket via `b2_update_bucket`, read back via `b2_get_bucket`, clear it — capture-once fixtures.
+- [ ] Confirm the auto-hide-after-1-day behavior on the trash prefix and the actual purge lag, and that restore-before-purge needs no un-hide.
+
+## Done-conditions
+
+- [ ] Rule set/clear under capability; honest loud refusal (read-only fallback) without `writeBuckets`
+- [ ] Delete → parked in `trash/` → trash view lists it (incl. auto-hidden rows)
+- [ ] Restore returns byte-exact content (sha1-verified, T016 integrity law)
+- [ ] Live expiry purge captured once; contract doc carries the ≈-timing + Object-Lock-exemption lines
+- [ ] Recycle-off: trash verbs hidden; "delete for real" = T017 slice-3 permanent delete
+
+## Slices
+
+1. b2-client: `lifecycleRules` on `update_bucket` + rule read on `get_bucket` + live fixtures (the verification debt above rides here).
+2. app-core: trash walker (prefix versions-walk) + trash data layer + connection-capability plumbing for rule management.
+3. Verbs: delete-to-trash / restore / empty-trash riding T016 CopyMove + the recycle settings gate.
+4. UI: settings toggle + trash page — waits for the user design pass.

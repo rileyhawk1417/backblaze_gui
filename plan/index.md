@@ -74,6 +74,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 | [T019](tasks/T019-sharing-links.md) | Sharing links | not-started | T007, T014 |
 | [T020](tasks/T020-quota-usage-display.md) | Quota / usage display | not-started | T007, T014 |
 | [T021](tasks/T021-previews-thumbnails.md) | Previews / thumbnails (stretch) | not-started | T014, T011 |
+| [T028](tasks/T028-recycle-bin.md) | Recycle bin (trash mode, timed server-side purge, restore) | designed — direction B locked (trash prefix + lifecycle rule, 2026-12-06) | T014, T016, T017 |
 
 ### M5 — Phase 5: Android
 
