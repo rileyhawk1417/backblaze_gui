@@ -25,7 +25,9 @@ use std::sync::OnceLock;
 use b2_client::error::B2Error;
 use b2_client::session::B2Session;
 use b2_client::types::buckets::BucketInfo;
-use b2_client::types::files::{FileInfo, ListFileNamesResponse, ListFilesParams};
+use b2_client::types::files::{
+    FileInfo, ListFileNamesResponse, ListFileVersionsResponse, ListFilesParams,
+};
 use tokio::runtime::Runtime;
 
 use crate::engine_surface::TransferEngine;
@@ -194,6 +196,27 @@ impl Connection {
             files: res.files,
             next_file_name: res.next_file_name,
         })
+    }
+
+    /// `b2_list_file_versions` — one page (TWO cursors; versions paginate by
+    /// name AND id because names repeat). The caller drives pagination.
+    pub fn list_file_versions(
+        &self,
+        bucket_id: &str,
+        prefix: Option<String>,
+        start_file_name: Option<String>,
+        start_file_id: Option<String>,
+        max_file_count: Option<u32>,
+    ) -> Result<ListFileVersionsResponse, ConnectionError> {
+        let params = ListFilesParams {
+            start_file_name,
+            start_file_id,
+            max_file_count,
+            prefix,
+        };
+        let res: ListFileVersionsResponse =
+            runtime().block_on(self.session.list_file_versions(bucket_id, &params))?;
+        Ok(res)
     }
 
     /// Small-file upload (`b2_get_upload_url` + `b2_upload_file`). Fresh

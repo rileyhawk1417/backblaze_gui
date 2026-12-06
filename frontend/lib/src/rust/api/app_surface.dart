@@ -8,6 +8,7 @@ import 'browse_surface.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'transfer_surface.dart';
+import 'versions_surface.dart';
 part 'app_surface.freezed.dart';
 
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
@@ -38,6 +39,19 @@ abstract class ConnectionHandle implements RustOpaqueInterface {
   Future<DownloadDto> downloadBytes({required String fileId});
 
   Future<List<BucketDto>> listBuckets();
+
+  /// One key's version history, walked live.
+  ///
+  /// - `key` must be the verbatim remote key (transfer truth, never a
+  ///   display name — the names law applies to display only).
+  /// - Capability-gated: a build with `version_management` off gets a loud
+  ///   refusal, not an empty listing (T017: hide + refuse).
+  /// - ≤ [`versions::MAX_WALK_PAGES`] × [`versions::PAGE_SIZE`] rows per
+  ///   walk; the cap reports `truncated` honestly.
+  Future<VersionListingDto> listFileVersions({
+    required String bucketId,
+    required String key,
+  });
 
   /// One names-page. `bucket_id` required; pass start_file_name back from
   /// [`FileListingDto::next_file_name`] to walk pages.

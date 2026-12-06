@@ -75,8 +75,42 @@ impl From<FolderListing> for FolderListingDto {
 
 impl From<BrowseError> for BridgeError {
     fn from(e: BrowseError) -> Self {
-        let message = e.to_string();
-        BridgeError::Local { message }
+        browse_error_to_bridge(e)
+    }
+}
+
+/// The T014 error rebuild, single-sourced: Listing+status → B2, status-less
+/// → Transport/InvalidResponse (empty code = transport, else invalid wire),
+/// Db → Local. Local carries nothing b2-shaped. Reused by the versions
+/// surface (T017) which walks through the same [`BrowseError`] taxonomy.
+pub(crate) fn browse_error_to_bridge(e: BrowseError) -> BridgeError {
+    match e {
+        BrowseError::Db(m) => BridgeError::Local { message: m },
+        BrowseError::Listing {
+            status: Some(status),
+            code,
+            message,
+        } => BridgeError::B2 {
+            status,
+            code,
+            message,
+            retry_after: None,
+        },
+        BrowseError::Listing {
+            status: None,
+            ref code,
+            ref message,
+        } => {
+            if code.is_empty() {
+                BridgeError::Transport {
+                    message: message.clone(),
+                }
+            } else {
+                BridgeError::InvalidResponse {
+                    what: message.clone(),
+                }
+            }
+        }
     }
 }
 
@@ -131,38 +165,9 @@ impl ConnectionHandle {
             })
         });
         // Open/poison failures are infrastructure (Local); the closure's
-        // BrowseError rebuilds the T007 taxonomy bridge-side (Listing+status
-        // → B2, status-less → Transport/InvalidResponse). Local carries
-        // nothing b2-shaped.
+        // BrowseError rebuilds the T007 taxonomy through the shared mapper.
         let view = result.map_err(|e| match e {
-            app_core::db::DbAccessError::Inner(BrowseError::Db(m)) => {
-                BridgeError::Local { message: m }
-            }
-            app_core::db::DbAccessError::Inner(BrowseError::Listing {
-                status: Some(status),
-                code,
-                message,
-            }) => BridgeError::B2 {
-                status,
-                code,
-                message,
-                retry_after: None,
-            },
-            app_core::db::DbAccessError::Inner(BrowseError::Listing {
-                status: None,
-                ref code,
-                ref message,
-            }) => {
-                if code.is_empty() {
-                    BridgeError::Transport {
-                        message: message.clone(),
-                    }
-                } else {
-                    BridgeError::InvalidResponse {
-                        what: message.clone(),
-                    }
-                }
-            }
+            app_core::db::DbAccessError::Inner(inner) => browse_error_to_bridge(inner),
             other => BridgeError::Local {
                 message: other.to_string(),
             },

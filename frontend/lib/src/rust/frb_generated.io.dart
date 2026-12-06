@@ -9,6 +9,7 @@ import 'api/browse_surface.dart';
 import 'api/simple.dart';
 import 'api/transfer_surface.dart';
 import 'api/vault_surface.dart';
+import 'api/versions_surface.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:ffi' as ffi;
@@ -239,6 +240,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SavedConnectionDto> dco_decode_list_saved_connection_dto(dynamic raw);
 
   @protected
+  List<VersionRowDto> dco_decode_list_version_row_dto(dynamic raw);
+
+  @protected
   String? dco_decode_opt_String(dynamic raw);
 
   @protected
@@ -288,6 +292,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VaultStatusDto dco_decode_vault_status_dto(dynamic raw);
+
+  @protected
+  VersionListingDto dco_decode_version_listing_dto(dynamic raw);
+
+  @protected
+  VersionRowDto dco_decode_version_row_dto(dynamic raw);
 
   @protected
   AnyhowException sse_decode_AnyhowException(SseDeserializer deserializer);
@@ -507,6 +517,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<VersionRowDto> sse_decode_list_version_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   String? sse_decode_opt_String(SseDeserializer deserializer);
 
   @protected
@@ -560,6 +575,14 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   VaultStatusDto sse_decode_vault_status_dto(SseDeserializer deserializer);
+
+  @protected
+  VersionListingDto sse_decode_version_listing_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  VersionRowDto sse_decode_version_row_dto(SseDeserializer deserializer);
 
   @protected
   void sse_encode_AnyhowException(
@@ -831,6 +854,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_version_row_dto(
+    List<VersionRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_opt_String(String? self, SseSerializer serializer);
 
   @protected
@@ -901,6 +930,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     VaultStatusDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_version_listing_dto(
+    VersionListingDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_version_row_dto(VersionRowDto self, SseSerializer serializer);
 }
 
 // Section: wire_class
