@@ -69,7 +69,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 | ID | Task | Status | Depends on |
 |---|---|---|---|
 | [T016](tasks/T016-copy-move-rename.md) | Copy / move / rename + multi-object fan-out | slice 1 landed (engine copy/move/rename + folder-move batch, 92aa95c) | T014, T007 |
-| [T017](tasks/T017-version-history-restore.md) | Version history, restore, permanent delete | slice 1 landed (versions live-walk data layer + bridge surface, cd3c5bc) | T014, T007 |
+| [T017](tasks/T017-version-history-restore.md) | Version history, restore, permanent delete | slices 1+2+3 backend landed (live-walk data layer, restore/unhide verbs, perm-delete engine job — `cd3c5bc`, `74e2779`; UI waits design pass) | T014, T007 |
 | [T018](tasks/T018-search.md) | Search (three-tier semantics) | not-started | T006, T014 |
 | [T019](tasks/T019-sharing-links.md) | Sharing links | not-started | T007, T014 |
 | [T020](tasks/T020-quota-usage-display.md) | Quota / usage display | not-started | T007, T014 |

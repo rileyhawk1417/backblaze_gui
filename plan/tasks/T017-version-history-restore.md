@@ -1,6 +1,6 @@
 # T017 — Version history, restore, permanent delete
 
-- **Status:** `in-progress` — slice 1 landed (versions live-walk data layer + bridge surface)
+- **Status:** `in-progress` — slices 1+3 landed (+ slice-2 verb backend); UI panel + confirm dialogs wait for the user design pass
 - **Milestone:** M4 ([index.md](../index.md))
 - **Depends on:** [T014](T014-browse-ui-cache-rules.md), [T007](T007-client-auth-session-core-calls.md) — version listing + delete-version calls
 
@@ -40,10 +40,27 @@ Code: `crates/app-core/src/versions.rs` (+ offline seam tests), `connection.rs` 
 
 Suites: app-core lib **139 passed** (`--skip keyring`; 133 + 6 new versions tests), bridge **16** (`--skip vault_status`), flutter analyze clean + **34**, clippy+fmt clean.
 
+### Slice 2 (verb backend) + Slice 3 — restore/unhide + permanent delete as engine jobs (2026-12-06, `74e2779`)
+
+Code: `engine/job.rs` (`DeleteTarget`, `JobSpec::DeleteVersions`, `JobKind::PermDelete`), `engine/core.rs` absorb arm + crash-window tolerance, `engine/checkpoint.rs` `PersistedDelete` shell, `engine/recovery.rs` + `history.rs`, `engine/tests.rs` perm-delete suite, `versions.rs` + tests (typed decision fns), `engine_surface.rs` (`versions_walk` + three verbs), `bridge/api/transfer_surface.rs` (3 gated endpoints) + FRB regen.
+
+**Decisions + laws (test-pinned):**
+
+1. **Frozen-plan law**: `DeleteVersions` targets freeze at enqueue from a COMPLETE versions walk (`perm_delete_targets`); truncated walks refuse loud (a partial plan would be a silent half-delete and re-running would delete more than the UI showed); empty walks refuse loud. The engine never re-walks.
+2. **Receipt pins the victim** (`OpReceipt::Deleted { file_id }`): absorb only validates against the FIRST non-absorbed target — double, late, or foreign ids are loud contract bugs. Hide markers ride along (leaving one keeps the name hidden forever); markers count 0 bytes.
+3. **Irreversibility law**: recovery resumes at the first non-absorbed target (absorb-shell replay), never restart-from-scratch — re-deleting is not idempotent-safe, unlike CopyMove's benign re-copy. No cleanup op for delete jobs; cancel/pause settle with exactly the absorbed work (an in-flight delete absorbs honestly, then the tail never stages).
+4. **Crash-window tolerance**: ONLY an exact b2 code `not_found` on the staged target is absorbed honestly (absorb + persist + continue — the version already vanished since the walk); every other error takes the normal retry/fail path. An absorbed target is never re-issued.
+5. **Bytes honesty**: `bytes_total` = frozen plan sum (markers 0); absorbs accumulate; Done normalizes `bytes_done` to the plan total; history row: `local_path "" `, digest `"none"` (content-less op). Ledger kind `perm_delete`; checkpoint `delete` field additive under serde default (payload_version stays 1).
+6. **Restore = pure copy-into-place** (D5 accumulation law; the drop-newer idea REJECTED as data loss — deleting the previous head would destroy content, not restore): `enqueue_restore_version` rides CopyMove with `delete_source: false`, sha1+bytes pinned from the LIVE row; `b2_copy_file` ceiling = 5 GB DECIMAL (`MAX_COPY_FILE_BYTES`), >5 GB refuses loud pointing at the T016 slice-2 large-object path; markers/`start` rows and unknown ids refuse loud (typed `RestoreReject` sentences).
+7. **Unhide = delete the newest marker** (`unhide_file`): the name's newest row must BE its hide marker (`UnhideReject` otherwise); the receipt must echo the marker id; older versions/deletions untouched. Restore-a-deleted-file is this verb, not a copy.
+8. **All three verbs capability-gated** (`version_management` off = loud refusal) and walk from the LIVE stack over the engine-owned session (the same group walk laws as the panel endpoint).
+
+Suites: app-core lib **148** (+5 versions pins, +4 engine perm-delete tests), bridge **16**, flutter **34**, clippy+fmt clean.
+
 ### Remaining (later slices)
 
-- [ ] Slice 2 — restore: copy the old version back into place. Design note: rides T016's CopyMove, but the delete-target (when the user chooses to drop the newer version) is the PREVIOUS HEAD version id, not the copy source itself — CopyMove's delete leg deletes the source, so restore needs either a delete_source=false copy + explicit delete of the old head, or a CopyMove extension. Decide in-task per the recorded D5 verdict, surface the keep/drop choice in the UI.
-- [ ] Slice 3 — permanent delete: all-versions fan-out (delete markers included), capability-gated, confirm-heavy UX with a storage-won estimate; destructive ops name the exact thing destroyed (§1).
-- [ ] Real-bucket verification incl. re-listing truth (done-condition 1) — one live pass with captures if a law needs pinning.
-- [ ] UI versions panel — waits for the user design pass (rows, delete-marker rendering, truncated banner).
+- [x] Slice 2 (verb backend) — restore + unhide ride the landed verbs; the keep/drop choice is REMOVED by decision (accumulate-only, law 6 above) — no delete leg on restore, ever. UI row verbs wait for the design pass.
+- [x] Slice 3 — permanent delete as a real engine job (frozen complete walk, marker-aware, crash-window tolerant, resumable). Storage-won estimate + confirm-heavy UX belong to the UI slice.
+- [ ] Real-bucket verification incl. re-listing truth (done-condition 1) — one live pass with captures if a law needs pinning (restore head re-list, unhide listing, perm-delete name gone).
+- [ ] UI versions panel + restore/unhide/perm-delete verbs + confirm dialogs — waits for the user design pass (rows, delete-marker rendering, truncated banner, destructive-language law §1).
 
