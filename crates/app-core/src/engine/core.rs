@@ -286,10 +286,20 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
                         JobSpec::UploadLarge { .. } | JobSpec::CopyLarge { .. }
                     )
                     .then(LargeJobProgress::default),
-                    copy_move: matches!(spec, JobSpec::CopyMove { .. } | JobSpec::CopyLarge { .. })
-                        .then(CopyMoveProgress::default),
-                    delete_versions: matches!(spec, JobSpec::DeleteVersions { .. })
-                        .then(DeleteVersionsProgress::default),
+                    // Trash jobs ride BOTH records: the copy flag gates
+                    // the deletes, the delete shell freezes the plan.
+                    copy_move: matches!(
+                        spec,
+                        JobSpec::CopyMove { .. }
+                            | JobSpec::CopyLarge { .. }
+                            | JobSpec::TrashMove { .. }
+                    )
+                    .then(CopyMoveProgress::default),
+                    delete_versions: matches!(
+                        spec,
+                        JobSpec::DeleteVersions { .. } | JobSpec::TrashMove { .. }
+                    )
+                    .then(DeleteVersionsProgress::default),
                     spec,
                     state: JobState::Queued,
                     outcome: None,
@@ -794,6 +804,7 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                     JobSpec::UploadLarge { .. }
                         | JobSpec::DeleteVersions { .. }
                         | JobSpec::CopyLarge { .. }
+                        | JobSpec::TrashMove { .. }
                 ) && let Err(reason) = persist_checkpoint(&inner, job_id)
                 {
                     eprintln!(
@@ -855,6 +866,7 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                         | JobSpec::CopyLarge { .. }
                         | JobSpec::CopyMove { .. }
                         | JobSpec::DeleteVersions { .. }
+                        | JobSpec::TrashMove { .. }
                 ) {
                     settle_completed(&inner, job_id);
                     return;
@@ -869,8 +881,10 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                 // already holds: absorb it honestly and continue — NOT a
                 // failure, NOT a retry. Every other error takes the normal
                 // retry/fail path below.
-                if matches!(spec, JobSpec::DeleteVersions { .. })
-                    && is_version_already_gone(&err)
+                if matches!(
+                    spec,
+                    JobSpec::DeleteVersions { .. } | JobSpec::TrashMove { .. }
+                ) && is_version_already_gone(&err)
                     && let Some(file_id) = staged_unabsorbed_target(&inner, job_id, &spec)
                 {
                     let receipt = OpReceipt::Deleted { file_id };
@@ -998,6 +1012,57 @@ async fn load_op(
                 // (false, true, _) — delete staged without a copy — cannot
                 // occur: the absorb guard rejects a Deleted receipt for a
                 // job whose copy never absorbed, loud.
+            }
+        }
+        JobSpec::TrashMove {
+            connection_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+            targets,
+            ..
+        } => {
+            // Leg 1 — the trash copy. Restart-at-copy law (CopyMove's):
+            // a recovered job re-copies (one extra trash version, benign).
+            let copied = copy.is_some_and(|p| p.copied);
+            if !copied {
+                return Ok(Some((
+                    TransferOp::CopyFile {
+                        connection_id: *connection_id,
+                        source_file_id: source_file_id.clone(),
+                        dest_file_name: dest_file_name.clone(),
+                    },
+                    None,
+                )));
+            }
+            // Leg 2+ — delete the original stack, one wire call per
+            // non-absorbed target, STRICTLY in the frozen plan order
+            // (DeleteVersions law; the head is a target too — the marker
+            // rows ride along). The copy receipt gates every delete.
+            // Empty plan: an enqueue bug — the surface refuses empty
+            // walks, so fail loud.
+            if targets.is_empty() {
+                return Err(ConnectionError::InvalidResponse {
+                    what: "trash job has an empty delete plan (enqueue bug)".into(),
+                });
+            }
+            let progress = delete.ok_or_else(|| ConnectionError::InvalidResponse {
+                what: "trash job has no delete progress record (enqueue bug)".into(),
+            })?;
+            match targets
+                .iter()
+                .position(|t| !progress.deleted.iter().any(|id| id == &t.file_id))
+            {
+                Some(index) => Ok(Some((
+                    TransferOp::DeleteFile {
+                        connection_id: *connection_id,
+                        file_id: targets[index].file_id.clone(),
+                        file_name: source_file_name.clone(),
+                    },
+                    None,
+                ))),
+                // Copy absorbed + the whole stack deleted: exhausted.
+                None => Ok(None),
             }
         }
         JobSpec::CopyLarge {
@@ -1332,6 +1397,9 @@ fn absorb_receipt<E: TransferOpExecutor>(
         OpReceipt::Copied { bytes, .. } => {
             // Stage flag only — bytes flow through the small-op absolute law
             // (record_progress SETS, so a re-copy retry cannot double-count).
+            // TrashMove shares the law: its copy gate lives in copy_move
+            // TOO (record_progress inits both records for trash jobs), so
+            // the flag survives resume and the delete gate reads it.
             let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
             let record = jobs
                 .get_mut(&job_id)
@@ -1404,6 +1472,62 @@ fn absorb_receipt<E: TransferOpExecutor>(
                     ));
                 }
                 stage.deleted = true;
+                0
+            }
+            // Trash delete (T028 s3): CopyMove's gate (the copy receipt)
+            // + DeleteVersions' law (one absorbed target per receipt, in
+            // the frozen plan order; the head IS a target). Bytes count
+            // ONLY for non-head targets — the head's bytes were already
+            // counted by its copy (bytes_total never double-counts).
+            JobSpec::TrashMove {
+                source_file_id,
+                targets,
+                ..
+            } => {
+                let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+                let record = jobs
+                    .get_mut(&job_id)
+                    .ok_or_else(|| "job record vanished".to_string())?;
+                if !record
+                    .copy_move
+                    .as_ref()
+                    .map(|c| c.copied)
+                    .unwrap_or(false)
+                {
+                    return Err(
+                        "delete receipt before the copy was absorbed (contract bug)".to_string(),
+                    );
+                }
+                let progress = record
+                    .delete_versions
+                    .as_mut()
+                    .ok_or_else(|| "delete receipt for a non-trash job".to_string())?;
+                let index = targets
+                    .iter()
+                    .position(|t| !progress.deleted.iter().any(|id| id == &t.file_id))
+                    .ok_or_else(|| {
+                        "executor deleted more versions than the plan holds (contract bug)"
+                            .to_string()
+                    })?;
+                if targets[index].file_id != *file_id {
+                    return Err(format!(
+                        "delete receipt names {file_id} but the staged target was {} (delete-order violation/contract bug)",
+                        targets[index].file_id
+                    ));
+                }
+                progress.deleted.push(file_id.clone());
+                // Non-head target: progress accumulates like perm-delete;
+                // the head's bytes were already counted by its copy.
+                if targets[index].file_id != *source_file_id {
+                    record.bytes_done += targets[index].bytes;
+                    let bytes_total = record.spec.bytes_total();
+                    let done = record.bytes_done;
+                    inner.events.publish(Arc::new(TransferEvent::Progress {
+                        job_id,
+                        bytes_done: done,
+                        bytes_total,
+                    }));
+                }
                 0
             }
             // Permanent delete: absorb ONE plan target per receipt, in the
@@ -1960,6 +2084,12 @@ fn verify_integrity(
                 expected_bytes,
                 dest_file_name,
                 ..
+            }
+            | JobSpec::TrashMove {
+                expected_sha1,
+                expected_bytes,
+                dest_file_name,
+                ..
             },
             OpReceipt::Copied {
                 sha1: receipt_sha1,
@@ -1990,6 +2120,8 @@ fn verify_integrity(
             Ok(())
         }
         (JobSpec::CopyMove { .. }, OpReceipt::Deleted { .. }) => Ok(()),
+        // Trash: the id/order laws live in the absorb's deleted arm.
+        (JobSpec::TrashMove { .. }, OpReceipt::Deleted { .. }) => Ok(()),
         // CopyLarge part receipts are server echoes — the engine never held
         // the source bytes, so there is no prepared digest to compare (the
         // "verify when comparable, never invent" law). Order/duplication/
@@ -2008,7 +2140,8 @@ fn verify_integrity(
         | (JobSpec::Download { .. }, OpReceipt::Cancelled { .. })
         | (JobSpec::UploadLarge { .. }, OpReceipt::Cancelled { .. })
         | (JobSpec::CopyMove { .. }, OpReceipt::Cancelled { .. })
-        | (JobSpec::CopyLarge { .. }, OpReceipt::Cancelled { .. }) => Err(format!(
+        | (JobSpec::CopyLarge { .. }, OpReceipt::Cancelled { .. })
+        | (JobSpec::TrashMove { .. }, OpReceipt::Cancelled { .. }) => Err(format!(
             "integrity: transport returned {receipt:?} for a {:?} job — wire-contract violation",
             spec.kind()
         )),
@@ -2094,8 +2227,9 @@ fn staged_unabsorbed_target<E: TransferOpExecutor>(
     job_id: JobId,
     spec: &JobSpec,
 ) -> Option<String> {
-    let JobSpec::DeleteVersions { targets, .. } = spec else {
-        return None;
+    let targets = match spec {
+        JobSpec::DeleteVersions { targets, .. } | JobSpec::TrashMove { targets, .. } => targets,
+        _ => return None,
     };
     let progress = delete_stage_of(inner, job_id)?;
     targets

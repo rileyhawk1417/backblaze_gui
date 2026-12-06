@@ -3958,3 +3958,184 @@ async fn killed_folder_move_lands_each_child_exactly_once_or_repeats_safely() {
          same job ids across the kill"
     );
 }
+
+// ----------------------------------------------------- T028 slice 3: trash
+
+fn trash_move_spec(delete_source_stack: Vec<(&str, &str, u64)>) -> JobSpec {
+    // Wire order newest-first; row 0 is the head (content copy source).
+    let (head_id, _, _) = delete_source_stack[0];
+    JobSpec::TrashMove {
+        connection_id: 1,
+        bucket_id: "bucket-test".into(),
+        source_file_id: head_id.into(),
+        source_file_name: "docs/report.txt".into(),
+        dest_file_name: "trash/docs/report.txt".into(),
+        expected_sha1: None,
+        expected_bytes: None,
+        targets: delete_source_stack
+            .iter()
+            .map(|(id, name, bytes)| DeleteTarget {
+                file_id: (*id).into(),
+                file_name: (*name).into(),
+                bytes: *bytes,
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    }
+}
+
+fn trash_plan() -> Vec<(&'static str, &'static str, u64)> {
+    // Head + one older version + the stack's hide marker, wire order.
+    vec![
+        ("4_head", "docs/report.txt", 200),
+        ("4_v2", "docs/report.txt", 150),
+        ("4_m_marker", "docs/report.txt", 0),
+    ]
+}
+
+#[tokio::test]
+async fn trash_move_copies_first_then_deletes_whole_stack_in_order() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(1, 1), no_retry(), 256);
+    let id = engine.enqueue(trash_move_spec(trash_plan()));
+
+    assert!(
+        fake.wait_started(1, Duration::from_secs(3)).await,
+        "copy staged"
+    );
+    // The delete may not stage before the copy receipt is absorbed
+    // (park-then-destroy law: bytes parked first).
+    let tags_mid = started_tags_containing(&fake, "docs/report.txt");
+    assert!(
+        tags_mid.iter().all(|t| t.starts_with("copy:")),
+        "no delete before absorb: {tags_mid:?}"
+    );
+    fake.release(1);
+    assert!(fake.wait_started(2, Duration::from_secs(3)).await);
+    fake.release(2);
+    assert!(fake.wait_started(3, Duration::from_secs(3)).await);
+    fake.release(3);
+    assert!(fake.wait_started(4, Duration::from_secs(3)).await);
+    fake.release(4);
+    let snap = engine.settled(id).await;
+
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+    let tags = started_tags_containing(&fake, "docs/report.txt");
+    assert_eq!(tags.len(), 4, "copy + whole stack: {tags:?}");
+    assert!(
+        tags[0].starts_with("copy:") && tags[0].contains("trash/docs/report.txt"),
+        "leg 1 = the trash copy: {tags:?}"
+    );
+    // Frozen-plan order: head first, then v2, then the marker — all named
+    // by the ORIGINAL key in the delete tag (the wire file_name).
+    assert!(tags[1].contains("4_head:"), "{tags:?}");
+    assert!(tags[2].contains("4_v2:"), "{tags:?}");
+    assert!(
+        tags[3].contains("4_m_marker:"),
+        "markers ride along: {tags:?}"
+    );
+    assert_eq!(fake.calls(), 4);
+
+    // Bytes law: the copy leg's receipt sets (fake body len); the non-head
+    // deletes accumulate their target bytes; the head delete adds nothing
+    // (its bytes were the copy's). Total = copy receipt + v2's 150.
+    let copy_receipt_bytes = "4_head:copied".len() as u64;
+    assert_eq!(snap.bytes_done, copy_receipt_bytes + 150);
+}
+
+#[tokio::test]
+async fn trash_move_not_found_crash_window_is_absorbed_and_continues() {
+    // The same tolerance perm-delete carries: a not_found for the STAGED
+    // target (version already gone) absorbs honestly and the job moves on
+    // — the trash copy itself still stands.
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(1, 1), no_retry(), 256);
+    let id = engine.enqueue(trash_move_spec(trash_plan()));
+
+    assert!(
+        fake.wait_started(1, Duration::from_secs(3)).await,
+        "copy staged"
+    );
+    fake.release(1);
+    assert!(fake.wait_started(2, Duration::from_secs(3)).await);
+    fake.stage_failure(b2(400, "not_found", None));
+    fake.release(2);
+    assert!(fake.wait_started(3, Duration::from_secs(3)).await);
+    fake.release(3);
+    assert!(fake.wait_started(4, Duration::from_secs(3)).await);
+    fake.release(4);
+    let snap = engine.settled(id).await;
+
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+    assert_eq!(
+        fake.calls(),
+        4,
+        "copy + 2 deletes + pre-gone absorbed: no retry storm"
+    );
+}
+
+#[tokio::test]
+async fn trash_move_kill_resumes_at_copy_with_delete_shell_intact() {
+    // Restart-at-copy (CopyMove law) + delete-shell resume (DeleteVersions
+    // law): a kill before v2's delete persists recovers on a fresh engine
+    // with a RE-COPY (one benign extra trash version) and deletes ONLY
+    // the not-yet-absorbed tail — never re-deletes the head.
+    use crate::engine::{MemoryCheckpoints, NoopHistory, RecoveryAction};
+    let sink = Arc::new(MemoryCheckpoints::new());
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(1, 1),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    let id = engine.enqueue(trash_move_spec(trash_plan()));
+
+    // Absorb the copy + the head delete; kill before the tail.
+    assert!(fake.wait_started(1, Duration::from_secs(3)).await);
+    fake.release(1);
+    assert!(fake.wait_started(2, Duration::from_secs(3)).await);
+    fake.release(1); // head's turnstile passes; v2 stays gated
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    drop(engine); // kill mid-stack (head's receipt absorbed before drop)
+
+    let fake2 = Fake::new(vec![]);
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        fake2.clone(),
+        test_budgets(1, 1),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 1);
+    assert!(matches!(
+        outcomes[0].action,
+        RecoveryAction::ResumedAsPaused
+    ));
+    assert!(engine2.resume(id), "recovered trash job resumes");
+    // Pass the whole resumed turnstile (copy index 0, then the tail).
+    fake2.release(3);
+    let snap = engine2.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+
+    // The NEW executor's delete list only ever saw the TAIL — the head's
+    // delete lives in the absorb shell; the re-copy is NOT a delete. The
+    // exactly once across the whole history (absorbed before the kill;
+    // recovery never re-walks the frozen plan).
+    let tail: Vec<String> = fake2
+        .copied_source_ids()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(
+        tail,
+        vec!["4_v2".to_string(), "4_m_marker".to_string()],
+        "head stays in the shell; only the gated tail runs"
+    );
+}

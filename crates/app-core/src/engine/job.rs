@@ -24,6 +24,9 @@ pub enum JobKind {
     Move,
     /// Permanent delete of one key's whole version stack (T017 slice 3).
     PermDelete,
+    /// Recycle-bin delete (T028 slice 3): copy head → trash/<key>, then
+    /// delete the original's whole stack (park-then-destroy, one job).
+    TrashMove,
 }
 
 /// Where an upload's bytes come from. Disk IO is the ENGINE's job (law:
@@ -134,6 +137,33 @@ pub enum JobSpec {
         /// Cache-listed content length of the source version.
         expected_bytes: Option<u64>,
     },
+    /// Recycle-bin delete (T028 slice 3, architecture B): park the head
+    /// content under `trash/<key>` with a one-call server-side copy, then
+    /// delete the ENTIRE original stack (the frozen enqueue walk). The
+    /// copy leg is CopyMove's (restart-at-copy — a re-copy accumulates one
+    /// extra trash version, benign direction); the delete legs are
+    /// DeleteVersions' (absorbed-id shell, strict plan order, never
+    /// re-walked). The copy MUST gate every delete — bytes parked first,
+    /// originals destroyed after.
+    TrashMove {
+        connection_id: ConnectionId,
+        bucket_id: String,
+        /// The head version of the original key (its file id) — copied to
+        /// trash. The head row carries the current visible content.
+        source_file_id: String,
+        /// The ORIGINAL key, verbatim (history + delete-leg truth).
+        source_file_name: String,
+        /// `trash/<original>` (the [`crate::trash::TRASH_PREFIX`] join,
+        /// built at enqueue and kept verbatim).
+        dest_file_name: String,
+        /// Copy-leg integrity (CopyMove law, verbatim from the walk row).
+        expected_sha1: Option<String>,
+        expected_bytes: Option<u64>,
+        /// FROZEN delete plan for the original key: every version row at
+        /// enqueue (head included; hide markers ride along). The confirm
+        /// count the user saw; recovery never re-walks.
+        targets: Arc<[DeleteTarget]>,
+    },
     /// Server-side copy of a source version TOO LARGE for one `b2_copy_file`
     /// call (> 5 GB decimal — the server's own single-call copy ceiling):
     /// a started destination large file, one `b2_copy_part` per planned
@@ -226,6 +256,7 @@ impl JobSpec {
                 }
             }
             JobSpec::DeleteVersions { .. } => JobKind::PermDelete,
+            JobSpec::TrashMove { .. } => JobKind::TrashMove,
         }
     }
 
@@ -236,7 +267,8 @@ impl JobSpec {
             | JobSpec::Download { connection_id, .. }
             | JobSpec::DeleteVersions { connection_id, .. }
             | JobSpec::CopyMove { connection_id, .. }
-            | JobSpec::CopyLarge { connection_id, .. } => *connection_id,
+            | JobSpec::CopyLarge { connection_id, .. }
+            | JobSpec::TrashMove { connection_id, .. } => *connection_id,
         }
     }
 
@@ -251,6 +283,10 @@ impl JobSpec {
                 ..
             }
             | JobSpec::CopyLarge {
+                source_file_name: file_name,
+                ..
+            }
+            | JobSpec::TrashMove {
                 source_file_name: file_name,
                 ..
             } => file_name,
@@ -274,6 +310,24 @@ impl JobSpec {
             // targets' lengths IS the amount of stored data this job
             // removes (markers carry 0).
             JobSpec::DeleteVersions { targets, .. } => targets.iter().map(|t| t.bytes).sum(),
+            // Trash: the copy leg moves the head bytes; the delete legs
+            // remove everything ELSE in the stack (the head version is
+            // counted once — its copy — never twice; the head delete's
+            // bytes are the same bytes, deleted where they were copied
+            // to). This keeps progress bytes_done == bytes_total exact.
+            JobSpec::TrashMove {
+                source_file_id,
+                expected_bytes,
+                targets,
+                ..
+            } => {
+                expected_bytes.unwrap_or(0)
+                    + targets
+                        .iter()
+                        .filter(|t| t.file_id != *source_file_id)
+                        .map(|t| t.bytes)
+                        .sum::<u64>()
+            }
         }
     }
 }

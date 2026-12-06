@@ -43,6 +43,7 @@ use crate::engine::{
     RetryPolicy, TransferEvent, spec_from_persisted, walk_directory,
 };
 use crate::transport::{Connections, TransportExecutor};
+use crate::trash;
 use crate::versions::{self, VersionListing};
 
 /// Facade-level failures — everything that fails BEFORE a job exists.
@@ -1009,6 +1010,179 @@ impl TransferEngine {
                 .into(),
         };
         Ok(self.inner.enqueue(spec))
+    }
+
+    /// Recycle-bin delete (T028 slice 3, architecture B): park the head
+    /// content under `trash/<key>` (one-call server-side copy), then
+    /// delete the original's WHOLE stack (the frozen enqueue walk — the
+    /// same law as [`Self::enqueue_delete_key_permanently`]: truncated
+    /// walks refuse loud, hide markers ride along). One engine job: the
+    /// copy receipt gates every delete, and a crash mid-stack leaves the
+    /// trash copy standing (data-loss direction: toward MORE copies).
+    /// One-call ceiling: > 5 GB sources refuse loud until the sliced
+    /// composite exists (same wire ceiling the T016 copy verbs honor).
+    pub fn enqueue_delete_to_trash(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        key: String,
+    ) -> Result<JobId, EngineFacadeError> {
+        let listing = self.versions_walk(connection_id, &bucket_id, &key)?;
+        let rows =
+            versions::perm_delete_targets(&listing).map_err(|e| EngineFacadeError::Plan {
+                what: e.sentence(&key),
+            })?;
+        // Head = the newest UPLOAD row (the current visible content). A
+        // key whose whole stack is markers has nothing to park — refuse
+        // loud, never enqueue a delete-only "trash" job.
+        let head =
+            rows.iter()
+                .find(|r| !r.delete_marker)
+                .ok_or_else(|| EngineFacadeError::Plan {
+                    what: format!("{key} has no stored version to park in the trash"),
+                })?;
+        // One-call copy ceiling: b2_copy_file refuses > 5 GB sources on
+        // the wire; the sliced trash composite is deliberately not built
+        // yet — refuse loud instead of a silent half-feature.
+        const ONE_CALL_COPY_CEILING: u64 = 5_000_000_000;
+        if head.content_length > ONE_CALL_COPY_CEILING {
+            return Err(EngineFacadeError::Plan {
+                what: format!(
+                    "recycle bin holds files up to 5 GB — {} is {} byte, too big for the trash",
+                    key, head.content_length
+                ),
+            });
+        }
+        let spec = JobSpec::TrashMove {
+            connection_id,
+            bucket_id,
+            source_file_id: head.file_id.clone(),
+            source_file_name: listing.key.clone(),
+            dest_file_name: trash::trash_key_for(&listing.key),
+            expected_sha1: head.content_sha1.clone().into(),
+            expected_bytes: head.content_length.into(),
+            targets: rows
+                .iter()
+                .map(|r| DeleteTarget {
+                    file_id: r.file_id.clone(),
+                    file_name: r.key.clone(),
+                    bytes: r.content_length,
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        };
+        Ok(self.inner.enqueue(spec))
+    }
+
+    /// Recycle-bin restore (T028 slice 3): a PURE server-side copy of the
+    /// pinned trash version back to `<key>` (version-accumulation law D5
+    /// — the restore adds a version under the original name and the trash
+    /// copy is left for its own delete leg or the lifecycle timer). The
+    /// head version id comes from the trash listing (a trash key may hold
+    /// several copies after retries — restore pins one, by id). Only
+    /// trash-prefixed keys restore: the verb must never be handed an
+    /// original key and destroy it as a"restore".
+    pub fn enqueue_restore_from_trash(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        trash_key: String,
+        trash_file_id: String,
+    ) -> Result<JobId, EngineFacadeError> {
+        let original =
+            trash::original_key_of(&trash_key).ok_or_else(|| EngineFacadeError::Plan {
+                what: format!(
+                    "restore only works inside the trash — {trash_key} is not a trash key"
+                ),
+            })?;
+        if original.is_empty() {
+            return Err(EngineFacadeError::Plan {
+                what: "cannot restore the trash folder itself".to_string(),
+            });
+        }
+        self.enqueue_copy_file(
+            connection_id,
+            bucket_id,
+            trash_file_id,
+            trash_key.clone(),
+            original.to_owned(),
+        )
+    }
+
+    /// Recycle-bin empty (T028 slice 3): perm-delete EVERY trashed key
+    /// (one frozen-walk `DeleteVersions` job per trash key — the same
+    /// verb [`Self::enqueue_delete_key_permanently`] runs, over the trash
+    /// keys; auto-hidden trash copies delete like any marker row). The
+    /// listing walk refuses truncated loud: a half-seen trash must never
+    /// silently empty. Returns the settled plan — one job per key.
+    pub fn enqueue_empty_trash(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+    ) -> Result<Vec<JobId>, EngineFacadeError> {
+        let listing = self.trash_walk(connection_id, &bucket_id)?;
+        if listing.truncated {
+            return Err(EngineFacadeError::Plan {
+                what: "trash listing did not fit the walk window — refusing to empty a partially seen trash".to_string(),
+            });
+        }
+        let mut jobs = Vec::with_capacity(listing.items.len());
+        for item in &listing.items {
+            jobs.push(self.enqueue_delete_key_permanently(
+                connection_id,
+                bucket_id.clone(),
+                trash::trash_key_for(&item.original_key),
+            )?);
+        }
+        Ok(jobs)
+    }
+
+    /// The trash prefix walk through the connection (the fetch seam for
+    /// [`trash::list_trash`] live — mirrors [`Self::versions_walk`] one
+    /// page at a time, same page-size law).
+    fn trash_walk(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: &str,
+    ) -> Result<trash::TrashListing, EngineFacadeError> {
+        let Some(session) = self.connections.session(connection_id) else {
+            return Err(EngineFacadeError::UnknownConnection { connection_id });
+        };
+        let bucket = bucket_id.to_owned();
+        trash::list_trash(|start_name, start_id| {
+            let params = ListFilesParams {
+                start_file_name: start_name,
+                start_file_id: start_id,
+                max_file_count: Some(versions::PAGE_SIZE),
+                prefix: Some(trash::TRASH_PREFIX.to_owned()),
+            };
+            let resp = runtime()
+                .block_on(session.list_file_versions(&bucket, &params))
+                .map_err(ConnectionError::from)
+                .map_err(BrowseError::from)?;
+            Ok(versions::VersionsPage {
+                entries: resp
+                    .files
+                    .into_iter()
+                    .map(|f| versions::VersionEntry {
+                        file_id: f.file_id,
+                        key: f.file_name,
+                        content_length: f.content_length,
+                        content_sha1: f.content_sha1,
+                        content_type: f.content_type,
+                        upload_timestamp: f.upload_timestamp,
+                        // `FileInfo.action` is the delete-marker AND the
+                        // large-file `start` rows need it verbatim.
+                        action: f.action,
+                    })
+                    .collect(),
+                next_file_name: resp.next_file_name,
+                next_file_id: resp.next_file_id,
+            })
+        })
+        .map_err(|e| EngineFacadeError::Plan {
+            what: format!("trash walk for {bucket_id}: {e}"),
+        })
     }
 
     /// Server-side folder move (T016): one copy (copy+delete) child per

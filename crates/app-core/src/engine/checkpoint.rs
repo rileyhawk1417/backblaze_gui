@@ -299,6 +299,19 @@ pub enum PersistedSpec {
         expected_sha1: Option<String>,
         expected_bytes: Option<u64>,
     },
+    /// Recycle-bin delete (T028 slice 3): CopyMove's copy leg + the
+    /// WHOLE original stack frozen as delete targets — both halves ride
+    /// the shell verbatim; delete progress accrues in the `delete` field.
+    TrashMove {
+        connection_id: u64,
+        bucket_id: String,
+        source_file_id: String,
+        source_file_name: String,
+        dest_file_name: String,
+        expected_sha1: Option<String>,
+        expected_bytes: Option<u64>,
+        targets: Vec<PersistedDeleteTarget>,
+    },
     /// Sliced server-side copy (> 5 GB single-call ceiling, T016 slice 2).
     /// Same family as UploadLarge: the plan rides the shell, multipart
     /// progress accumulates in `large`, and the resume point is "first
@@ -465,6 +478,25 @@ impl From<&JobSpec> for PersistedSpec {
                 key: key.clone(),
                 targets: targets.iter().map(PersistedDeleteTarget::from).collect(),
             },
+            JobSpec::TrashMove {
+                connection_id,
+                bucket_id,
+                source_file_id,
+                source_file_name,
+                dest_file_name,
+                expected_sha1,
+                expected_bytes,
+                targets,
+            } => Self::TrashMove {
+                connection_id: *connection_id,
+                bucket_id: bucket_id.clone(),
+                source_file_id: source_file_id.clone(),
+                source_file_name: source_file_name.clone(),
+                dest_file_name: dest_file_name.clone(),
+                expected_sha1: expected_sha1.clone(),
+                expected_bytes: *expected_bytes,
+                targets: targets.iter().map(PersistedDeleteTarget::from).collect(),
+            },
             JobSpec::Download {
                 connection_id,
                 bucket_id,
@@ -626,6 +658,34 @@ pub fn spec_from_persisted(persisted: &PersistedSpec) -> Result<JobSpec, String>
                 .collect::<Vec<_>>()
                 .into(),
         }),
+        // Trash jobs have no payload to lose — always resumable as-is.
+        PersistedSpec::TrashMove {
+            connection_id,
+            bucket_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+            expected_sha1,
+            expected_bytes,
+            targets,
+        } => Ok(JobSpec::TrashMove {
+            connection_id: *connection_id,
+            bucket_id: bucket_id.clone(),
+            source_file_id: source_file_id.clone(),
+            source_file_name: source_file_name.clone(),
+            dest_file_name: dest_file_name.clone(),
+            expected_sha1: expected_sha1.clone(),
+            expected_bytes: *expected_bytes,
+            targets: targets
+                .iter()
+                .map(|t| DeleteTarget {
+                    file_id: t.file_id.clone(),
+                    file_name: t.file_name.clone(),
+                    bytes: t.bytes,
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        }),
     }
 }
 
@@ -659,6 +719,7 @@ pub fn ledger_row_of(job_id: JobId, spec: &JobSpec, large: Option<&LargeJobProgr
         JobSpec::CopyMove { .. } => "copy_move",
         JobSpec::CopyLarge { .. } => "copy_large",
         JobSpec::DeleteVersions { .. } => "perm_delete",
+        JobSpec::TrashMove { .. } => "trash_delete",
     };
     let local_path = match spec {
         JobSpec::Upload { source, .. } | JobSpec::UploadLarge { source, .. } => match source {
@@ -672,6 +733,10 @@ pub fn ledger_row_of(job_id: JobId, spec: &JobSpec, large: Option<&LargeJobProgr
         // Copy/move is server-side — no local path exists to mirror.
         JobSpec::CopyMove { dest_file_name, .. } => dest_file_name.clone(),
         JobSpec::CopyLarge { dest_file_name, .. } => dest_file_name.clone(),
+        // Trash delete: the destination key is the trash parking spot —
+        // the row shows where it went (the ledger's remote_key stays the
+        // ORIGINAL; see history.rs for the same split).
+        JobSpec::TrashMove { dest_file_name, .. } => dest_file_name.clone(),
         // Permanent delete: the key IS the remote key; no local path.
         JobSpec::DeleteVersions { .. } => String::new(),
     };
@@ -686,6 +751,11 @@ pub fn ledger_row_of(job_id: JobId, spec: &JobSpec, large: Option<&LargeJobProgr
         // Sliced copies carry no verifiable whole-file digest either — the
         // server echoes "none" for assembled files.
         JobSpec::CopyLarge { .. } => "none".to_owned(),
+        // Trash delete: the COPY leg is digest-comparable (CopyMove law,
+        // "none" for parts-assembled — trash copies are one-call only).
+        JobSpec::TrashMove { expected_sha1, .. } => {
+            expected_sha1.clone().unwrap_or_else(|| "none".to_owned())
+        }
         // Perm-delete has no digest — a content-less operation.
         JobSpec::DeleteVersions { .. } => "none".to_owned(),
     };
@@ -722,7 +792,8 @@ fn spec_bucket_id(spec: &JobSpec) -> &str {
         | JobSpec::Download { bucket_id, .. }
         | JobSpec::DeleteVersions { bucket_id, .. }
         | JobSpec::CopyMove { bucket_id, .. }
-        | JobSpec::CopyLarge { bucket_id, .. } => bucket_id,
+        | JobSpec::CopyLarge { bucket_id, .. }
+        | JobSpec::TrashMove { bucket_id, .. } => bucket_id,
     }
 }
 

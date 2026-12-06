@@ -177,6 +177,21 @@ pub fn summary_of(spec: &JobSpec, job_id: u64, outcome: &JobOutcome) -> Transfer
             String::new(),
             spec.bytes_total(),
         ),
+        // Trash delete: the row REMEMBERS the original key (what the user
+        // deleted) while local_path mirrors trash/<key> (where it parked).
+        // Bytes: the copy leg + the non-head delete legs (see bytes_total).
+        JobSpec::TrashMove {
+            bucket_id,
+            source_file_name,
+            dest_file_name,
+            ..
+        } => (
+            "trash_delete",
+            bucket_id.clone(),
+            source_file_name.clone(),
+            dest_file_name.clone(),
+            spec.bytes_total(),
+        ),
     };
     let (outcome, error) = match outcome {
         JobOutcome::Completed => ("completed", None),

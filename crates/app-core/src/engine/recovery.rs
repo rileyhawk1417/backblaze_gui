@@ -232,6 +232,9 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
     let delete_progress = match (&payload.spec, &payload.delete) {
         (PersistedSpec::DeleteVersions { .. }, Some(persisted)) => Some(persisted.to_progress()),
         (PersistedSpec::DeleteVersions { .. }, None) => Some(DeleteVersionsProgress::default()),
+        // Trash rides the same frozen shell (head included in the plan).
+        (PersistedSpec::TrashMove { .. }, Some(persisted)) => Some(persisted.to_progress()),
+        (PersistedSpec::TrashMove { .. }, None) => Some(DeleteVersionsProgress::default()),
         _ => None,
     };
 
@@ -246,7 +249,10 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
     // COPY state rides the same shell as uploads (resume at the first
     // non-absorbed slice — a re-START would re-copy every completed part),
     // and the post-finish delete flag rides `copy_large` when persisted.
-    let copy_move = if matches!(spec, JobSpec::CopyMove { .. }) {
+    let copy_move = if matches!(spec, JobSpec::CopyMove { .. } | JobSpec::TrashMove { .. }) {
+        // Trash restarts at the copy too (park-then-destroy: the trash
+        // copy must stand before any tail delete re-runs), so the gate
+        // flag is reset and the deletes continue from the frozen shell.
         Some(CopyMoveProgress::default())
     } else if let JobSpec::CopyLarge { .. } = spec {
         Some(CopyMoveProgress {
@@ -414,12 +420,14 @@ fn ledger_matches_shell(kind: &str, payload: &CheckpointPayload) -> bool {
         PersistedSpec::CopyMove { .. } => "copy_move",
         PersistedSpec::CopyLarge { .. } => "copy_large",
         PersistedSpec::DeleteVersions { .. } => "perm_delete",
+        PersistedSpec::TrashMove { .. } => "trash_delete",
     };
     if kind != shell_kind {
         return false;
     }
     // Multipart shell always carries progress; one-shot never does.
-    // Same law for perm-delete: its delete progress always rides the shell.
+    // Same law for perm-delete AND trash-delete: their delete progress
+    // always rides the shell.
     matches!(
         (
             payload.large.is_some(),
@@ -429,6 +437,7 @@ fn ledger_matches_shell(kind: &str, payload: &CheckpointPayload) -> bool {
         (true, _, "upload_large")
             | (true, _, "copy_large")
             | (_, true, "perm_delete")
+            | (_, true, "trash_delete")
             | (false, _, "upload")
             | (false, _, "download")
             | (false, _, "copy_move")
@@ -459,6 +468,25 @@ fn multipart_bytes_total(payload: &CheckpointPayload) -> u64 {
         ) => into_parts(plan).iter().map(|p| p.len).sum(),
         // Perm-delete: the frozen plan's byte budget (markers contribute 0).
         (PersistedSpec::DeleteVersions { targets, .. }, _) => targets.iter().map(|t| t.bytes).sum(),
+        // Trash delete: the copy leg moves the head bytes; the delete legs
+        // remove everything else — the same non-head law as bytes_total
+        // (the head version is never counted twice).
+        (
+            PersistedSpec::TrashMove {
+                source_file_id,
+                expected_bytes,
+                targets,
+                ..
+            },
+            _,
+        ) => {
+            expected_bytes.unwrap_or(0)
+                + targets
+                    .iter()
+                    .filter(|t| t.file_id != *source_file_id)
+                    .map(|t| t.bytes)
+                    .sum::<u64>()
+        }
         (
             PersistedSpec::Upload { .. }
             | PersistedSpec::Download { .. }
