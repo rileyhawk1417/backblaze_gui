@@ -210,3 +210,26 @@ Perm-delete row verb (disabled today) — DECIDED 2026-12-07: shares the T017 UI
 perm-delete dialog component verbatim (that task carries the design; see its 2026-12-07
 POC-gate section).
 - [x] **Cache-drop law DECIDED (user, 2026-12-06) — option A, UI-owned re-list; landed same day (+2 gate tests).** The cache is browse-owned: the engine NEVER writes `object_cache` rows at settle; completed moves/renames (and T028's future deletes) leave §12's freshness walk to reconcile. The stale-verb window is closed by the enqueue gate instead: `cached_row_for` requires the bucket freshness stamp in-window ([`browse::listing_is_fresh`], same `LISTING_TTL` law as the folder view) — stale/never-walked refuses loud ("listing is stale … browse the folder again, then retry"). Seeding a destination row from copy receipts was REJECTED (a row the walk never saw violates the stamp-from-real-listing law; receipts can't fill content_type/upload_timestamp honestly). T017 verbs are immune by construction — restore/unhide/perm-delete walk the LIVE version stack, never this cache. Option 2/4 (engine writes cache) revisit ONLY if the UI slice can't guarantee re-listing after completion.
+
+### LIVE-LEG FINDING (Leg W, 2026-12-07→08 night) — registry repair: view shrinks, registry holds
+
+- PASS A phase0: SIGKILL mid-flight captured per law — ledger persisted the big job
+  (`big-source.bin`, `parts_sent=2`, receipts for parts 1+2, `finished=false`) with 3
+  small children already Done; registry row written. KILL-ARMED-DIR + ledger print in
+  `var/run/20261207/copy-leg/logs/a-phase0.log`.
+- phase1 (recover=true boot): `batch_snapshots` = 1 batch ✓ and
+  `transfer_batches.children` JSON holds **all 5 children** (verified in db-a) ✓ —
+  persistence intact. BUT `batch_child_snapshots` returned only **1** child
+  (`copy_live.rs:432` assert, expected 5) → leg stopped.
+- **Root cause:** `engine_surface.rs:1290 batch_child_snapshots` does
+  `filter_map(|child| self.inner.snapshot(*child))` — children without in-memory job
+  snapshots vanish from the VIEW. Recovered process rehydrates snapshots only for
+  ledger-persisted jobs (the in-flight big one); the 4 Done children are gone from the
+  jobs view, so the filter_map drops them. Registry persists; the view silently shrinks.
+- **Fix shape (morning):** recover() should rehydrate ALL persisted children from
+  `transfer_batches.children` specs — Done children as Done snapshots, pending/partial
+  as recoverable — so the view obeys the slice-3 law ("settled stay Done, the rest
+  re-enqueue, nothing silently shrinks"). `resume_batch` then counts honestly.
+- Secondary: the leg script's exit sweep showed `SWEEP ledger=[]` — it read a DB other
+  than db-a (sweep mode ran without the leg XDG_DATA_HOME or against engine(false)).
+  Verify the ledger path when re-running.

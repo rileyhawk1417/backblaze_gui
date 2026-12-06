@@ -113,3 +113,30 @@ Suites: app-core lib **148** (+5 versions pins, +4 engine perm-delete tests), br
   verbs, entry from the row popover ("Version history…"), perm-delete dialog shared with
   T016 storage rows. Concept B code stays in the POC file as reference until the slice
   lands, then gets dropped.
+
+### UI FULL SLICE LANDED (2026-12-07→08 night) — CONCEPT A PRODUCTION (83a6d7c/bf38894)
+
+- **Production widget:** `frontend/lib/widgets/version_history.dart` —
+  `VersionHistoryOps{onRestore, onUnhide, onDeleteKeyPermanently}` injected (offline
+  family tests); `showVersionHistoryDialog` = standard AlertDialog shell (620 wide,
+  rows area capped via `listMaxHeight`); `VersionHistoryContent` public + embeddable
+  (`dialogContext: null`); concept-A row expansion (VersionRowCard inline details);
+  honest markers (strikethrough + `hidden` pill); `WalkTruncationBanner`; perm-delete
+  footer + shared `showPermDeleteConfirm` (the SAME two-step the storage-row verb
+  uses); header sums stored bytes via prettyBytes.
+- **State:** listFileVersions (null + 'no connection to list version history against'
+  on no-conn; BridgeError→describeError) / restoreVersion→enqueueRestoreVersion /
+  unhideVersion→unhideFile / deleteKeyPermanently→enqueueDeleteKeyPermanently; all
+  null-guard engine/conn, finally notifyListeners.
+- **Menu/page:** file rows gain Version history… + Permanently delete… (folder rows
+  stay fan-out only); row perm-delete = live walk first (frozen plan = honest
+  count/bytes, slice-3 law).
+- **Tests:** 8 component + 2 storage-page integration (menu→live walk→restore capture;
+  perm-delete walk→two-step) + menu five-verb check; suite 71 green, analyze clean.
+- **Laws banked:** test imports `package:backblaze_gui/…`; fakes `implements
+  VersionHistoryOps` with getter overrides (never extends); FilledButton factory
+  subclasses need `find.bySubtype<FilledButton>()`; dialog flows pin a large
+  `tester.view` (viewport law); step-2 dialog opens from the OUTER context; reuse
+  `prettyTimestampMs()`/`prettyBytes()` from util/format.dart (never duplicate).
+- **POC disposition:** concept-A path superseded by production; POC file kept until
+  the POC-drop commit (user sign-off pending) — concept B code dies with it.
