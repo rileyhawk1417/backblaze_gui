@@ -36,6 +36,17 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
   /// jobs on it fail loud; see app-core docs).
   Future<void> detachConnection({required BigInt engineConnectionId});
 
+  /// Server-side copy (T016): source version KEPT. Ids come from the
+  /// freshness-scoped browse cache; overwrite into an existing name
+  /// accumulates a new version — the confirm layer owns the copy language.
+  Future<BigInt> enqueueCopyFile({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String sourceFileId,
+    required String sourceFileName,
+    required String destFileName,
+  });
+
   /// Enqueue a download. `expected_sha1` comes from the listing (the
   /// `contentSha1` carried on every file summary); `destination: None`
   /// keeps the bytes in the receipt (memory), `Some(path)` persists after
@@ -59,6 +70,36 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
     required String bucketId,
     required String keyPrefix,
     required String destinationDir,
+  });
+
+  /// Server-side folder move (T016): one copy+delete child per cached row
+  /// under the prefix; failures are structural and retry_batch_failed
+  /// requeues only the failed children (T015 law).
+  Future<BigInt> enqueueMoveDirectory({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String keyPrefix,
+    required String newPrefix,
+  });
+
+  /// Server-side move of ONE file (T016): copy + delete the source
+  /// version, sequenced inside one engine job.
+  Future<BigInt> enqueueMoveFile({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String sourceFileId,
+    required String sourceFileName,
+    required String destFileName,
+  });
+
+  /// Server-side rename (T016): copy + KEEP the source version — the old
+  /// name keeps its history (never deletes).
+  Future<BigInt> enqueueRenameFile({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String sourceFileId,
+    required String sourceFileName,
+    required String destFileName,
   });
 
   /// Enqueue a directory upload (files only; symlinks skipped; empty dir
@@ -109,7 +150,13 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
   Stream<TransferEventDto> watchEngineEvents();
 }
 
-enum BatchKindDto { directoryUpload, directoryDownload }
+enum BatchKindDto {
+  directoryUpload,
+  directoryDownload,
+
+  /// Server-side folder move: one copy+delete child per cached row.
+  directoryMove,
+}
 
 /// Aggregated batch truth (derived from the children on every read — never
 /// stored, so it cannot drift). Counts cross as u64 per the numbers law.
@@ -166,7 +213,20 @@ class BatchSnapshotDto {
 
 enum BatchStateDto { queued, running, paused, done, failed }
 
-enum JobKindDto { upload, download }
+enum JobKindDto {
+  upload,
+  download,
+
+  /// Server-side copy: the source version stays; the destination gains a
+  /// new version (version-accumulation law — overwrite into an existing
+  /// name accumulates, never replaces silently).
+  copy,
+
+  /// Copy + delete of the SOURCE version, sequenced inside one job (the
+  /// delete stages only after the copy receipt; recovery restarts at the
+  /// copy — data-loss toward MORE copies, never fewer).
+  move,
+}
 
 @freezed
 sealed class JobOutcomeDto with _$JobOutcomeDto {

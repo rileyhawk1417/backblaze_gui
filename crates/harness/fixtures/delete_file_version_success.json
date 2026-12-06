@@ -1,0 +1,10 @@
+{
+  "call": "b2_delete_file_version",
+  "captured_at_unix_ms": 1796512347043,
+  "method": "harness live run (native reqwest)",
+  "note": "receipt for removing ONE version (4-field family: fileId + fileName only); move = copy(source) + delete(source version) means an interrupted move leaves the copy intact — data-loss direction is always toward MORE copies, never fewer",
+  "response": {
+    "fileId": "(redacted)",
+    "fileName": "t016-source-1796512347043.txt"
+  }
+}

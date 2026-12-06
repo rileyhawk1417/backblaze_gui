@@ -497,6 +497,172 @@ impl TransferEngine {
         ))
     }
 
+    /// Server-side single-file copy (T016). The copy does not move bytes
+    /// through the app — `spec.bytes_total()` rides the cache-listed length
+    /// for display only. Ids come from the freshness-scoped cache walk
+    /// (T014); the engine retries on token rot, not staleness.
+    pub fn enqueue_copy_file(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        source_file_id: String,
+        source_file_name: String,
+        dest_file_name: String,
+    ) -> Result<JobId, EngineFacadeError> {
+        self.enqueue_copy_move_inner(
+            connection_id,
+            bucket_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+            false,
+        )
+    }
+
+    /// Server-side rename = copy + keep the source version (version
+    /// accumulation law D5: the old name keeps its history; nothing is
+    /// deleted). Overwrite into an existing destination name accumulates a
+    /// new version too — the confirm layer owns the "what you asked" copy.
+    pub fn enqueue_rename_file(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        source_file_id: String,
+        source_file_name: String,
+        dest_file_name: String,
+    ) -> Result<JobId, EngineFacadeError> {
+        self.enqueue_copy_move_inner(
+            connection_id,
+            bucket_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+            false,
+        )
+    }
+
+    /// Server-side move of ONE file to another key prefix = copy + delete
+    /// the source version, sequenced inside one `CopyMove` job (the delete
+    /// leg stages only after the copy receipt is absorbed; recovery always
+    /// restarts at the copy — data-loss toward MORE copies, never fewer).
+    pub fn enqueue_move_file(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        source_file_id: String,
+        source_file_name: String,
+        dest_file_name: String,
+    ) -> Result<JobId, EngineFacadeError> {
+        self.enqueue_copy_move_inner(
+            connection_id,
+            bucket_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+            true,
+        )
+    }
+
+    fn cached_row_for(bucket_id: &str, key: &str) -> Result<ObjectCacheRow, EngineFacadeError> {
+        shared_db()
+            .with(|db| db.list_objects_under_prefix(bucket_id, key))
+            .map_err(|e| EngineFacadeError::Io {
+                what: format!("cache read for copy/move: {e}"),
+            })?
+            .into_iter()
+            .find(|row| row.original_key == key)
+            .ok_or_else(|| EngineFacadeError::Plan {
+                what: format!(
+                    "{bucket_id}:{key} — not in the browse cache (browse the folder first)"
+                ),
+            })
+    }
+
+    fn enqueue_copy_move_inner(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        source_file_id: String,
+        source_file_name: String,
+        dest_file_name: String,
+        delete_source: bool,
+    ) -> Result<JobId, EngineFacadeError> {
+        if self.connections.session(connection_id).is_none() {
+            return Err(EngineFacadeError::UnknownConnection { connection_id });
+        }
+        // Cache-listed truth for verification + display (secret = digest law):
+        let listed = Self::cached_row_for(&bucket_id, &source_file_name)?;
+        let spec = JobSpec::CopyMove {
+            connection_id,
+            bucket_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+            delete_source,
+            expected_sha1: Some(listed.content_sha1.clone()),
+            expected_bytes: Some(listed.content_length),
+        };
+        Ok(self.inner.enqueue(spec))
+    }
+
+    /// Server-side folder move (T016): one CopyMove (copy+delete) child per
+    /// cached row under `key_prefix`, each renamed under the new prefix —
+    /// the same mirror_path discipline as directory downloads, but every
+    /// rename is server-side. Ids come from the freshness-scoped walk
+    /// (T014); a partially failed move is structural (T015 law): the batch
+    /// reports honestly and `retry_batch_failed` requeues only the failed
+    /// children.
+    pub fn enqueue_move_directory(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        key_prefix: &str,
+        new_prefix: &str,
+    ) -> Result<BatchId, EngineFacadeError> {
+        if self.connections.session(connection_id).is_none() {
+            return Err(EngineFacadeError::UnknownConnection { connection_id });
+        }
+        let rows: Vec<ObjectCacheRow> = shared_db()
+            .with(|db| db.list_objects_under_prefix(&bucket_id, key_prefix))
+            .map_err(|e| EngineFacadeError::Io {
+                what: format!("cache read for folder move: {e}"),
+            })?;
+        if rows.is_empty() {
+            return Err(EngineFacadeError::Plan {
+                what: format!(
+                    "{}:{} — nothing cached to move (browse the folder first)",
+                    bucket_id, key_prefix
+                ),
+            });
+        }
+        let children = rows
+            .iter()
+            .map(|row| {
+                let rel = row
+                    .original_key
+                    .strip_prefix(key_prefix)
+                    .unwrap_or(&row.original_key);
+                self.inner.enqueue(JobSpec::CopyMove {
+                    connection_id,
+                    bucket_id: bucket_id.clone(),
+                    source_file_id: row.file_id.clone(),
+                    source_file_name: row.original_key.clone(),
+                    dest_file_name: format!("{new_prefix}{rel}"),
+                    delete_source: true,
+                    expected_sha1: Some(row.content_sha1.clone()),
+                    expected_bytes: Some(row.content_length),
+                })
+            })
+            .collect();
+        Ok(self.register_batch(
+            BatchKind::DirectoryMove,
+            format!("{}: {} → {}", bucket_id, key_prefix, new_prefix),
+            children,
+            new_prefix.to_owned(),
+            key_prefix.to_owned(),
+        ))
+    }
+
     fn register_batch(
         &self,
         kind: BatchKind,

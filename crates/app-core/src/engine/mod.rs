@@ -36,7 +36,7 @@ pub use checkpoint::{
     CHECKPOINT_PAYLOAD_VERSION, CheckpointPayload, CheckpointSink, DbCheckpoints, LoadedLedger,
     MemoryCheckpoints, NoopCheckpoints,
 };
-pub use core::EngineHandle;
+pub use core::{CopyMoveProgress, EngineHandle};
 pub use events::{EventBus, TransferEvent};
 pub use executor::{
     OpFuture, OpReceipt, ProgressReporter, TransferOp, TransferOpExecutor, UnfinishedFile,

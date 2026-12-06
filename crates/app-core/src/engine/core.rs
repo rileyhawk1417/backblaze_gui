@@ -98,6 +98,11 @@ pub(super) struct JobRecord {
     /// plan order), and the finish flag. Absorbed BEFORE the post-Ok
     /// checkpoint so pause/resume keeps completed parts (T011 hook).
     pub(super) large: Option<LargeJobProgress>,
+    /// Server-side copy/move stage (`CopyMove` only): whether the copy
+    /// receipt was absorbed — the delete leg only stages after it. Recovery
+    /// always restarts at the copy (re-copying accumulates one extra
+    /// version — the benign direction per the D5 law).
+    pub(super) copy_move: Option<CopyMoveProgress>,
     /// A task owns this job's lifecycle — either the run_job task (pump
     /// claim) or a settle-cancelled cleanup task (cancelling a paused job).
     /// Cancelled jobs with `owned == false` (paused-then-cancelled) are
@@ -118,6 +123,18 @@ pub struct LargeJobProgress {
     pub completed: Vec<(u32, String)>,
     /// Set once the finish receipt is absorbed — the job is done wire-side.
     pub finished: bool,
+}
+
+/// Server-side copy/move stage for one `CopyMove` job.
+#[derive(Debug, Clone, Default)]
+pub struct CopyMoveProgress {
+    /// Set once the copy receipt is absorbed — the delete leg (moves) only
+    /// stages after this.
+    pub copied: bool,
+    /// Set once the delete receipt is absorbed — with `copied` this is what
+    /// lets the op stream report exhausted (`Ok(None)`). Without it a move
+    /// would re-stage the delete forever.
+    pub deleted: bool,
 }
 
 impl<E: TransferOpExecutor + 'static> EngineHandle<E> {
@@ -247,6 +264,8 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
                 JobRecord {
                     large: matches!(spec, JobSpec::UploadLarge { .. })
                         .then(LargeJobProgress::default),
+                    copy_move: matches!(spec, JobSpec::CopyMove { .. })
+                        .then(CopyMoveProgress::default),
                     spec,
                     state: JobState::Queued,
                     outcome: None,
@@ -670,14 +689,25 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
         }
 
         let large_now = large_progress_of(&inner, job_id);
+        let copy_now = copy_stage_of(&inner, job_id);
         // A `None` load means the job's op stream is exhausted — every op
         // ran and was absorbed (multipart: the finish receipt is in). For
         // one-shot specs this is unreachable (they always stage exactly one
         // op; completion settles below instead).
-        let (op, prepared_sha1) = match load_op(&spec, large_now.as_ref()).await {
+        let (op, prepared_sha1) = match load_op(&spec, large_now.as_ref(), copy_now.as_ref()).await
+        {
             Ok(Some(next)) => next,
             Ok(None) => {
-                record_progress(&inner, job_id, spec.bytes_total());
+                // Exhausted stream — resync display bytes to the plan total.
+                // CopyMove receipts may carry the server-side length even
+                // when the spec had no `expected_bytes` (cache missed the
+                // digest row) — take the max so an absorbed receipt is
+                // never clobbered back to 0.
+                let absorbed = copy_stage_of(&inner, job_id).map_or(0, |_| {
+                    let jobs = inner.jobs.lock().expect("engine: jobs lock");
+                    jobs.get(&job_id).map(|r| r.bytes_done).unwrap_or(0)
+                });
+                record_progress(&inner, job_id, spec.bytes_total().max(absorbed));
                 settle_completed(&inner, job_id);
                 return;
             }
@@ -773,9 +803,14 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                     Gate::Proceed => {}
                 }
                 // 5) One-shot specs (small upload, download) are complete
-                //    right here; multipart jobs loop until `load_op` says
-                //    the stream is exhausted (every part + finish absorbed).
-                if !matches!(spec, JobSpec::UploadLarge { .. }) {
+                //    right here; multipart AND CopyMove jobs loop until
+                //    `load_op` says the stream is exhausted (multipart:
+                //    every part + finish absorbed; CopyMove: the copy leg,
+                //    then — for moves only — the delete leg staged after
+                //    the copy receipt; a pure copy exhausts immediately).
+                //    Settling a move at the copy would silently turn it
+                //    into a copy — never deletes the source.
+                if !matches!(spec, JobSpec::UploadLarge { .. } | JobSpec::CopyMove { .. }) {
                     settle_completed(&inner, job_id);
                     return;
                 }
@@ -831,7 +866,11 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
 async fn load_op(
     spec: &JobSpec,
     large: Option<&LargeJobProgress>,
+    copy: Option<&CopyMoveProgress>,
 ) -> Result<Option<(TransferOp, Option<String>)>, ConnectionError> {
+    // CopyMove stages its OWN copy progress through the loader — the
+    // `copy_move` record flag is set at absorb time; the loader needs the
+    // stage, so multipart-style progress is threaded for it too.
     match spec {
         JobSpec::Upload {
             connection_id,
@@ -853,6 +892,43 @@ async fn load_op(
                 },
                 Some(prepared_sha1),
             )))
+        }
+        JobSpec::CopyMove {
+            connection_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+            delete_source,
+            ..
+        } => {
+            // Stage 1 — the destination copy does not exist yet. Stage 2 —
+            // a move deletes the source version ONLY after the copy receipt
+            // was absorbed (the copy, not cache hope, gates the delete).
+            let (copied, deleted) = copy.map_or((false, false), |p| (p.copied, p.deleted));
+            match (copied, deleted, *delete_source) {
+                (false, _, _) => Ok(Some((
+                    TransferOp::CopyFile {
+                        connection_id: *connection_id,
+                        source_file_id: source_file_id.clone(),
+                        dest_file_name: dest_file_name.clone(),
+                    },
+                    None,
+                ))),
+                (true, false, true) => Ok(Some((
+                    TransferOp::DeleteFile {
+                        connection_id: *connection_id,
+                        file_id: source_file_id.clone(),
+                        file_name: source_file_name.clone(),
+                    },
+                    None,
+                ))),
+                // Copy absorbed + nothing left to stage (pure copy), or the
+                // delete absorbed too (move complete) — stream exhausted.
+                (true, _, false) | (true, true, _) => Ok(None),
+                // (false, true, _) — delete staged without a copy — cannot
+                // occur: the absorb guard rejects a Deleted receipt for a
+                // job whose copy never absorbed, loud.
+            }
         }
         JobSpec::UploadLarge {
             connection_id,
@@ -1015,6 +1091,16 @@ fn large_progress_of<E: TransferOpExecutor>(
     jobs.get(&job_id)?.large.as_ref().cloned()
 }
 
+/// Copy/move stage snapshot (CopyMove only) — the loader's gate between the
+/// copy and delete legs.
+fn copy_stage_of<E: TransferOpExecutor>(
+    inner: &Arc<EngineInner<E>>,
+    job_id: JobId,
+) -> Option<CopyMoveProgress> {
+    let jobs = inner.jobs.lock().expect("engine: jobs lock");
+    jobs.get(&job_id)?.copy_move.as_ref().cloned()
+}
+
 /// Absorb a verified receipt into job state. Returns Err on structural
 /// mismatches (receipt for the wrong op shape, unknown file id) — those are
 /// executor-contract bugs and fail loud, never retry.
@@ -1032,6 +1118,43 @@ fn absorb_receipt<E: TransferOpExecutor>(
 ) -> Result<(), String> {
     let bytes_new = match receipt {
         OpReceipt::Uploaded { .. } | OpReceipt::Downloaded { .. } => receipt.bytes_done(),
+        OpReceipt::Copied { bytes, .. } => {
+            // Stage flag only — bytes flow through the small-op absolute law
+            // (record_progress SETS, so a re-copy retry cannot double-count).
+            let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+            let record = jobs
+                .get_mut(&job_id)
+                .ok_or_else(|| "job record vanished".to_string())?;
+            let stage = record
+                .copy_move
+                .as_mut()
+                .ok_or_else(|| "copy receipt for a non-copy/move job".to_string())?;
+            if stage.copied {
+                return Err("executor copied the same job twice (contract bug)".to_string());
+            }
+            stage.copied = true;
+            *bytes
+        }
+        OpReceipt::Deleted {} => {
+            // The delete leg has no content; mark the stage so the stream
+            // can exhaust, and guard the stage order (loud on wrong shapes).
+            let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+            let record = jobs
+                .get_mut(&job_id)
+                .ok_or_else(|| "job record vanished".to_string())?;
+            let stage = record
+                .copy_move
+                .as_mut()
+                .ok_or_else(|| "delete receipt for a non-copy/move job".to_string())?;
+            if !stage.copied {
+                return Err("delete receipt before the copy was absorbed (contract bug)".to_string());
+            }
+            if stage.deleted {
+                return Err("executor deleted the same job twice (contract bug)".to_string());
+            }
+            stage.deleted = true;
+            0
+        }
         OpReceipt::LargeFileStarted { file_id } => {
             let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
             let record = jobs
@@ -1536,9 +1659,46 @@ fn verify_integrity(
             }
             Ok(())
         }
+        (
+            JobSpec::CopyMove {
+                expected_sha1,
+                expected_bytes,
+                dest_file_name,
+                ..
+            },
+            OpReceipt::Copied {
+                sha1: receipt_sha1,
+                bytes,
+                ..
+            },
+        ) => {
+            // Size gate: the server-echoed copy length must equal the
+            // cache-listed source length. Digest gate: copy receipts carry
+            // a REAL sha1 for uploaded sources but `none` for
+            // parts-assembled ones (None here) — verify when comparable,
+            // never invent (the "none" law).
+            if let (Some(expected), Some(receipt)) =
+                (expected_sha1.as_deref(), receipt_sha1.as_deref())
+                && receipt != expected
+            {
+                return Err(format!(
+                    "integrity: copy {dest_file_name} receipt sha1 {receipt} != expected {expected}"
+                ));
+            }
+            if let Some(expected) = expected_bytes
+                && *bytes != *expected
+            {
+                return Err(format!(
+                    "integrity: copy {dest_file_name} receipt length {bytes} != expected {expected}"
+                ));
+            }
+            Ok(())
+        }
+        (JobSpec::CopyMove { .. }, OpReceipt::Deleted {}) => Ok(()),
         (JobSpec::Upload { .. }, OpReceipt::Cancelled { .. })
         | (JobSpec::Download { .. }, OpReceipt::Cancelled { .. })
-        | (JobSpec::UploadLarge { .. }, OpReceipt::Cancelled { .. }) => Err(format!(
+        | (JobSpec::UploadLarge { .. }, OpReceipt::Cancelled { .. })
+        | (JobSpec::CopyMove { .. }, OpReceipt::Cancelled { .. }) => Err(format!(
             "integrity: transport returned {receipt:?} for a {:?} job — wire-contract violation",
             spec.kind()
         )),

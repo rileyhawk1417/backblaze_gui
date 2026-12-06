@@ -29,7 +29,7 @@ use super::history::TransferSummary;
 use super::checkpoint::{
     CHECKPOINT_PAYLOAD_VERSION, CheckpointPayload, CheckpointSink, LoadedLedger, PersistedSpec,
 };
-use super::core::{EngineHandle, EngineInner, JobRecord, LargeJobProgress};
+use super::core::{CopyMoveProgress, EngineHandle, EngineInner, JobRecord, LargeJobProgress};
 use super::events::TransferEvent;
 use super::executor::{OpReceipt, ProgressReporter, TransferOp};
 use super::job::{ConnectionId, JobSpec, JobState, PartSlice};
@@ -212,6 +212,10 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
     // Display bytes: completed parts' plan bytes (multipart), else 0 — the
     // claim's byte reset covers the fresh-run path.
     let bytes_done = multipart_bytes_done(&spec, large.as_ref());
+    // Recovered copy/move jobs restart at the copy leg — the re-copy
+    // accumulates one extra version (the benign direction per the D5
+    // accumulation law); source delete is re-derived.
+    let copy_move = matches!(spec, JobSpec::CopyMove { .. }).then(CopyMoveProgress::default);
     {
         let mut jobs = handle.inner.jobs.lock().expect("engine: jobs lock");
         jobs.insert(
@@ -223,6 +227,7 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
                 bytes_done,
                 attempts: 0,
                 large,
+                copy_move,
                 owned: false,
             },
         );
@@ -361,6 +366,7 @@ fn ledger_matches_shell(kind: &str, payload: &CheckpointPayload) -> bool {
         PersistedSpec::Upload { .. } => "upload",
         PersistedSpec::UploadLarge { .. } => "upload_large",
         PersistedSpec::Download { .. } => "download",
+        PersistedSpec::CopyMove { .. } => "copy_move",
     };
     if kind != shell_kind {
         return false;
@@ -368,7 +374,7 @@ fn ledger_matches_shell(kind: &str, payload: &CheckpointPayload) -> bool {
     // Multipart shell always carries progress; one-shot never does.
     matches!(
         (payload.large.is_some(), shell_kind),
-        (true, "upload_large") | (false, "upload") | (false, "download")
+        (true, "upload_large") | (false, "upload") | (false, "download") | (false, "copy_move")
     )
 }
 
@@ -387,7 +393,12 @@ fn multipart_bytes_total(payload: &CheckpointPayload) -> u64 {
         (PersistedSpec::UploadLarge { plan, .. }, Some(_)) => {
             into_parts(plan).iter().map(|p| p.len).sum()
         }
-        (PersistedSpec::Upload { .. } | PersistedSpec::Download { .. }, _) => 0,
+        (
+            PersistedSpec::Upload { .. }
+            | PersistedSpec::Download { .. }
+            | PersistedSpec::CopyMove { .. },
+            _,
+        ) => 0,
         (PersistedSpec::UploadLarge { .. }, None) => 0,
     }
 }

@@ -91,6 +91,9 @@ struct FakeShared {
     /// with — keyed (connection_id, bucket_id); an unseeded call lists
     /// nothing (empty page).
     unfinished_listings: Mutex<HashMap<(u64, String), Vec<UnfinishedFile>>>,
+    /// Source versions the fake deleted via DeleteFile, in arrival order —
+    /// CopyMove sequencing tests assert the delete rides AFTER the copy.
+    copied_source_ids: Mutex<Vec<(String, String)>>,
 }
 
 impl Fake {
@@ -110,6 +113,7 @@ impl Fake {
                 next_id: AtomicU64::new(1),
                 reports: Mutex::new(Vec::new()),
                 unfinished_listings: Mutex::new(HashMap::new()),
+                copied_source_ids: Mutex::new(Vec::new()),
             }),
         }
     }
@@ -131,6 +135,15 @@ impl Fake {
             .iter()
             .map(|(c, _)| *c)
             .collect()
+    }
+
+    /// Source versions the fake deleted (CopyMove delete-leg probes).
+    fn copied_source_ids(&self) -> Vec<(String, String)> {
+        self.shared
+            .copied_source_ids
+            .lock()
+            .expect("fake: copied ids")
+            .clone()
     }
 
     /// Op tags in arrival order — the op-stream trace (start/part/finish/
@@ -308,6 +321,19 @@ impl TransferOpExecutor for Fake {
                     connection_id,
                     bucket_id,
                 } => (*connection_id, format!("list-unfinished:{bucket_id}")),
+                TransferOp::CopyFile {
+                    connection_id,
+                    source_file_id,
+                    dest_file_name,
+                } => (
+                    *connection_id,
+                    format!("copy:{source_file_id}→{dest_file_name}"),
+                ),
+                TransferOp::DeleteFile {
+                    connection_id,
+                    file_id,
+                    file_name,
+                } => (*connection_id, format!("delete:{file_id}:{file_name}")),
             };
             shared
                 .started
@@ -389,6 +415,27 @@ impl TransferOpExecutor for Fake {
                     })
                 }
                 TransferOp::CancelUpload { .. } => Ok(OpReceipt::Cancelled { acknowledged: true }),
+                TransferOp::CopyFile { source_file_id, .. } => {
+                    // Real-copy law: the receipt echoes the DESTINATION name,
+                    // carries a real sha1 (uploads) and the server-side
+                    // length — the fake hands a deterministic body.
+                    let body = format!("{source_file_id}:copied");
+                    Ok(OpReceipt::Copied {
+                        file_id: format!("4_fc_{}", shared.next_id.fetch_add(1, Ordering::SeqCst)),
+                        sha1: Some(sha1_hex(body.as_bytes())),
+                        bytes: body.len() as u64,
+                    })
+                }
+                TransferOp::DeleteFile {
+                    file_id, file_name, ..
+                } => {
+                    shared
+                        .copied_source_ids
+                        .lock()
+                        .expect("fake: copied ids")
+                        .push((file_id.clone(), file_name.clone()));
+                    Ok(OpReceipt::Deleted {})
+                }
                 TransferOp::ListUnfinishedFiles {
                     connection_id,
                     bucket_id,
@@ -477,6 +524,196 @@ fn count_retry_scheduled(events: &[Arc<TransferEvent>]) -> Vec<(u32, u64)> {
 }
 
 // -------------------------------------------------------------- the tests
+
+fn copy_move_spec(connection: u64, name: &str, delete_source: bool) -> JobSpec {
+    JobSpec::CopyMove {
+        connection_id: connection,
+        bucket_id: "bucket-test".into(),
+        source_file_id: format!("4_{name}"),
+        source_file_name: format!("{name}.txt"),
+        dest_file_name: format!("{name}-dest.txt"),
+        delete_source,
+        expected_sha1: None,
+        expected_bytes: None,
+    }
+}
+
+/// Ordering of started ops for one job (arrival order — the fake pushes
+/// tags in wire order; parallel jobs could interleave, so filter).
+fn started_tags_containing(fake: &Fake, needle: &str) -> Vec<String> {
+    fake.started_tags()
+        .into_iter()
+        .filter(|tag| tag.contains(needle))
+        .collect()
+}
+
+#[tokio::test]
+async fn move_runs_copy_then_delete_and_copies_first() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(1, 1), no_retry(), 256);
+    let id = engine.enqueue(copy_move_spec(1, "mover", true));
+
+    // Drive the turnstile through BOTH legs: copy passes first, then the
+    // delete stages only after the copy receipt is absorbed.
+    assert!(
+        fake.wait_started(1, Duration::from_secs(3)).await,
+        "copy staged"
+    );
+    fake.release(1);
+    assert!(
+        fake.wait_started(2, Duration::from_secs(3)).await,
+        "delete staged"
+    );
+    fake.release(1);
+
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+
+    // The delete leg must ride AFTER the copy (stage-order law: the delete
+    // stages only once the copy receipt was absorbed).
+    let tags = started_tags_containing(&fake, "mover");
+    assert_eq!(tags.len(), 2, "copy+delete both ran: {tags:?}");
+    assert!(
+        tags[0].starts_with("copy:") && tags[0].contains("mover-dest.txt"),
+        "{tags:?}"
+    );
+    assert!(
+        tags[1].starts_with("delete:") && tags[1].contains("mover.txt"),
+        "{tags:?}"
+    );
+}
+
+#[tokio::test]
+async fn copy_never_deletes_and_settles_after_one_op() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(1, 1), no_retry(), 256);
+    let id = engine.enqueue(copy_move_spec(1, "plaincopy", false));
+    assert!(
+        fake.wait_started(1, Duration::from_secs(3)).await,
+        "copy staged"
+    );
+    fake.release(1);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    let tags = started_tags_containing(&fake, "plaincopy");
+    assert_eq!(tags.len(), 1, "copy only (no delete leg): {tags:?}");
+    assert!(tags[0].starts_with("copy:"));
+    assert!(fake.copied_source_ids().is_empty());
+}
+
+#[tokio::test]
+async fn move_copy_failure_never_deletes_the_source() {
+    // The copy (op 1) fails; the delete leg must never stage — the source
+    // version is untouched (data-loss toward MORE copies, never fewer).
+    let fake = Fake::new(vec![b2(500, "internal_error", None)]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(1, 1), no_retry(), 256);
+    let id = engine.enqueue(copy_move_spec(1, "failedmove", true));
+    assert!(
+        fake.wait_started(1, Duration::from_secs(3)).await,
+        "copy staged"
+    );
+    fake.release(1); // the copy op hits its planned 500
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Failed);
+    assert!(
+        matches!(snap.outcome, Some(crate::engine::JobOutcome::Failed(_))),
+        "{snap:?}"
+    );
+    let tags = started_tags_containing(&fake, "failedmove");
+    assert_eq!(
+        tags.len(),
+        1,
+        "copy attempted, delete never staged: {tags:?}"
+    );
+    assert!(tags[0].starts_with("copy:"));
+    assert!(fake.copied_source_ids().is_empty());
+}
+
+#[tokio::test]
+async fn move_delete_leg_runs_only_after_copy_receipt_absorbed() {
+    // Gate the copy behind the turnstile and pin the stage order: while the
+    // copy is parked, ONLY the copy has started — the delete leg does not
+    // stage until the copy receipt is absorbed. Release the copy, watch the
+    // delete arrive, release it too.
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(1, 1), no_retry(), 256);
+    let id = engine.enqueue(copy_move_spec(1, "gated", true));
+
+    assert!(
+        fake.wait_started(1, Duration::from_secs(3)).await,
+        "copy staged"
+    );
+    assert_eq!(
+        started_tags_containing(&fake, "gated").len(),
+        1,
+        "delete must NOT stage before the copy receipt is absorbed"
+    );
+    fake.release(1);
+    assert!(
+        fake.wait_started(2, Duration::from_secs(3)).await,
+        "delete staged"
+    );
+    let tags = started_tags_containing(&fake, "gated");
+    assert_eq!(tags.len(), 2);
+    assert!(
+        tags[0].starts_with("copy:") && tags[1].starts_with("delete:"),
+        "{tags:?}"
+    );
+    fake.release(1);
+
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(fake.copied_source_ids().len(), 1);
+}
+
+#[tokio::test]
+async fn move_progress_counts_destination_bytes_only() {
+    // bytes_total rides the cache-listed source length (expected_bytes); a
+    // copy receipt sets bytes_done absolutely to the server length (small-op
+    // absolute law) — never double-counted on retry.
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(1, 1), no_retry(), 256);
+    let (_initial, mut rx) = engine.subscribe();
+    let spec = JobSpec::CopyMove {
+        connection_id: 1,
+        bucket_id: "bucket-test".into(),
+        source_file_id: "4_sized".into(),
+        source_file_name: "sized.txt".into(),
+        dest_file_name: "sized-dest.txt".into(),
+        delete_source: true,
+        expected_sha1: None,
+        // Server-side op: the fake's receipt length is the whole truth the
+        // engine can know — the size gate is exercised in the integrity
+        // tests, not here.
+        expected_bytes: None,
+    };
+    let id = engine.enqueue(spec);
+    assert!(
+        fake.wait_started(1, Duration::from_secs(3)).await,
+        "copy staged"
+    );
+    fake.release(1);
+    assert!(
+        fake.wait_started(2, Duration::from_secs(3)).await,
+        "delete staged"
+    );
+    fake.release(1);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    let fake_body_len = "4_sized:copied".len() as u64; // the fake's deterministic copy receipt
+    let progress: Vec<u64> = drain(&mut rx)
+        .into_iter()
+        .filter_map(|e| match &*e {
+            TransferEvent::Progress { bytes_done, .. } => Some(*bytes_done),
+            _ => None,
+        })
+        .collect();
+    // Absolute small-op law: bytes_done mirrors the receipt exactly — a
+    // re-copy retry SETS again instead of accumulating.
+    assert_eq!(snap.bytes_done, fake_body_len);
+    assert_eq!(progress.last(), Some(&fake_body_len));
+}
 
 #[tokio::test]
 async fn budget_two_connections_progress_without_starvation() {

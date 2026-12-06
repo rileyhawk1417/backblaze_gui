@@ -1,0 +1,14 @@
+{
+  "call": "b2_copy_file",
+  "captured_at_unix_ms": 1796512347043,
+  "method": "harness live run (native reqwest)",
+  "note": "copy with a nonexistent source fileId: 400 error shape for the move/rename failure card (source versions are DELETED during a move — a race re-derives this error per child) POST-CAPTURE SCRUB (2026-12-06): the bucket id embedded in the echoed file id was replaced with \"(redacted)\" — redaction law applied by hand because the leak rides inside a message string, not a key.",
+  "response": {
+    "httpStatus": 400,
+    "response": {
+      "code": "bad_request",
+      "message": "Bad file ID: 4_z(redacted)_f1013b71a32b82642_d20261205_m231230_c003_v0312049_t0043_u0179651235099x",
+      "status": 400
+    }
+  }
+}

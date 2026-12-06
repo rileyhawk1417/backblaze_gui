@@ -230,6 +230,41 @@ impl TransferOpExecutor for TransportExecutor {
                         .map_err(ConnectionError::from)?;
                     Ok(OpReceipt::Cancelled { acknowledged: true })
                 }
+                TransferOp::CopyFile {
+                    connection_id,
+                    source_file_id,
+                    dest_file_name,
+                } => {
+                    let session = executor.session(connection_id)?;
+                    let info = session
+                        .copy_file(&source_file_id, &dest_file_name)
+                        .await
+                        .map_err(ConnectionError::from)?;
+                    // "none" receipts (parts-assembled sources) decode as
+                    // None — the engine verifies when comparable ("none" law).
+                    let sha1 = (info.content_sha1 != "none").then(|| info.content_sha1.clone());
+                    Ok(OpReceipt::Copied {
+                        file_id: info.file_id,
+                        sha1,
+                        bytes: info.content_length,
+                    })
+                }
+                TransferOp::DeleteFile {
+                    connection_id,
+                    file_id,
+                    file_name,
+                } => {
+                    // The receipt ({fileId, fileName}) echoes what went —
+                    // nothing to verify; a missing source version is the
+                    // server's own 400→error path, surfaced by the engine.
+                    let session = executor.session(connection_id)?;
+                    let del = session
+                        .delete_file_version(&file_id, &file_name)
+                        .await
+                        .map_err(ConnectionError::from)?;
+                    debug_assert_eq!(del.file_id, file_id);
+                    Ok(OpReceipt::Deleted {})
+                }
                 TransferOp::ListUnfinishedFiles {
                     connection_id,
                     bucket_id,

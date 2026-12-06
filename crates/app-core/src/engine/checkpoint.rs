@@ -243,6 +243,16 @@ pub enum PersistedSpec {
         /// `None` = memory-only receipt — not resumable (the bytes are gone).
         destination: Option<String>,
     },
+    CopyMove {
+        connection_id: u64,
+        bucket_id: String,
+        source_file_id: String,
+        source_file_name: String,
+        dest_file_name: String,
+        delete_source: bool,
+        expected_sha1: Option<String>,
+        expected_bytes: Option<u64>,
+    },
 }
 
 /// The shell as it is stored in `transfer_checkpoints.payload_json`.
@@ -310,6 +320,25 @@ impl From<&JobSpec> for PersistedSpec {
                 source: persisted_source_of(source),
                 plan: plan.iter().map(PersistedPart::from).collect(),
                 expected_sha1: expected_sha1.clone(),
+            },
+            JobSpec::CopyMove {
+                connection_id,
+                bucket_id,
+                source_file_id,
+                source_file_name,
+                dest_file_name,
+                delete_source,
+                expected_sha1,
+                expected_bytes,
+            } => Self::CopyMove {
+                connection_id: *connection_id,
+                bucket_id: bucket_id.clone(),
+                source_file_id: source_file_id.clone(),
+                source_file_name: source_file_name.clone(),
+                dest_file_name: dest_file_name.clone(),
+                delete_source: *delete_source,
+                expected_sha1: expected_sha1.clone(),
+                expected_bytes: *expected_bytes,
             },
             JobSpec::Download {
                 connection_id,
@@ -388,6 +417,25 @@ pub fn spec_from_persisted(persisted: &PersistedSpec) -> Result<JobSpec, String>
                 expected_sha1: expected_sha1.clone(),
             })
         }
+        PersistedSpec::CopyMove {
+            connection_id,
+            bucket_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+            delete_source,
+            expected_sha1,
+            expected_bytes,
+        } => Ok(JobSpec::CopyMove {
+            connection_id: *connection_id,
+            bucket_id: bucket_id.clone(),
+            source_file_id: source_file_id.clone(),
+            source_file_name: source_file_name.clone(),
+            dest_file_name: dest_file_name.clone(),
+            delete_source: *delete_source,
+            expected_sha1: expected_sha1.clone(),
+            expected_bytes: *expected_bytes,
+        }),
         PersistedSpec::Download {
             connection_id,
             bucket_id,
@@ -421,6 +469,7 @@ pub fn ledger_row_of(job_id: JobId, spec: &JobSpec, large: Option<&LargeJobProgr
         JobSpec::Upload { .. } => "upload",
         JobSpec::UploadLarge { .. } => "upload_large",
         JobSpec::Download { .. } => "download",
+        JobSpec::CopyMove { .. } => "copy_move",
     };
     let local_path = match spec {
         JobSpec::Upload { source, .. } | JobSpec::UploadLarge { source, .. } => match source {
@@ -431,12 +480,17 @@ pub fn ledger_row_of(job_id: JobId, spec: &JobSpec, large: Option<&LargeJobProgr
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
             .unwrap_or_default(),
+        // Copy/move is server-side — no local path exists to mirror.
+        JobSpec::CopyMove { dest_file_name, .. } => dest_file_name.clone(),
     };
     let expected_sha1 = match spec {
         JobSpec::Upload { expected_sha1, .. } | JobSpec::UploadLarge { expected_sha1, .. } => {
             expected_sha1.clone().unwrap_or_else(|| "none".to_owned())
         }
         JobSpec::Download { expected_sha1, .. } => expected_sha1.clone(),
+        JobSpec::CopyMove { expected_sha1, .. } => {
+            expected_sha1.clone().unwrap_or_else(|| "none".to_owned())
+        }
     };
     let (parts_sent, parts_total) = match large {
         Some(progress) => (progress.completed.len() as u64, {
@@ -465,7 +519,8 @@ fn spec_bucket_id(spec: &JobSpec) -> &str {
     match spec {
         JobSpec::Upload { bucket_id, .. }
         | JobSpec::UploadLarge { bucket_id, .. }
-        | JobSpec::Download { bucket_id, .. } => bucket_id,
+        | JobSpec::Download { bucket_id, .. }
+        | JobSpec::CopyMove { bucket_id, .. } => bucket_id,
     }
 }
 

@@ -18,6 +18,10 @@ pub type ConnectionId = u64;
 pub enum JobKind {
     Upload,
     Download,
+    /// Server-side `b2_copy_file` (rename/copy primitive).
+    Copy,
+    /// Copy + source-version delete (the move verb).
+    Move,
 }
 
 /// Where an upload's bytes come from. Disk IO is the ENGINE's job (law:
@@ -92,6 +96,31 @@ pub enum JobSpec {
         /// caller-side baseline that closes that hole.
         expected_sha1: Option<String>,
     },
+    /// Server-side copy (`b2_copy_file`) and, for moves, a follow-up
+    /// source-version delete — the rename/move primitive pair (T016, live
+    /// verdict 2026-12-06: overwrite = version accumulation, never a
+    /// replacement; copies list under `upload` in versions rows). All
+    /// identity fields are verbatim wire values; no payload flows.
+    CopyMove {
+        connection_id: ConnectionId,
+        bucket_id: String,
+        /// The source VERSION to copy (its file id) — not a name.
+        source_file_id: String,
+        /// The source key, kept for history rows and the delete leg.
+        source_file_name: String,
+        /// Destination key (the rename/move target), verbatim.
+        dest_file_name: String,
+        /// `true` = move (delete the source version after the copy); `false`
+        /// = pure copy. A delete failure after a successful copy keeps the
+        /// copy — data-loss direction is toward MORE copies (D5 law).
+        delete_source: bool,
+        /// Cache-listed digest of the source version for integrity (copy
+        /// receipts report a REAL sha1 for uploaded sources but `none` for
+        /// parts-assembled ones — verified when comparable).
+        expected_sha1: Option<String>,
+        /// Cache-listed content length of the source version.
+        expected_bytes: Option<u64>,
+    },
     Download {
         connection_id: ConnectionId,
         /// Metadata for the history row (the history table records the
@@ -112,6 +141,13 @@ impl JobSpec {
         match self {
             JobSpec::Upload { .. } | JobSpec::UploadLarge { .. } => JobKind::Upload,
             JobSpec::Download { .. } => JobKind::Download,
+            JobSpec::CopyMove { delete_source, .. } => {
+                if *delete_source {
+                    JobKind::Move
+                } else {
+                    JobKind::Copy
+                }
+            }
         }
     }
 
@@ -119,7 +155,8 @@ impl JobSpec {
         match self {
             JobSpec::Upload { connection_id, .. }
             | JobSpec::UploadLarge { connection_id, .. }
-            | JobSpec::Download { connection_id, .. } => *connection_id,
+            | JobSpec::Download { connection_id, .. }
+            | JobSpec::CopyMove { connection_id, .. } => *connection_id,
         }
     }
 
@@ -127,7 +164,11 @@ impl JobSpec {
         match self {
             JobSpec::Upload { file_name, .. }
             | JobSpec::UploadLarge { file_name, .. }
-            | JobSpec::Download { file_name, .. } => file_name,
+            | JobSpec::Download { file_name, .. }
+            | JobSpec::CopyMove {
+                source_file_name: file_name,
+                ..
+            } => file_name,
         }
     }
 
@@ -138,6 +179,9 @@ impl JobSpec {
             // sum to the content length by construction.
             JobSpec::UploadLarge { plan, .. } => plan.last().map(|s| s.offset + s.len).unwrap_or(0),
             JobSpec::Download { .. } => 0, // unknown until the receipt reports
+            // Copies/moves are server-side; the size is the source's cache
+            // length (None = unknown until the receipt reports).
+            JobSpec::CopyMove { expected_bytes, .. } => expected_bytes.unwrap_or(0),
         }
     }
 }

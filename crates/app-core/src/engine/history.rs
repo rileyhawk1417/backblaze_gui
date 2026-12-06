@@ -122,6 +122,19 @@ pub fn summary_of(spec: &JobSpec, job_id: u64, outcome: &JobOutcome) -> Transfer
                 .unwrap_or_default(),
             spec.bytes_total(),
         ),
+        // History key for copies/moves: the DESTINATION key (what the user
+        // ends up with); local_path carries it too (server-side, no file).
+        JobSpec::CopyMove {
+            bucket_id,
+            dest_file_name,
+            ..
+        } => (
+            "copy_move",
+            bucket_id.clone(),
+            dest_file_name.clone(),
+            dest_file_name.clone(),
+            spec.bytes_total(),
+        ),
     };
     let (outcome, error) = match outcome {
         JobOutcome::Completed => ("completed", None),

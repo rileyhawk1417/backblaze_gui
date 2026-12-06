@@ -99,6 +99,82 @@ impl TransferEngineHandle {
         )?)
     }
 
+    /// Server-side copy (T016): source version KEPT. Ids come from the
+    /// freshness-scoped browse cache; overwrite into an existing name
+    /// accumulates a new version — the confirm layer owns the copy language.
+    pub fn enqueue_copy_file(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        source_file_id: String,
+        source_file_name: String,
+        dest_file_name: String,
+    ) -> Result<u64, BridgeError> {
+        Ok(self.inner.enqueue_copy_file(
+            engine_connection_id,
+            bucket_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+        )?)
+    }
+
+    /// Server-side rename (T016): copy + KEEP the source version — the old
+    /// name keeps its history (never deletes).
+    pub fn enqueue_rename_file(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        source_file_id: String,
+        source_file_name: String,
+        dest_file_name: String,
+    ) -> Result<u64, BridgeError> {
+        Ok(self.inner.enqueue_rename_file(
+            engine_connection_id,
+            bucket_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+        )?)
+    }
+
+    /// Server-side move of ONE file (T016): copy + delete the source
+    /// version, sequenced inside one engine job.
+    pub fn enqueue_move_file(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        source_file_id: String,
+        source_file_name: String,
+        dest_file_name: String,
+    ) -> Result<u64, BridgeError> {
+        Ok(self.inner.enqueue_move_file(
+            engine_connection_id,
+            bucket_id,
+            source_file_id,
+            source_file_name,
+            dest_file_name,
+        )?)
+    }
+
+    /// Server-side folder move (T016): one copy+delete child per cached row
+    /// under the prefix; failures are structural and retry_batch_failed
+    /// requeues only the failed children (T015 law).
+    pub fn enqueue_move_directory(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        key_prefix: String,
+        new_prefix: String,
+    ) -> Result<u64, BridgeError> {
+        Ok(self.inner.enqueue_move_directory(
+            engine_connection_id,
+            bucket_id,
+            &key_prefix,
+            &new_prefix,
+        )?)
+    }
+
     pub fn pause_job(&self, job_id: u64) -> Result<bool, BridgeError> {
         Ok(self.inner.pause(job_id))
     }
@@ -239,6 +315,8 @@ impl ConnectionHandle {
 pub enum BatchKindDto {
     DirectoryUpload,
     DirectoryDownload,
+    /// Server-side folder move: one copy+delete child per cached row.
+    DirectoryMove,
 }
 
 impl From<BatchKind> for BatchKindDto {
@@ -246,6 +324,7 @@ impl From<BatchKind> for BatchKindDto {
         match kind {
             BatchKind::DirectoryUpload => BatchKindDto::DirectoryUpload,
             BatchKind::DirectoryDownload => BatchKindDto::DirectoryDownload,
+            BatchKind::DirectoryMove => BatchKindDto::DirectoryMove,
         }
     }
 }
@@ -306,6 +385,14 @@ impl From<BatchSnapshot> for BatchSnapshotDto {
 pub enum JobKindDto {
     Upload,
     Download,
+    /// Server-side copy: the source version stays; the destination gains a
+    /// new version (version-accumulation law — overwrite into an existing
+    /// name accumulates, never replaces silently).
+    Copy,
+    /// Copy + delete of the SOURCE version, sequenced inside one job (the
+    /// delete stages only after the copy receipt; recovery restarts at the
+    /// copy — data-loss toward MORE copies, never fewer).
+    Move,
 }
 
 impl From<JobKind> for JobKindDto {
@@ -313,6 +400,8 @@ impl From<JobKind> for JobKindDto {
         match kind {
             JobKind::Upload => JobKindDto::Upload,
             JobKind::Download => JobKindDto::Download,
+            JobKind::Copy => JobKindDto::Copy,
+            JobKind::Move => JobKindDto::Move,
         }
     }
 }

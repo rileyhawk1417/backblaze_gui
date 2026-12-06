@@ -1,0 +1,34 @@
+{
+  "call": "b2_copy_file",
+  "captured_at_unix_ms": 1796512347043,
+  "method": "harness live run (native reqwest)",
+  "note": "server-side copy (the rename/move primitive): request is sourceFileId + fileName only; receipt is the full FileInfo family and echoes the DESTINATION name — v4 metadataDirective default = copy source metadata",
+  "response": {
+    "accountId": "(redacted)",
+    "action": "copy",
+    "bucketId": "(redacted)",
+    "contentLength": 44,
+    "contentMd5": "c48fae8abc727e6786a5b846cf81dbec",
+    "contentSha1": "cac739cb2e5a66792642df75e34195077d4d55c9",
+    "contentType": "text/plain",
+    "fileId": "(redacted)",
+    "fileInfo": {},
+    "fileName": "t016 copy dest B 1796512347043 源.txt",
+    "fileRetention": {
+      "isClientAuthorizedToRead": true,
+      "value": {
+        "mode": null,
+        "retainUntilTimestamp": null
+      }
+    },
+    "legalHold": {
+      "isClientAuthorizedToRead": true,
+      "value": null
+    },
+    "serverSideEncryption": {
+      "algorithm": "AES256",
+      "mode": "SSE-B2"
+    },
+    "uploadTimestamp": 1796512352590
+  }
+}

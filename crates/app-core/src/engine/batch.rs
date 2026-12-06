@@ -28,6 +28,8 @@ pub const AUTO_CONTENT_TYPE: &str = "b2/x-auto";
 pub enum BatchKind {
     DirectoryUpload,
     DirectoryDownload,
+    /// T016 server-side folder fan-out: one CopyMove child per cached row.
+    DirectoryMove,
 }
 
 impl std::fmt::Display for BatchKind {
@@ -35,6 +37,7 @@ impl std::fmt::Display for BatchKind {
         match self {
             BatchKind::DirectoryUpload => write!(f, "directory upload"),
             BatchKind::DirectoryDownload => write!(f, "directory download"),
+            BatchKind::DirectoryMove => write!(f, "directory move"),
         }
     }
 }

@@ -67,6 +67,22 @@ pub enum TransferOp {
         connection_id: ConnectionId,
         file_id: String,
     },
+    /// `b2_copy_file` — server-side copy of ONE source version under a
+    /// destination key (the rename/move primitive; T016 live law: copy into
+    /// an existing name accumulates a version, never replaces).
+    CopyFile {
+        connection_id: ConnectionId,
+        source_file_id: String,
+        dest_file_name: String,
+    },
+    /// `b2_delete_file_version` — remove ONE version (the move's second
+    /// leg after the copy landed; the copy receipt, not cache hope, gates
+    /// the delete).
+    DeleteFile {
+        connection_id: ConnectionId,
+        file_id: String,
+        file_name: String,
+    },
     /// `b2_list_unfinished_large_files` — every unfinished large file of
     /// one bucket, every page (T011 slice 2). Reconcile input only: the
     /// recovery sweep lists a bucket through a freshly attached session and
@@ -111,6 +127,18 @@ pub enum OpReceipt {
         file_id: String,
         total_bytes: u64,
     },
+    /// Copy receipt: the DESTINATION version's id, the copied digest (a
+    /// REAL sha1 for uploaded sources; `none` for parts-assembled ones →
+    /// modeled as None — the engine verifies when comparable), and the
+    /// server-echoed length.
+    Copied {
+        file_id: String,
+        sha1: Option<String>,
+        bytes: u64,
+    },
+    /// Delete receipt — `{fileId, fileName}` only (live 2026-12-06); no
+    /// progress content.
+    Deleted {},
     Cancelled {
         /// true when the server acknowledged the cancel; false = "nothing to
         /// cancel" (file already gone) — both settle the job as
@@ -141,8 +169,10 @@ impl OpReceipt {
             OpReceipt::Uploaded { bytes, .. } => *bytes,
             OpReceipt::Downloaded { payload, .. } => payload.len() as u64,
             OpReceipt::PartUploaded { bytes, .. } => *bytes,
+            OpReceipt::Copied { bytes, .. } => *bytes,
             OpReceipt::LargeFileStarted { .. }
             | OpReceipt::LargeFileFinished { .. }
+            | OpReceipt::Deleted {}
             | OpReceipt::UnfinishedListed { .. }
             | OpReceipt::Cancelled { .. } => 0,
         }
@@ -171,6 +201,12 @@ impl std::fmt::Display for OpReceipt {
                 total_bytes,
             } => {
                 write!(f, "finished large file {file_id} ({total_bytes} B)")
+            }
+            OpReceipt::Copied { file_id, bytes, .. } => {
+                write!(f, "copied to {file_id} ({bytes} B)")
+            }
+            OpReceipt::Deleted {} => {
+                write!(f, "deleted one source version")
             }
             OpReceipt::Cancelled { acknowledged } => {
                 write!(f, "cancelled (acknowledged={acknowledged})")
