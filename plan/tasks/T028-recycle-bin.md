@@ -51,3 +51,7 @@ Delete = `b2_hide_file`; restore = delete the marker (instant, free, zero extra 
 2. app-core: trash walker (prefix versions-walk) + trash data layer + connection-capability plumbing for rule management.
 3. Verbs: delete-to-trash / restore / empty-trash riding T016 CopyMove + the recycle settings gate.
 4. UI: settings toggle + trash page — waits for the user design pass.
+
+- Slice-4 UI placeholder note (2026-12-07, user): while slices 1–3 build, a place-holder is
+  allowed — a DISABLED Settings row "Recycle bin — coming soon" (no fake actions, no empty
+  trash rail destination). Real UI waits for the slice-4 design pass.

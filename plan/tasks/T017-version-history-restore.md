@@ -64,3 +64,31 @@ Suites: app-core lib **148** (+5 versions pins, +4 engine perm-delete tests), br
 - [ ] Real-bucket verification incl. re-listing truth (done-condition 1) — one live pass with captures if a law needs pinning (restore head re-list, unhide listing, perm-delete name gone).
 - [ ] UI versions panel + restore/unhide/perm-delete verbs + confirm dialogs — waits for the user design pass (rows, delete-marker rendering, truncated banner, destructive-language law §1).
 
+
+
+## UI slice — DESIGN DECISIONS LOCKED with a POC gate (2026-12-07 morning, user pass)
+
+- **Entry:** "Version history…" in the row popover menu — agreed.
+- **POC GATE (user call):** the dialog-sheet form is approved as DIRECTION ONLY — a
+  proof-of-concept gets built and EYEBALLED first (Flutter dialog lists can get cramped /
+  iffy). The POC prototypes BOTH concepts the user named: (a) tap a version row → it opens
+  a drop-down/expansion of that version's info list; (b) the info moves to a RIGHT-HAND
+  section rendered as a list. Full slice build waits on the user's pick.
+- **Restore wording:** verb says "restore this file version" (straightforward).
+- **Restore conflicts — answered by law 6 (accumulate-only):** restore NEVER overrides
+  anything; it copies the target content in as a NEW version (the drop-newer idea was
+  rejected as data loss when slice 2 landed). The dialog must say so honestly: it names the
+  CURRENT HEAD (date+size) and states it survives. PROPOSAL (user veto at build): if the
+  walk shows the target content == current head content (sha1 match), confirm is DISABLED
+  with "This version is already the current version — restoring would add a byte-identical
+  copy."
+- **Unhide wording:** "removes the hide marker — this version becomes visible again."
+- **Permanent delete (all-versions + single-key rows):** TWO-STEP confirm naming the exact
+  key, the version count, and the storage-won estimate (real bytes back). NOTE: the user
+  agreed to two-step but their message trailed off mid-sentence ("however …") — open to
+  refinement at the POC review.
+- **Capability + honesty laws:** all verbs capability-gated loud (T017 slice-1 law, never
+  silently hidden), truncated-walk banner reuses the T014 law, hidden versions render
+  honestly (NOT erased from the story).
+- Row "Permanently delete…" on storage rows (T016 remainder) shares this exact dialog
+  component.

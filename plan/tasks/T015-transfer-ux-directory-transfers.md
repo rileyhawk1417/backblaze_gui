@@ -67,3 +67,15 @@ Desktop transfer experience: queue view, drag-and-drop, **directory uploads/down
 - [x] Failed sub-file in a directory transfer doesn't wedge the batch; retry completes it — landed (laws 1/4; derivation test pins the Failed state, `retry_batch_failed` requeues only failures); live proof when the UI ships
 - [x] All engine error states render as human sentences (taxonomy mapping review) — the mapping table landed; review `error_sentences.rs`, wire at the design pass
 
+
+
+## Completion slice — design agreed (2026-12-07 morning, user pass)
+
+- History surface: filter-chip row (Active / History) over the landed engine history rows —
+  approved.
+- Drag-and-drop enqueue rides the OS-picker enqueue path (T012 slice-2 follow-up form) — approved.
+- NEW TEST LAW (user): any UI-side reordering (sort/filter of the queue) must stay coherent
+  with the engine event stream — the freshest-wins law (T016 4c) means UI order is a VIEW
+  concern; widget tests pin that reorder/sort does not fight live updates.
+- The multi-GB directory end-to-END check rides the live leg (tier B approved) merged into
+  the T016 S2 ~5.2 GB budget (one synthetic tree drives both) — agreed.

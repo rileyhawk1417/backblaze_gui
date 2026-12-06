@@ -20,3 +20,8 @@ Image previews in the browser with a **documented** strategy — B2 has no serve
 - [ ] Cache eviction real (bounded dir size)
 - [ ] Strategy decision + rationale recorded in the task file (open question 4 in index closes here)
 
+
+
+Thumbnails DEFERRED (2026-12-07 morning, user) — strategy discussion (open question 4)
+still owed, now with a required agenda item: **user-facing cache clearing** for the
+thumbnail cache (a settings affordance), alongside the ranged-fetch-vs-full-download call.

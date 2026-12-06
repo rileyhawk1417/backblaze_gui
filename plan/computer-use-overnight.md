@@ -1,8 +1,10 @@
 # Computer-use overnight — tracking list (PROPOSAL, not law)
 
-- **Status:** proposal — a holding pen for work that (a) can run unattended overnight and
-  (b) benefits from computer-use (driving the real desktop app / real buckets on this machine).
-  Nothing here is scheduled until the user blesses it.
+- **Status:** TIER B APPROVED (2026-12-07 morning, user: "you are good to run things in B
+  tier") — all wired live legs (plan/T016 S2 5.2 GB, T015 end-to-end merged into it,
+  T017 real-bucket verification, T013 degraded-vault, T028 slice-1 fixtures) may run under
+  the guardrails below, outside the user's working hours, destructive verbs only in
+  run-created scratch buckets, keyring passphrase prompt = hard stop.
 - **Why overnight:** the UI-testing scheduling law (outside the user's working hours) plus the
   practical unlock — the desktop session (and its keyring) is up, so the real app can attach to
   the vault without anyone typing a passphrase.

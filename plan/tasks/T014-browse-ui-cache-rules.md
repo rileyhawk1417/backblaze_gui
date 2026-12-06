@@ -71,3 +71,25 @@ Landed in `crates/app-core/src/browse.rs` + `db` helpers; the seams are offline-
 - [ ] Refresh semantics behave per documented rules; stale cache never silently masks deletion — data layer landed (rules 1–4 above, tested)
 - [ ] Files with unicode/space/illegal-char keys display correctly and download with safe names (fixture-backed) — display-side law landed in slice 1; download-leg fixture capture rides T016 D5
 
+
+
+## Slice 2 (browse UI) — DESIGN DECISIONS LOCKED (2026-12-07 morning, user pass)
+
+- **Stress framing:** the no-freeze condition is over ENTRIES in one bucket (not many
+  buckets) — a home-use scale reality check that doubles as a UI stress test. The stress
+  test is MOCKED (a fake listing in widget tests), never pings the real server.
+- **Pagination law:** explicit pagination is the chosen model. Lazy/infinite append is a
+  small-scale convenience only; once a prefix's entries exceed ~2k the UI must offer
+  page-based navigation so the user never has to scroll back up through thousands of rows.
+  (Concrete control design: page controls with the drill-down intact — user vetoable at build.)
+- **Row layout:** single line per file row — name · size chip · date, date on the SAME line
+  (not a secondary line). No sort UI yet.
+- **Refresh:** manual force-walk stays the only refresh; TTL/staleness stamp behavior as
+  landed in slice 1. Approved as-is.
+- **Download slice home:** the row-verb download UX (verb → save-as picker → engine
+  download job with Transfers progress) lands in THIS task. UX skeleton approved; a
+  sub-design question is OPEN before building (user call): **download dedupe ledger** —
+  track what has already been downloaded (key + sha1 + local path + mtime, T006 ledger)
+  so the app can avoid re-downloading unchanged content that already sits on disk. The
+  dedupe UX (skip vs ask vs always) is undecided — design pass required before the
+  download verb ships.
