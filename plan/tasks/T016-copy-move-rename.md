@@ -1,6 +1,6 @@
 # T016 — Copy / move / rename + multi-object fan-out
 
-- **Status:** `in-progress` — slices 1–3 landed (engine path is done); UI slice DESIGN LOCKED (2026-12-06, see below), implementation 4a/4b/4c not started
+- **Status:** `in-progress` — slices 1–3 landed (engine path is done); UI slice DESIGN LOCKED (2026-12-06, see below), 4a+4b LANDED, 4c next
 - **Milestone:** M4 ([index.md](../index.md))
 - **Depends on:** [T014](T014-browse-ui-cache-rules.md), [T007](T007-client-auth-session-core-calls.md) — copy_file semantics from T004 verdict
 
@@ -151,11 +151,30 @@ Seven decisions, all locked by the user:
 **Multi-select PARKED** until single-file verbs work; the picker mechanism (checkboxes vs tile
 taps) is decided then too.
 
-**Implementation order (each lands two-commit style): **4a LANDED** (drill-down + popover) → **4b** dialog family (single file + folder variants, collision pre-flight, freshness-gate
-refusal sentence surfaced) → **4c** batch rows on Transfers. Facade note for 4b: auto-rename
+**Implementation order (each lands two-commit style): **4a LANDED** (drill-down + popover) → **4b LANDED** (dialog family — collision pre-flight via the quiet-walk
+loader; the freshness-gate refusal rides `listFolderQuiet`'s engine error and surfaces in the pane banner) →
+**4c** batch rows on Transfers. Facade note for 4b: auto-rename
 mints non-colliding child dest names at enqueue time — a facade/planner concern, not engine.
 Per-child percent for 4c rides existing engine progress events; batch aggregates ride
 `batch_snapshots`.
+
+**4b — LANDED (2026-12-06, `bb6689b`).** The dialog family: Copy/Move/Rename are LIVE
+(value-returning popover verbs — an enabled tap pops the menu; Permanently delete still sits
+disabled for the later two-step-confirm slice). ONE informative dialog per verb at the row's
+destination composer (bucket crumb › folder chips › typed segment = new folder), preflighted
+offline via `listFolderQuiet` (browse state is only ever mutated by `openFolder`). The collision
+card names clashing dest files with auto-rename DEFAULT ON and leaf minting `name (n).ext` that
+counts past already-present "(1)" files (facade/UI concern at enqueue time — a collision at
+landing time still just accumulates); copy keeps the card but drops the amber block ("Nothing
+is modified at the source."), move/rename carry the source-removal sentence + the honest-race
+footnote; rename prefills the leaf and says "the old name keeps its version history". Folder
+moves/copies ride the new `enqueue_directory_fanout` (DirectoryCopy BatchKind; `delete_source`
+only on the move leg; per-child leaf renames override plan minting; plan-then-fire preserved)
+plus `batch_child_snapshots` (engine → DTO → Dart) parked for 4c. Plans route via storage_page
+to `state.enqueueCopyFile`/`enqueueMoveFile`/`enqueueRenameFile`/`enqueueCopyDirectory`/
+`enqueueMoveDirectory`; engine failures surface in the pane's engineError banner. Tests: 3
+engine fan-out tests (6× deterministic), 8 dialog widget tests, popover flow routed
+end-to-end offline — flutter 47 green, analyze clean, app-core 174 (`--skip keyring`), bridge 16.
 
 **4a — LANDED.** Storage's files pane is now the folder browser over T014's `list_folder`:
 breadcrumb chips (bucket = first crumb), folder rows drill by join, the truncation honesty
@@ -171,5 +190,5 @@ rect identical with menu open — disabled verbs never close the menu, folder ro
 
 - [x] Slice 2 (engine path): >5 GB copy via `b2_copy_part` — LANDED offline (2026-12-06): 4-stage `CopyLarge` jobs, resume-at-first-non-absorbed-slice, delete-flag persistence, ceiling routing + clamp. **Live leg parked** (one synthetic ~5.2 GB upload → copy → kill/resume proof against real B2; scheduled for an overnight wired run).
 - [x] Slice 3: kill-test verification for interrupted folder moves — LANDED (2026-12-06, `57d3da0`): persisted `transfer_batches` registry + plan-then-fire enqueue + boot repair (keep live/settled, re-enqueue the rest) + id-minting ceiling across ledger AND history + deterministic kill audit. **UI slice still parked** (needs the design pass).
-- [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language — **DESIGN LOCKED (user, 2026-12-06)**: popover verb menu, breadcrumb drill-down (4a), informative single dialogs for copy/move/rename with collision auto-rename (4b), short/verbose batch rows with per-child percent (4c). Multi-select parked until single-file works. **4a LANDED**; 4b/4c in progress.
+- [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language — **DESIGN LOCKED (user, 2026-12-06)**: popover verb menu, breadcrumb drill-down (4a), informative single dialogs for copy/move/rename with collision auto-rename (4b), short/verbose batch rows with per-child percent (4c). Multi-select parked until single-file works. **4a + 4b LANDED**; 4c next.
 - [x] **Cache-drop law DECIDED (user, 2026-12-06) — option A, UI-owned re-list; landed same day (+2 gate tests).** The cache is browse-owned: the engine NEVER writes `object_cache` rows at settle; completed moves/renames (and T028's future deletes) leave §12's freshness walk to reconcile. The stale-verb window is closed by the enqueue gate instead: `cached_row_for` requires the bucket freshness stamp in-window ([`browse::listing_is_fresh`], same `LISTING_TTL` law as the folder view) — stale/never-walked refuses loud ("listing is stale … browse the folder again, then retry"). Seeding a destination row from copy receipts was REJECTED (a row the walk never saw violates the stamp-from-real-listing law; receipts can't fill content_type/upload_timestamp honestly). T017 verbs are immune by construction — restore/unhide/perm-delete walk the LIVE version stack, never this cache. Option 2/4 (engine writes cache) revisit ONLY if the UI slice can't guarantee re-listing after completion.
