@@ -50,6 +50,10 @@ class StoragePage extends StatelessWidget {
   }
 }
 
+/// T014 s2 pagination law: rows per page; page controls appear once a
+/// folder's file count exceeds this.
+const int kBrowsePageSize = 200;
+
 class _NotConnected extends StatelessWidget {
   const _NotConnected();
 
@@ -127,6 +131,10 @@ class FilesPane extends StatefulWidget {
 
 class FilesPaneState extends State<FilesPane> {
   String? _hoveredKey;
+
+  // T014 s2 pagination law state — see _PageBar. Reset on prefix change.
+  int _page = 0;
+  String? _pagePrefix;
 
   /// 4b: pick a verb, plan it in the dialog, route the plan to the state
   /// verb (the enqueue itself lives app-core-side; errors surface loud via
@@ -286,6 +294,18 @@ class FilesPaneState extends State<FilesPane> {
     final theme = Theme.of(context);
     final listing = state.browseListing;
     final segments = _prefixSegments(state.browsePrefix);
+    // New prefix → first page; also clamp when the walk shrinks under us.
+    if (_pagePrefix != (listing?.prefix ?? state.browsePrefix)) {
+      _pagePrefix = listing?.prefix ?? state.browsePrefix;
+      _page = 0;
+    }
+    final files = listing?.files ?? const [];
+    final pages = (files.length + kBrowsePageSize - 1) ~/ kBrowsePageSize;
+    if (_page >= pages) _page = pages > 0 ? pages - 1 : 0;
+    final pageFiles = files
+        .skip(_page * kBrowsePageSize)
+        .take(kBrowsePageSize)
+        .toList(growable: false);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -368,30 +388,51 @@ class FilesPaneState extends State<FilesPane> {
           const Expanded(child: Center(child: Text('(empty folder)')))
         else
           Expanded(
-            child: ListView(
+            child: Column(
               children: [
-                for (final folder in listing.folders)
-                  _FolderRow(
-                    key: ValueKey('folder:${listing.prefix}$folder'),
-                    name: folder,
-                    hovered: _hoveredKey == 'folder:$folder',
-                    onHover: (h) => setState(
-                      () => _hoveredKey = h ? 'folder:$folder' : null,
-                    ),
-                    onOpen: () => state.openFolder('${listing.prefix}$folder'),
-                    onMenu: (context, offset) =>
-                        _onRowMenu(context, offset, folderName: folder),
+                Expanded(
+                  child: ListView(
+                    children: [
+                      // Folders stay pinned to page 1 — drill-down rows are
+                      // navigation, not entries to page through.
+                      if (_page == 0)
+                        for (final folder in listing.folders)
+                          _FolderRow(
+                            key: ValueKey('folder:${listing.prefix}$folder'),
+                            name: folder,
+                            hovered: _hoveredKey == 'folder:$folder',
+                            onHover: (h) => setState(
+                              () => _hoveredKey = h ? 'folder:$folder' : null,
+                            ),
+                            onOpen: () =>
+                                state.openFolder('${listing.prefix}$folder'),
+                            onMenu: (context, offset) =>
+                                _onRowMenu(context, offset, folderName: folder),
+                          ),
+                      for (final f in pageFiles)
+                        _FileRow(
+                          key: ValueKey('file:${f.key}'),
+                          entry: f,
+                          hovered: _hoveredKey == 'file:${f.key}',
+                          onHover: (h) => setState(
+                            () => _hoveredKey = h ? 'file:${f.key}' : null,
+                          ),
+                          onMenu: (context, offset) =>
+                              _onRowMenu(context, offset, file: f),
+                        ),
+                    ],
                   ),
-                for (final f in listing.files)
-                  _FileRow(
-                    key: ValueKey('file:${f.key}'),
-                    entry: f,
-                    hovered: _hoveredKey == 'file:${f.key}',
-                    onHover: (h) => setState(
-                      () => _hoveredKey = h ? 'file:${f.key}' : null,
-                    ),
-                    onMenu: (context, offset) =>
-                        _onRowMenu(context, offset, file: f),
+                ),
+                if (pages > 1)
+                  _PageBar(
+                    page: _page,
+                    pages: pages,
+                    total: files.length,
+                    pageSize: kBrowsePageSize,
+                    onFirst: () => setState(() => _page = 0),
+                    onPrev: () => setState(() => _page -= 1),
+                    onNext: () => setState(() => _page += 1),
+                    onLast: () => setState(() => _page = pages - 1),
                   ),
               ],
             ),
@@ -473,6 +514,7 @@ class _FileRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final rowKey = 'file:${entry.key}';
+    final theme = Theme.of(context);
     return MouseRegion(
       onEnter: (_) => onHover(true),
       onExit: (_) => onHover(false),
@@ -480,29 +522,117 @@ class _FileRow extends StatelessWidget {
         onSecondaryTapUp: (details) => onMenu(context, details.globalPosition),
         child: ListTile(
           dense: true,
-          title: Text(entry.displayName, overflow: TextOverflow.ellipsis),
-          subtitle: Text(
-            '${entry.contentType} · ${entry.uploadTimestamp.prettyTimestampMs()}',
-            overflow: TextOverflow.ellipsis,
-          ),
-          trailing: Row(
-            mainAxisSize: MainAxisSize.min,
+          // T014 s2 row law: ONE line — name · size chip · date. No subtitle.
+          title: Row(
             children: [
-              Text(entry.contentLength.prettyBytes()),
-              _Kebab(
-                visible: hovered,
-                onTap: () {
-                  final box = context.findRenderObject()! as RenderBox;
-                  onMenu(context, box.localToGlobal(Offset.zero));
-                },
-                label: rowKey,
+              Expanded(
+                child: Text(entry.displayName, overflow: TextOverflow.ellipsis),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: theme.colorScheme.secondaryContainer,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  entry.contentLength.prettyBytes(),
+                  style: theme.textTheme.labelSmall,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                entry.uploadTimestamp.prettyTimestampMs(),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.outline,
+                ),
               ),
             ],
+          ),
+          trailing: _Kebab(
+            visible: hovered,
+            onTap: () {
+              final box = context.findRenderObject()! as RenderBox;
+              onMenu(context, box.localToGlobal(Offset.zero));
+            },
+            label: rowKey,
           ),
         ),
       ),
     );
   }
+}
+
+// T014 s2 pagination law: explicit page controls under the file rows.
+class _PageBar extends StatelessWidget {
+  const _PageBar({
+    required this.page,
+    required this.pages,
+    required this.total,
+    required this.pageSize,
+    required this.onFirst,
+    required this.onPrev,
+    required this.onNext,
+    required this.onLast,
+  });
+
+  final int page;
+  final int pages;
+  final int total;
+  final int pageSize;
+  final VoidCallback onFirst;
+  final VoidCallback onPrev;
+  final VoidCallback onNext;
+  final VoidCallback onLast;
+
+  @override
+  Widget build(BuildContext context) {
+    final from = page * pageSize + 1;
+    final to = (page + 1) * pageSize > total ? total : (page + 1) * pageSize;
+    return Row(
+      children: [
+        IconButton(
+          tooltip: 'First page',
+          onPressed: page > 0 ? onFirst : null,
+          icon: const Icon(Icons.first_page),
+        ),
+        IconButton(
+          tooltip: 'Previous page',
+          onPressed: page > 0 ? onPrev : null,
+          icon: const Icon(Icons.navigate_before),
+        ),
+        Expanded(
+          child: Text(
+            'Files page ${page + 1} of $pages — ${_comma(from)}–${_comma(to)} '
+            'of ${_comma(total)}',
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+        IconButton(
+          tooltip: 'Next page',
+          onPressed: page < pages - 1 ? onNext : null,
+          icon: const Icon(Icons.navigate_next),
+        ),
+        IconButton(
+          tooltip: 'Last page',
+          onPressed: page < pages - 1 ? onLast : null,
+          icon: const Icon(Icons.last_page),
+        ),
+      ],
+    );
+  }
+}
+
+String _comma(int n) {
+  final digits = n.toString();
+  final out = StringBuffer();
+  for (var i = 0; i < digits.length; i++) {
+    final left = digits.length - i;
+    if (i > 0 && left % 3 == 0) out.write(',');
+    out.write(digits[i]);
+  }
+  return out.toString();
 }
 
 class _FolderRow extends StatelessWidget {
