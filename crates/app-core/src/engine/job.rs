@@ -22,6 +22,8 @@ pub enum JobKind {
     Copy,
     /// Copy + source-version delete (the move verb).
     Move,
+    /// Permanent delete of one key's whole version stack (T017 slice 3).
+    PermDelete,
 }
 
 /// Where an upload's bytes come from. Disk IO is the ENGINE's job (law:
@@ -46,6 +48,17 @@ impl PayloadSource {
             PayloadSource::File(path) => std::fs::metadata(path).map(|m| m.len()).unwrap_or(0),
         }
     }
+}
+
+/// One frozen delete target from the enqueue-time versions walk (T017
+/// slice 3): the plan is the walk's raw wire output, order preserved.
+/// `bytes` is the row's content length (markers report 0) — the job's
+/// byte budget, and the honest number the history row reports.
+#[derive(Debug, Clone)]
+pub struct DeleteTarget {
+    pub file_id: String,
+    pub file_name: String,
+    pub bytes: u64,
 }
 
 /// One planned part of a large upload: `number` is the b2 part number
@@ -134,6 +147,30 @@ pub enum JobSpec {
         /// (`None` = memory only — the bytes stay in the receipt).
         destination: Option<std::path::PathBuf>,
     },
+    /// Permanent delete of ONE key (T017 slice 3): every version the
+    /// enqueue-time versions walk saw — regular versions AND hide
+    /// markers (markers are data; leaving one keeps the name hidden) —
+    /// deleted one wire call per target, `b2_delete_file_version`. The
+    /// target list is FROZEN at enqueue (a truncated walk is refused at
+    /// the surface, so `targets` is always the complete stack); the
+    /// engine never re-walks (a live re-walk could see versions the
+    /// frozen list lacks and leave them behind — a silent half-delete).
+    /// Irreversibility law: a re-delete of an already-deleted target is
+    /// NOT idempotent-safe to ignore silently — the shell records every
+    /// absorbed id and the loader resumes at the FIRST non-absorbed
+    /// target (no restart-from-scratch like copies). A `not_found`
+    /// receipt for a staged target means the version is already gone
+    /// server-side (crash window between a prior process' absorb and its
+    /// shell persist, or an external delete) — absorbed honestly, since
+    /// the goal state for that id already holds.
+    DeleteVersions {
+        connection_id: ConnectionId,
+        bucket_id: String,
+        /// The key being emptied, for history rows.
+        key: String,
+        /// Frozen delete plan (wire order preserved from the walk).
+        targets: Arc<[DeleteTarget]>,
+    },
 }
 
 impl JobSpec {
@@ -148,6 +185,7 @@ impl JobSpec {
                     JobKind::Copy
                 }
             }
+            JobSpec::DeleteVersions { .. } => JobKind::PermDelete,
         }
     }
 
@@ -156,6 +194,7 @@ impl JobSpec {
             JobSpec::Upload { connection_id, .. }
             | JobSpec::UploadLarge { connection_id, .. }
             | JobSpec::Download { connection_id, .. }
+            | JobSpec::DeleteVersions { connection_id, .. }
             | JobSpec::CopyMove { connection_id, .. } => *connection_id,
         }
     }
@@ -165,6 +204,7 @@ impl JobSpec {
             JobSpec::Upload { file_name, .. }
             | JobSpec::UploadLarge { file_name, .. }
             | JobSpec::Download { file_name, .. }
+            | JobSpec::DeleteVersions { key: file_name, .. }
             | JobSpec::CopyMove {
                 source_file_name: file_name,
                 ..
@@ -182,6 +222,10 @@ impl JobSpec {
             // Copies/moves are server-side; the size is the source's cache
             // length (None = unknown until the receipt reports).
             JobSpec::CopyMove { expected_bytes, .. } => expected_bytes.unwrap_or(0),
+            // The plan is the freeze of a complete walk: the sum of its
+            // targets' lengths IS the amount of stored data this job
+            // removes (markers carry 0).
+            JobSpec::DeleteVersions { targets, .. } => targets.iter().map(|t| t.bytes).sum(),
         }
     }
 }

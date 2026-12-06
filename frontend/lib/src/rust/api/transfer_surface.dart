@@ -47,6 +47,16 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
     required String destFileName,
   });
 
+  /// Permanent delete of ONE key (T017 slice 3): one engine job over the
+  /// frozen COMPLETE versions walk — truncated or empty walks refuse
+  /// loud app-core-side; hide markers ride along so the name dies fully.
+  /// The confirm dialog (UI slice) owns the destructive language.
+  Future<BigInt> enqueueDeleteKeyPermanently({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String key,
+  });
+
   /// Enqueue a download. `expected_sha1` comes from the listing (the
   /// `contentSha1` carried on every file summary); `destination: None`
   /// keeps the bytes in the receipt (memory), `Some(path)` persists after
@@ -102,6 +112,18 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
     required String destFileName,
   });
 
+  /// Restore ONE version of `key` onto the key's own name (T017 slice 2):
+  /// a pure-copy engine job — nothing is ever deleted (version-
+  /// accumulation law; the "drop newer" idea was rejected as data loss).
+  /// The walk + pin + refusals (markers, >5 GB) happen app-core-side from
+  /// the LIVE stack. Capability-gated like the history panel.
+  Future<BigInt> enqueueRestoreVersion({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String key,
+    required String versionFileId,
+  });
+
   /// Enqueue a directory upload (files only; symlinks skipped; empty dir
   /// and permission errors fail loud BEFORE any job exists). Children are
   /// normal engine jobs; returns the batch id for [`Self::batch_snapshot`]
@@ -145,6 +167,15 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
   /// Snapshot-on-attach for callers that want just the list (the stream
   /// variant below carries it too, as the first return value).
   Future<List<JobSnapshotDto>> snapshots();
+
+  /// Restore-a-deleted-file (T017 slice 2): delete the name's hide-
+  /// marker version (b2's own unhide semantics). Instant, non-
+  /// destructive; refuses loud unless the newest row IS the marker.
+  Future<void> unhideFile({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String key,
+  });
 
   /// Drop an engine connection registration (operator action — in-flight
   Stream<TransferEventDto> watchEngineEvents();
@@ -226,6 +257,11 @@ enum JobKindDto {
   /// delete stages only after the copy receipt; recovery restarts at the
   /// copy — data-loss toward MORE copies, never fewer).
   move,
+
+  /// Permanent delete of ONE key's whole version stack — one wire delete
+  /// per frozen plan target (versions + hide markers), resumed from the
+  /// absorb shell after a crash. Irreversible once each target lands.
+  permDelete,
 }
 
 @freezed

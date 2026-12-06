@@ -32,15 +32,18 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 
 use b2_client::session::B2Session;
 use b2_client::types::auth::StorageApi;
+use b2_client::types::files::ListFilesParams;
 
-use crate::connection::runtime;
+use crate::browse::BrowseError;
+use crate::connection::{ConnectionError, runtime};
 use crate::db::{ObjectCacheRow, shared_db};
 use crate::engine::{
-    Batch, BatchId, BatchKind, BatchSnapshot, BudgetConfig, Budgets, ConnectionId, EngineHandle,
-    JobId, JobSnapshot, JobSpec, JobState, PartSlice, PayloadSource, RetryPolicy, TransferEvent,
-    walk_directory,
+    Batch, BatchId, BatchKind, BatchSnapshot, BudgetConfig, Budgets, ConnectionId, DeleteTarget,
+    EngineHandle, JobId, JobSnapshot, JobSpec, JobState, PartSlice, PayloadSource, RetryPolicy,
+    TransferEvent, walk_directory,
 };
 use crate::transport::{Connections, TransportExecutor};
+use crate::versions::{self, VersionListing};
 
 /// Facade-level failures — everything that fails BEFORE a job exists.
 /// Server errors happen later, through the engine's own taxonomy.
@@ -70,6 +73,21 @@ impl std::fmt::Display for EngineFacadeError {
 }
 
 impl std::error::Error for EngineFacadeError {}
+
+/// One-line rendering of the connection taxonomy for facade sentences (the
+/// taxonomy itself stays structured; Display lives at API surfaces).
+fn connection_error_text(err: &ConnectionError) -> String {
+    match err {
+        ConnectionError::B2 {
+            status,
+            code,
+            message,
+            ..
+        } => format!("status {status} ({code}): {message}"),
+        ConnectionError::Transport { message } => format!("transport: {message}"),
+        ConnectionError::InvalidResponse { what } => format!("invalid response: {what}"),
+    }
+}
 
 /// Destination path for one cached key: per-component `display_name_of`
 /// mapping (the stored key stays verbatim — this is the download-side
@@ -601,6 +619,169 @@ impl TransferEngine {
             delete_source,
             expected_sha1: Some(listed.content_sha1.clone()),
             expected_bytes: Some(listed.content_length),
+        };
+        Ok(self.inner.enqueue(spec))
+    }
+
+    /// Live versions walk over the engine-owned registry session (T017
+    /// slice 2 plumbing): the SAME walk law the bridge's history endpoint
+    /// uses (prefix = key, honest page cap), but the ENQUEUE side walks
+    /// too — restore/perm-delete plan from the LIVE stack, not a possibly
+    /// stale cache. Failures fold into `Plan`: this is enqueue-time
+    /// planning, and the sentence carries the wire reason verbatim.
+    fn versions_walk(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: &str,
+        key: &str,
+    ) -> Result<VersionListing, EngineFacadeError> {
+        let Some(session) = self.connections.session(connection_id) else {
+            return Err(EngineFacadeError::UnknownConnection { connection_id });
+        };
+        let bucket = bucket_id.to_owned();
+        let key_fetch = key.to_owned();
+        versions::list_versions_for_key(key, |start_name, start_id| {
+            let params = ListFilesParams {
+                start_file_name: start_name,
+                start_file_id: start_id,
+                max_file_count: Some(versions::PAGE_SIZE),
+                prefix: Some(key_fetch.clone()),
+            };
+            let resp = runtime()
+                .block_on(session.list_file_versions(&bucket, &params))
+                .map_err(ConnectionError::from)
+                .map_err(BrowseError::from)?;
+            Ok(versions::VersionsPage {
+                entries: resp
+                    .files
+                    .into_iter()
+                    .map(|f| versions::VersionEntry {
+                        file_id: f.file_id,
+                        key: f.file_name,
+                        content_length: f.content_length,
+                        content_sha1: f.content_sha1,
+                        content_type: f.content_type,
+                        upload_timestamp: f.upload_timestamp,
+                        // `FileInfo.action` is the delete-marker AND the
+                        // large-file `start` tell on versions receipts.
+                        action: f.action,
+                    })
+                    .collect(),
+                next_file_name: resp.next_file_name,
+                next_file_id: resp.next_file_id,
+            })
+        })
+        .map_err(|e| EngineFacadeError::Plan {
+            what: format!("versions walk for {bucket_id}:{key}: {e}"),
+        })
+    }
+
+    /// Restore ONE version of `key` (T017 slice 2): a CopyMove PURE-COPY
+    /// engine job (`delete_source = false`) copying the pinned version id
+    /// back onto the key's own name. Accumulation law: the restored
+    /// content stacks as the newest head — no delete leg, ever (the
+    /// "drop newer version?" idea was rejected as D5 data loss: deleting
+    /// the previous head would DESTROY content, not restore it).
+    /// Integrity rides T016's copy-receipt verify with sha1 + bytes from
+    /// the LIVE walk row. Markers/`start` rows and >5 GB versions refuse
+    /// loud BEFORE any job exists.
+    pub fn enqueue_restore_version(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        key: String,
+        version_file_id: String,
+    ) -> Result<JobId, EngineFacadeError> {
+        let listing = self.versions_walk(connection_id, &bucket_id, &key)?;
+        let row = versions::restore_target(&listing, &version_file_id).map_err(|e| {
+            EngineFacadeError::Plan {
+                what: e.sentence(&key),
+            }
+        })?;
+        let spec = JobSpec::CopyMove {
+            connection_id,
+            bucket_id,
+            source_file_id: row.file_id.clone(),
+            source_file_name: row.key.clone(),
+            dest_file_name: listing.key.clone(),
+            delete_source: false,
+            expected_sha1: Some(row.content_sha1.clone()),
+            expected_bytes: Some(row.content_length),
+        };
+        Ok(self.inner.enqueue(spec))
+    }
+
+    /// Restore-a-deleted-file (T017 slice 2): the name's newest row must be
+    /// its hide marker; unhide = DELETE that marker version (b2's own
+    /// semantics — the CLI calls it `file unhide`). Instant, non-
+    /// destructive, no copy. The receipt must echo the marker id (loud on
+    /// wire drift); success means the name lists again — the UI just
+    /// re-walks, there is nothing to map back.
+    pub fn unhide_file(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        key: String,
+    ) -> Result<(), EngineFacadeError> {
+        let listing = self.versions_walk(connection_id, &bucket_id, &key)?;
+        let marker = versions::unhide_target(&listing).map_err(|e| EngineFacadeError::Plan {
+            what: e.sentence(&key),
+        })?;
+        let (file_id, file_name) = (marker.file_id.clone(), marker.key.clone());
+        // The walk proved the session exists; re-borrow for the wire call.
+        let session = self
+            .connections
+            .session(connection_id)
+            .expect("walk succeeded, session must still be attached");
+        let resp = runtime()
+            .block_on(session.delete_file_version(&file_id, &file_name))
+            .map_err(|e| EngineFacadeError::Plan {
+                what: format!(
+                    "unhide '{key}' failed: {}",
+                    connection_error_text(&ConnectionError::from(e))
+                ),
+            })?;
+        if resp.file_id != file_id {
+            return Err(EngineFacadeError::Plan {
+                what: format!(
+                    "unhide receipt names {}, sent {file_id} (wire-contract violation)",
+                    resp.file_id
+                ),
+            });
+        }
+        Ok(())
+    }
+
+    /// Permanent delete of ONE key (T017 slice 3): one real engine job
+    /// over the FROZEN complete versions walk — truncated walks refuse
+    /// loud (a partial plan would be a silent half-delete), hide markers
+    /// ride along (leaving one keeps the name hidden), one wire delete
+    /// per target. Recovery resumes from the absorb shell; a settled job
+    /// is a fully emptied key, cancellations are honest partial states.
+    pub fn enqueue_delete_key_permanently(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        key: String,
+    ) -> Result<JobId, EngineFacadeError> {
+        let listing = self.versions_walk(connection_id, &bucket_id, &key)?;
+        let rows =
+            versions::perm_delete_targets(&listing).map_err(|e| EngineFacadeError::Plan {
+                what: e.sentence(&key),
+            })?;
+        let spec = JobSpec::DeleteVersions {
+            connection_id,
+            bucket_id,
+            key: listing.key.clone(),
+            targets: rows
+                .iter()
+                .map(|r| DeleteTarget {
+                    file_id: r.file_id.clone(),
+                    file_name: r.key.clone(),
+                    bytes: r.content_length,
+                })
+                .collect::<Vec<_>>()
+                .into(),
         };
         Ok(self.inner.enqueue(spec))
     }

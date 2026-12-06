@@ -23,8 +23,9 @@ use std::sync::Mutex;
 use serde::{Deserialize, Serialize};
 
 use super::core::LargeJobProgress;
-use super::job::{JobId, JobSpec, PartSlice, PayloadSource};
+use super::job::{DeleteTarget, JobId, JobSpec, PartSlice, PayloadSource};
 use crate::db::{JobRecord, shared_db};
+use crate::engine::core::DeleteVersionsProgress;
 
 /// Shell schema version — bump on any payload format change (recovery can
 /// then retire unreadable shells loudly instead of guessing).
@@ -183,6 +184,30 @@ impl PersistedLarge {
     }
 }
 
+/// The shell copy of `DeleteVersions` progress: absorbed ids only. The
+/// plan itself already rides the spec, so the loader's "first non-
+/// absorbed target" is recomputable from spec + shell — no index
+/// duplication (T017 slice-3 resume law: shell = which deletes are
+/// DONE, spec = which deletes EXIST).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PersistedDelete {
+    pub deleted: Vec<String>,
+}
+
+impl PersistedDelete {
+    pub fn from_progress(progress: &DeleteVersionsProgress) -> Self {
+        Self {
+            deleted: progress.deleted.clone(),
+        }
+    }
+
+    pub fn to_progress(&self) -> DeleteVersionsProgress {
+        DeleteVersionsProgress {
+            deleted: self.deleted.clone(),
+        }
+    }
+}
+
 /// A planned part (mirrors `PartSlice`; serde-friendly shell copy).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PersistedPart {
@@ -214,6 +239,27 @@ pub enum PersistedSource {
 
 /// The full spec mirror. Tag = spec kind; every wire-relevant field rides
 /// along so a recovered job re-stages ops exactly as the original would.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub struct PersistedDeleteTarget {
+    pub file_id: String,
+    pub file_name: String,
+    pub bytes: u64,
+}
+
+impl From<&DeleteTarget> for PersistedDeleteTarget {
+    fn from(target: &DeleteTarget) -> Self {
+        Self {
+            file_id: target.file_id.clone(),
+            file_name: target.file_name.clone(),
+            bytes: target.bytes,
+        }
+    }
+}
+
+/// The full spec mirror. Tag = spec kind; every wire-relevant field rides
+/// along so a recovered job re-stages ops exactly as the original would.
+/// `PersistedDeleteTarget` mirrors one frozen delete target.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PersistedSpec {
@@ -253,6 +299,14 @@ pub enum PersistedSpec {
         expected_sha1: Option<String>,
         expected_bytes: Option<u64>,
     },
+    /// Frozen plan of the permanent-delete job (T017 slice 3): the full
+    /// target list rides with the job; the shell only adds progress.
+    DeleteVersions {
+        connection_id: u64,
+        bucket_id: String,
+        key: String,
+        targets: Vec<PersistedDeleteTarget>,
+    },
 }
 
 /// The shell as it is stored in `transfer_checkpoints.payload_json`.
@@ -263,6 +317,11 @@ pub struct CheckpointPayload {
     /// Multipart progress; `None` for one-shot specs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub large: Option<PersistedLarge>,
+    /// Permanent-delete progress (absorbed ids); `None` for every other
+    /// spec. Kept separate from `large` (per-kind progress stays one
+    /// field per shape — the serde shell stays trivially inspectable).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delete: Option<PersistedDelete>,
 }
 
 impl CheckpointPayload {
@@ -339,6 +398,17 @@ impl From<&JobSpec> for PersistedSpec {
                 delete_source: *delete_source,
                 expected_sha1: expected_sha1.clone(),
                 expected_bytes: *expected_bytes,
+            },
+            JobSpec::DeleteVersions {
+                connection_id,
+                bucket_id,
+                key,
+                targets,
+            } => Self::DeleteVersions {
+                connection_id: *connection_id,
+                bucket_id: bucket_id.clone(),
+                key: key.clone(),
+                targets: targets.iter().map(PersistedDeleteTarget::from).collect(),
             },
             JobSpec::Download {
                 connection_id,
@@ -451,15 +521,39 @@ pub fn spec_from_persisted(persisted: &PersistedSpec) -> Result<JobSpec, String>
             expected_sha1: expected_sha1.clone(),
             destination: destination.as_ref().map(PathBuf::from),
         }),
+        PersistedSpec::DeleteVersions {
+            connection_id,
+            bucket_id,
+            key,
+            targets,
+        } => Ok(JobSpec::DeleteVersions {
+            connection_id: *connection_id,
+            bucket_id: bucket_id.clone(),
+            key: key.clone(),
+            targets: targets
+                .iter()
+                .map(|t| DeleteTarget {
+                    file_id: t.file_id.clone(),
+                    file_name: t.file_name.clone(),
+                    bytes: t.bytes,
+                })
+                .collect::<Vec<_>>()
+                .into(),
+        }),
     }
 }
 
 /// Build the durable shell payload for a job's current state.
-pub fn payload_of(spec: &JobSpec, large: Option<&LargeJobProgress>) -> CheckpointPayload {
+pub fn payload_of(
+    spec: &JobSpec,
+    large: Option<&LargeJobProgress>,
+    delete: Option<&DeleteVersionsProgress>,
+) -> CheckpointPayload {
     CheckpointPayload {
         payload_version: CHECKPOINT_PAYLOAD_VERSION,
         spec: PersistedSpec::from(spec),
         large: large.map(PersistedLarge::from_progress),
+        delete: delete.map(PersistedDelete::from_progress),
     }
 }
 
@@ -470,6 +564,7 @@ pub fn ledger_row_of(job_id: JobId, spec: &JobSpec, large: Option<&LargeJobProgr
         JobSpec::UploadLarge { .. } => "upload_large",
         JobSpec::Download { .. } => "download",
         JobSpec::CopyMove { .. } => "copy_move",
+        JobSpec::DeleteVersions { .. } => "perm_delete",
     };
     let local_path = match spec {
         JobSpec::Upload { source, .. } | JobSpec::UploadLarge { source, .. } => match source {
@@ -482,6 +577,8 @@ pub fn ledger_row_of(job_id: JobId, spec: &JobSpec, large: Option<&LargeJobProgr
             .unwrap_or_default(),
         // Copy/move is server-side — no local path exists to mirror.
         JobSpec::CopyMove { dest_file_name, .. } => dest_file_name.clone(),
+        // Permanent delete: the key IS the remote key; no local path.
+        JobSpec::DeleteVersions { .. } => String::new(),
     };
     let expected_sha1 = match spec {
         JobSpec::Upload { expected_sha1, .. } | JobSpec::UploadLarge { expected_sha1, .. } => {
@@ -491,6 +588,8 @@ pub fn ledger_row_of(job_id: JobId, spec: &JobSpec, large: Option<&LargeJobProgr
         JobSpec::CopyMove { expected_sha1, .. } => {
             expected_sha1.clone().unwrap_or_else(|| "none".to_owned())
         }
+        // Perm-delete has no digest — a content-less operation.
+        JobSpec::DeleteVersions { .. } => "none".to_owned(),
     };
     let (parts_sent, parts_total) = match large {
         Some(progress) => (progress.completed.len() as u64, {
@@ -520,6 +619,7 @@ fn spec_bucket_id(spec: &JobSpec) -> &str {
         JobSpec::Upload { bucket_id, .. }
         | JobSpec::UploadLarge { bucket_id, .. }
         | JobSpec::Download { bucket_id, .. }
+        | JobSpec::DeleteVersions { bucket_id, .. }
         | JobSpec::CopyMove { bucket_id, .. } => bucket_id,
     }
 }
@@ -572,7 +672,7 @@ mod tests {
             completed: vec![(1, "digest1".into())],
             ..Default::default()
         };
-        let payload = payload_of(&multipart_spec("/tmp/large.bin"), Some(&large));
+        let payload = payload_of(&multipart_spec("/tmp/large.bin"), Some(&large), None);
 
         let json = payload.to_json().expect("payload serializes");
         let back = CheckpointPayload::from_json(&json).expect("payload parses");
@@ -640,7 +740,7 @@ mod tests {
             source: PayloadSource::Memory(std::sync::Arc::new(vec![1, 2, 3])),
             expected_sha1: None,
         };
-        let payload = payload_of(&memory_spec, None);
+        let payload = payload_of(&memory_spec, None, None);
         let json = payload.to_json().expect("memory spec serializes");
         let back = CheckpointPayload::from_json(&json).expect("memory spec parses");
         assert!(
@@ -670,7 +770,7 @@ mod tests {
             expected_sha1: "sha".into(),
             destination: None,
         };
-        let payload = payload_of(&download, None);
+        let payload = payload_of(&download, None, None);
         let json = payload.to_json().expect("download spec serializes");
         let back = CheckpointPayload::from_json(&json).expect("download spec parses");
         assert!(
@@ -699,11 +799,11 @@ mod tests {
         let sink = MemoryCheckpoints::new();
         let spec = small_file_spec("/tmp/a.bin");
         let row = ledger_row_of(2, &spec, None);
-        let payload = payload_of(&spec, None).to_json().unwrap();
+        let payload = payload_of(&spec, None, None).to_json().unwrap();
         sink.save(&row, &payload).unwrap();
         let spec_b = small_file_spec("/tmp/b.bin");
         let row_b = ledger_row_of(1, &spec_b, None);
-        sink.save(&row_b, &payload_of(&spec_b, None).to_json().unwrap())
+        sink.save(&row_b, &payload_of(&spec_b, None, None).to_json().unwrap())
             .unwrap();
 
         let loaded = sink.load_all().unwrap();

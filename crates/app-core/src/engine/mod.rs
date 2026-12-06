@@ -43,8 +43,8 @@ pub use executor::{
 };
 pub use history::{DbHistory, NoopHistory, TransferHistory, TransferSummary};
 pub use job::{
-    ConnectionId, JobId, JobKind, JobOutcome, JobSnapshot, JobSpec, JobState, PartSlice,
-    PayloadSource,
+    ConnectionId, DeleteTarget, JobId, JobKind, JobOutcome, JobSnapshot, JobSpec, JobState,
+    PartSlice, PayloadSource,
 };
 pub use recovery::{RecoveryAction, RecoveryOutcome};
 pub use retry::RetryPolicy;

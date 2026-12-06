@@ -263,7 +263,9 @@ impl TransferOpExecutor for TransportExecutor {
                         .await
                         .map_err(ConnectionError::from)?;
                     debug_assert_eq!(del.file_id, file_id);
-                    Ok(OpReceipt::Deleted {})
+                    Ok(OpReceipt::Deleted {
+                        file_id: del.file_id,
+                    })
                 }
                 TransferOp::ListUnfinishedFiles {
                     connection_id,

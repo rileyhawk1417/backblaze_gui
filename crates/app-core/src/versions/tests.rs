@@ -170,3 +170,141 @@ fn seam_errors_cross_verbatim() {
         other => panic!("unexpected: {other:?}"),
     }
 }
+
+// ---------------------------------------------------- T017 slice 2/3 pins
+//
+// The two surface verbs (restore, unhide) and the perm-delete plan freeze
+// share one law family: decisions come from the LIVE walk rows, refusals
+// are typed BEFORE any job exists, and sentences carry the whole reason.
+
+fn listing_of(rows: Vec<VersionEntry>) -> VersionListing {
+    VersionListing {
+        key: "docs/report.txt".to_owned(),
+        rows: rows
+            .into_iter()
+            .map(|e| VersionRow {
+                display_name: crate::db::display_name_of(&e.key),
+                file_id: e.file_id,
+                key: e.key,
+                delete_marker: e.action.as_deref() == Some("hide"),
+                action: e.action,
+                content_length: e.content_length,
+                content_sha1: e.content_sha1,
+                content_type: e.content_type,
+                upload_timestamp: e.upload_timestamp,
+            })
+            .collect(),
+        truncated: false,
+        pages_walked: 1,
+    }
+}
+
+fn rows_for_listing() -> Vec<VersionEntry> {
+    // Newest-head-first wire order: current version, an older version, and
+    // a hide marker from a user delete (each entry already 42 bytes).
+    vec![
+        entry("4_head", "docs/report.txt", Some("upload")),
+        entry("4_old", "docs/report.txt", Some("upload")),
+        entry("4_mark", "docs/report.txt", Some("hide")),
+    ]
+}
+
+#[test]
+fn restore_target_pins_the_named_row_for_copy() {
+    let listing = listing_of(rows_for_listing());
+    let row = restore_target(&listing, "4_old").unwrap();
+    assert_eq!(row.file_id, "4_old");
+    assert_eq!(row.content_sha1, "sha-4_old");
+}
+
+#[test]
+fn restore_target_refuses_markers_and_unknown_ids_loud() {
+    let listing = listing_of(rows_for_listing());
+    match restore_target(&listing, "4_mark").unwrap_err() {
+        RestoreReject::NotRestorable { action } => {
+            assert_eq!(action, "hide");
+            // The sentence names the marker kind and the fix surface.
+            assert!(
+                RestoreReject::NotRestorable {
+                    action: "hide".to_owned()
+                }
+                .sentence("docs/report.txt")
+                .contains("not a restorable version")
+            );
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    assert_eq!(
+        restore_target(&listing, "4_absent"),
+        Err(RestoreReject::NoSuchVersion)
+    );
+    assert!(
+        RestoreReject::NoSuchVersion
+            .sentence("docs/report.txt")
+            .contains("may have moved")
+    );
+}
+
+#[test]
+fn restore_target_refuses_versions_over_the_copy_ceiling() {
+    let mut rows = rows_for_listing();
+    rows[0].content_length = MAX_COPY_FILE_BYTES + 1;
+    let listing = listing_of(rows);
+    match restore_target(&listing, "4_head").unwrap_err() {
+        RestoreReject::TooLargeForServerSideCopy { bytes } => {
+            assert_eq!(bytes, MAX_COPY_FILE_BYTES + 1);
+        }
+        other => panic!("unexpected: {other:?}"),
+    }
+    // Exactly at the ceiling still rides b2_copy_file (<=, decimal 5 GB).
+    let mut rows = rows_for_listing();
+    rows[0].content_length = MAX_COPY_FILE_BYTES;
+    let listing = listing_of(rows);
+    assert!(restore_target(&listing, "4_head").is_ok());
+}
+
+#[test]
+fn unhide_target_needs_a_delete_marker_as_newest_row() {
+    let listing = listing_of(rows_for_listing());
+    assert_eq!(unhide_target(&listing), Err(UnhideReject::NotHidden));
+
+    // The deleted-file stack: the marker IS the newest row.
+    let rows = vec![
+        entry("4_mark", "docs/report.txt", Some("hide")),
+        entry("4_old", "docs/report.txt", Some("upload")),
+    ];
+    let listing = listing_of(rows);
+    let marker = unhide_target(&listing).unwrap();
+    assert_eq!(marker.file_id, "4_mark");
+    assert!(marker.delete_marker);
+    assert!(
+        UnhideReject::NotHidden
+            .sentence("docs/report.txt")
+            .contains("not hidden")
+    );
+}
+
+#[test]
+fn perm_delete_plan_freezes_whole_stack_and_refuses_partial() {
+    let listing = listing_of(rows_for_listing());
+    let rows = perm_delete_targets(&listing).unwrap();
+    assert_eq!(rows.len(), 3, "markers ride along for a full delete");
+
+    let mut truncated = listing_of(rows_for_listing());
+    truncated.truncated = true;
+    assert_eq!(
+        perm_delete_targets(&truncated),
+        Err(PermDeleteReject::WalkIncomplete)
+    );
+    assert!(
+        PermDeleteReject::WalkIncomplete
+            .sentence("docs/report.txt")
+            .contains("partial")
+    );
+
+    let empty = listing_of(vec![]);
+    assert_eq!(
+        perm_delete_targets(&empty),
+        Err(PermDeleteReject::EmptyWalk)
+    );
+}

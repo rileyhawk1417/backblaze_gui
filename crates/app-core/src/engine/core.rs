@@ -103,6 +103,14 @@ pub(super) struct JobRecord {
     /// always restarts at the copy (re-copying accumulates one extra
     /// version — the benign direction per the D5 law).
     pub(super) copy_move: Option<CopyMoveProgress>,
+    /// Permanent-delete progress (`DeleteVersions` only): the absorbed
+    /// target ids from the FROZEN plan. Unlike CopyMove (restart-at-copy,
+    /// where re-copying is the benign direction) a re-delete is NOT
+    /// idempotent-safe — the shell records every absorbed id and the
+    /// loader resumes at the FIRST non-absorbed target. Never rolled
+    /// back, never re-walked (a fresh walk could see versions the frozen
+    /// plan lacks — a silent half-delete).
+    pub(super) delete_versions: Option<DeleteVersionsProgress>,
     /// A task owns this job's lifecycle — either the run_job task (pump
     /// claim) or a settle-cancelled cleanup task (cancelling a paused job).
     /// Cancelled jobs with `owned == false` (paused-then-cancelled) are
@@ -135,6 +143,16 @@ pub struct CopyMoveProgress {
     /// lets the op stream report exhausted (`Ok(None)`). Without it a move
     /// would re-stage the delete forever.
     pub deleted: bool,
+}
+
+/// Permanent-delete progress for one `DeleteVersions` job (T017 slice 3):
+/// the absorbed target ids, in absorb order (plan order guaranteed by the
+/// receipt-order law in `absorb_receipt`). The recovery shell persists
+/// this list after every absorb — a crash resumes at the first target
+/// whose id is NOT here.
+#[derive(Debug, Clone, Default)]
+pub struct DeleteVersionsProgress {
+    pub deleted: Vec<String>,
 }
 
 impl<E: TransferOpExecutor + 'static> EngineHandle<E> {
@@ -266,6 +284,8 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
                         .then(LargeJobProgress::default),
                     copy_move: matches!(spec, JobSpec::CopyMove { .. })
                         .then(CopyMoveProgress::default),
+                    delete_versions: matches!(spec, JobSpec::DeleteVersions { .. })
+                        .then(DeleteVersionsProgress::default),
                     spec,
                     state: JobState::Queued,
                     outcome: None,
@@ -690,11 +710,18 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
 
         let large_now = large_progress_of(&inner, job_id);
         let copy_now = copy_stage_of(&inner, job_id);
+        let delete_now = delete_stage_of(&inner, job_id);
         // A `None` load means the job's op stream is exhausted — every op
         // ran and was absorbed (multipart: the finish receipt is in). For
         // one-shot specs this is unreachable (they always stage exactly one
         // op; completion settles below instead).
-        let (op, prepared_sha1) = match load_op(&spec, large_now.as_ref(), copy_now.as_ref()).await
+        let (op, prepared_sha1) = match load_op(
+            &spec,
+            large_now.as_ref(),
+            copy_now.as_ref(),
+            delete_now.as_ref(),
+        )
+        .await
         {
             Ok(Some(next)) => next,
             Ok(None) => {
@@ -754,8 +781,10 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                 // One-shot specs hold no incremental state. A failed write
                 // is LOGGED and retried at the next part boundary by
                 // overwriting the stale shell wholesale.
-                if matches!(spec, JobSpec::UploadLarge { .. })
-                    && let Err(reason) = persist_checkpoint(&inner, job_id)
+                if matches!(
+                    spec,
+                    JobSpec::UploadLarge { .. } | JobSpec::DeleteVersions { .. }
+                ) && let Err(reason) = persist_checkpoint(&inner, job_id)
                 {
                     eprintln!(
                         "engine: incremental checkpoint persist failed for job {job_id} (retried at next part boundary): {reason}"
@@ -810,12 +839,41 @@ async fn run_job<E: TransferOpExecutor + 'static>(inner: Arc<EngineInner<E>>, jo
                 //    the copy receipt; a pure copy exhausts immediately).
                 //    Settling a move at the copy would silently turn it
                 //    into a copy — never deletes the source.
-                if !matches!(spec, JobSpec::UploadLarge { .. } | JobSpec::CopyMove { .. }) {
+                if !matches!(
+                    spec,
+                    JobSpec::UploadLarge { .. }
+                        | JobSpec::CopyMove { .. }
+                        | JobSpec::DeleteVersions { .. }
+                ) {
                     settle_completed(&inner, job_id);
                     return;
                 }
             }
             Err(err) => {
+                // T017 slice-3 crash-window law: a `not_found` for a
+                // DeleteVersions job's STAGED target means the version is
+                // already gone server-side — the previous process deleted
+                // it and died before its shell persist (or an external
+                // delete raced the job). The goal state for that id
+                // already holds: absorb it honestly and continue — NOT a
+                // failure, NOT a retry. Every other error takes the normal
+                // retry/fail path below.
+                if matches!(spec, JobSpec::DeleteVersions { .. })
+                    && is_version_already_gone(&err)
+                    && let Some(file_id) = staged_unabsorbed_target(&inner, job_id, &spec)
+                {
+                    let receipt = OpReceipt::Deleted { file_id };
+                    if let Err(failure) = absorb_receipt(&inner, job_id, &spec, &receipt) {
+                        settle_failed_with_cleanup(inner.clone(), job_id, failure).await;
+                        return;
+                    }
+                    if let Err(reason) = persist_checkpoint(&inner, job_id) {
+                        eprintln!(
+                            "engine: incremental checkpoint persist failed for job {job_id}: {reason}"
+                        );
+                    }
+                    continue;
+                }
                 let attempts = {
                     let jobs = inner.jobs.lock().expect("engine: jobs lock");
                     jobs.get(&job_id).map(|r| r.attempts).unwrap_or(0)
@@ -867,6 +925,7 @@ async fn load_op(
     spec: &JobSpec,
     large: Option<&LargeJobProgress>,
     copy: Option<&CopyMoveProgress>,
+    delete: Option<&DeleteVersionsProgress>,
 ) -> Result<Option<(TransferOp, Option<String>)>, ConnectionError> {
     // CopyMove stages its OWN copy progress through the loader — the
     // `copy_move` record flag is set at absorb time; the loader needs the
@@ -928,6 +987,42 @@ async fn load_op(
                 // (false, true, _) — delete staged without a copy — cannot
                 // occur: the absorb guard rejects a Deleted receipt for a
                 // job whose copy never absorbed, loud.
+            }
+        }
+        JobSpec::DeleteVersions {
+            connection_id,
+            targets,
+            ..
+        } => {
+            // The plan is frozen at enqueue; delete strictly in wire order
+            // — one `b2_delete_file_version` per unseen target. The shell
+            // (absorbed ids) decides the resume point — restarting from
+            // scratch would re-delete already-deleted versions (irreversible;
+            // only the crash-window not_found tolerance below may absorb a
+            // delete for an already-gone version). Empty plan: an enqueue
+            // bug — the surface refuses empty walks, so fail loud.
+            if targets.is_empty() {
+                return Err(ConnectionError::InvalidResponse {
+                    what: "permanent-delete job has an empty plan (enqueue bug)".into(),
+                });
+            }
+            let progress = delete.ok_or_else(|| ConnectionError::InvalidResponse {
+                what: "permanent-delete job has no progress record (enqueue bug)".into(),
+            })?;
+            match targets
+                .iter()
+                .position(|t| !progress.deleted.iter().any(|id| id == &t.file_id))
+            {
+                // Every frozen target absorbed — stream exhausted.
+                None => Ok(None),
+                Some(index) => Ok(Some((
+                    TransferOp::DeleteFile {
+                        connection_id: *connection_id,
+                        file_id: targets[index].file_id.clone(),
+                        file_name: targets[index].file_name.clone(),
+                    },
+                    None,
+                ))),
             }
         }
         JobSpec::UploadLarge {
@@ -1101,6 +1196,17 @@ fn copy_stage_of<E: TransferOpExecutor>(
     jobs.get(&job_id)?.copy_move.as_ref().cloned()
 }
 
+/// Permanent-delete progress snapshot (DeleteVersions only) — the loader's
+/// resume point after a crash/pause: the first plan target whose id is not
+/// yet absorbed.
+fn delete_stage_of<E: TransferOpExecutor>(
+    inner: &Arc<EngineInner<E>>,
+    job_id: JobId,
+) -> Option<DeleteVersionsProgress> {
+    let jobs = inner.jobs.lock().expect("engine: jobs lock");
+    jobs.get(&job_id)?.delete_versions.as_ref().cloned()
+}
+
 /// Absorb a verified receipt into job state. Returns Err on structural
 /// mismatches (receipt for the wrong op shape, unknown file id) — those are
 /// executor-contract bugs and fail loud, never retry.
@@ -1135,26 +1241,79 @@ fn absorb_receipt<E: TransferOpExecutor>(
             stage.copied = true;
             *bytes
         }
-        OpReceipt::Deleted {} => {
-            // The delete leg has no content; mark the stage so the stream
-            // can exhaust, and guard the stage order (loud on wrong shapes).
-            let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
-            let record = jobs
-                .get_mut(&job_id)
-                .ok_or_else(|| "job record vanished".to_string())?;
-            let stage = record
-                .copy_move
-                .as_mut()
-                .ok_or_else(|| "delete receipt for a non-copy/move job".to_string())?;
-            if !stage.copied {
-                return Err("delete receipt before the copy was absorbed (contract bug)".to_string());
+        OpReceipt::Deleted { file_id } => match spec {
+            // Copy/move delete leg: stage-flag flow, plus the new id law —
+            // the receipt must name the job's OWN source version (a stray
+            // delete under a move is a wire-contract bug, loud).
+            JobSpec::CopyMove { source_file_id, .. } => {
+                let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+                let record = jobs
+                    .get_mut(&job_id)
+                    .ok_or_else(|| "job record vanished".to_string())?;
+                let stage = record
+                    .copy_move
+                    .as_mut()
+                    .ok_or_else(|| "delete receipt for a non-copy/move job".to_string())?;
+                if !stage.copied {
+                    return Err(
+                        "delete receipt before the copy was absorbed (contract bug)".to_string(),
+                    );
+                }
+                if stage.deleted {
+                    return Err("executor deleted the same job twice (contract bug)".to_string());
+                }
+                if file_id != source_file_id {
+                    return Err(format!(
+                        "delete receipt names {file_id}, expected move source {source_file_id} (contract bug)"
+                    ));
+                }
+                stage.deleted = true;
+                0
             }
-            if stage.deleted {
-                return Err("executor deleted the same job twice (contract bug)".to_string());
+            // Permanent delete: absorb ONE plan target per receipt, in the
+            // plan's frozen order. The receipt must name exactly the first
+            // non-absorbed target — an absorbed id again (double delete),
+            // a not-yet-staged later target, or a foreign id are all
+            // contract bugs, loud. Bytes accumulate (multipart pattern —
+            // the arm sums and publishes; record_progress would SET and
+            // clobber the accumulated total).
+            JobSpec::DeleteVersions { targets, .. } => {
+                let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
+                let record = jobs
+                    .get_mut(&job_id)
+                    .ok_or_else(|| "job record vanished".to_string())?;
+                let progress = record
+                    .delete_versions
+                    .as_mut()
+                    .ok_or_else(|| "delete receipt for a non-perm-delete job".to_string())?;
+                let index = targets
+                    .iter()
+                    .position(|t| !progress.deleted.iter().any(|id| id == &t.file_id))
+                    .ok_or_else(|| {
+                        "executor deleted more versions than the plan holds (contract bug)"
+                            .to_string()
+                    })?;
+                if targets[index].file_id != *file_id {
+                    return Err(format!(
+                        "delete receipt names {file_id} but the staged target was {} (delete-order violation/contract bug)",
+                        targets[index].file_id
+                    ));
+                }
+                progress.deleted.push(file_id.clone());
+                let bytes_total = record.spec.bytes_total();
+                record.bytes_done += targets[index].bytes;
+                let done = record.bytes_done;
+                inner.events.publish(Arc::new(TransferEvent::Progress {
+                    job_id,
+                    bytes_done: done,
+                    bytes_total,
+                }));
+                0
             }
-            stage.deleted = true;
-            0
-        }
+            _ => {
+                return Err("delete receipt for a non-delete job shape (contract bug)".to_string())
+            }
+        },
         OpReceipt::LargeFileStarted { file_id } => {
             let mut jobs = inner.jobs.lock().expect("engine: jobs lock");
             let record = jobs
@@ -1694,7 +1853,10 @@ fn verify_integrity(
             }
             Ok(())
         }
-        (JobSpec::CopyMove { .. }, OpReceipt::Deleted {}) => Ok(()),
+        (JobSpec::CopyMove { .. }, OpReceipt::Deleted { .. }) => Ok(()),
+        // Perm-delete receipts carry no digestable content — the id/order
+        // laws live in the absorb (T017 slice 3).
+        (JobSpec::DeleteVersions { .. }, OpReceipt::Deleted { .. }) => Ok(()),
         (JobSpec::Upload { .. }, OpReceipt::Cancelled { .. })
         | (JobSpec::Download { .. }, OpReceipt::Cancelled { .. })
         | (JobSpec::UploadLarge { .. }, OpReceipt::Cancelled { .. })
@@ -1729,7 +1891,11 @@ fn checkpoint_snapshot<E: TransferOpExecutor>(
             format!("checkpoint: job {job_id} already reaped (settled by a racer)")
         })?;
         let row = ledger_row_of(job_id, &record.spec, record.large.as_ref());
-        let payload = payload_of(&record.spec, record.large.as_ref());
+        let payload = payload_of(
+            &record.spec,
+            record.large.as_ref(),
+            record.delete_versions.as_ref(),
+        );
         let json = payload
             .to_json()
             .map_err(|e| format!("checkpoint: serializing shell for job {job_id}: {e}"))?;
@@ -1749,6 +1915,34 @@ fn persist_checkpoint<E: TransferOpExecutor>(
         .checkpoints
         .save(&row, &json)
         .map_err(|e| format!("checkpoint: persisting job {job_id}: {e}"))
+}
+
+/// T017 slice-3 crash-window classification: a delete that came back
+/// `not_found` for a version that WAS staged. Only the documented b2
+/// `not_found` code matches — any transport failure or other API error
+/// stays a real error (retry/fail path). `Downloaded`-style silent
+/// success is impossible: this only ever runs on the Err path.
+fn is_version_already_gone(err: &ConnectionError) -> bool {
+    matches!(err, ConnectionError::B2 { code, .. } if code == "not_found")
+}
+
+/// The file id of the FIRST non-absorbed plan target (None = plan already
+/// fully absorbed) — the crash-window tolerance's absorb target. Reuses
+/// the loader's own position logic; it can only be Some when a delete is
+/// genuinely staged next.
+fn staged_unabsorbed_target<E: TransferOpExecutor>(
+    inner: &Arc<EngineInner<E>>,
+    job_id: JobId,
+    spec: &JobSpec,
+) -> Option<String> {
+    let JobSpec::DeleteVersions { targets, .. } = spec else {
+        return None;
+    };
+    let progress = delete_stage_of(inner, job_id)?;
+    targets
+        .iter()
+        .position(|t| !progress.deleted.iter().any(|id| id == &t.file_id))
+        .map(|index| targets[index].file_id.clone())
 }
 
 fn retry_reason(err: &ConnectionError) -> String {

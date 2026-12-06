@@ -17,8 +17,7 @@ use std::sync::Arc;
 
 use crate::frb_generated::StreamSink;
 
-use super::app_surface::BridgeError;
-use super::app_surface::ConnectionHandle;
+use super::app_surface::{BridgeError, ConnectionHandle, get_app_capabilities};
 
 /// The process' ONE engine handle. Dart calls this once and holds the
 /// opaque object; every method forwards into the shared engine.
@@ -173,6 +172,76 @@ impl TransferEngineHandle {
             &key_prefix,
             &new_prefix,
         )?)
+    }
+
+    /// Restore ONE version of `key` onto the key's own name (T017 slice 2):
+    /// a pure-copy engine job — nothing is ever deleted (version-
+    /// accumulation law; the "drop newer" idea was rejected as data loss).
+    /// The walk + pin + refusals (markers, >5 GB) happen app-core-side from
+    /// the LIVE stack. Capability-gated like the history panel.
+    pub fn enqueue_restore_version(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        key: String,
+        version_file_id: String,
+    ) -> Result<u64, BridgeError> {
+        if !get_app_capabilities().version_management {
+            return Err(BridgeError::Local {
+                message: "version history is disabled in this build \
+                          (version_management capability is off)"
+                    .to_owned(),
+            });
+        }
+        Ok(self.inner.enqueue_restore_version(
+            engine_connection_id,
+            bucket_id,
+            key,
+            version_file_id,
+        )?)
+    }
+
+    /// Restore-a-deleted-file (T017 slice 2): delete the name's hide-
+    /// marker version (b2's own unhide semantics). Instant, non-
+    /// destructive; refuses loud unless the newest row IS the marker.
+    pub fn unhide_file(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        key: String,
+    ) -> Result<(), BridgeError> {
+        if !get_app_capabilities().version_management {
+            return Err(BridgeError::Local {
+                message: "version history is disabled in this build \
+                          (version_management capability is off)"
+                    .to_owned(),
+            });
+        }
+        self.inner
+            .unhide_file(engine_connection_id, bucket_id, key)?;
+        Ok(())
+    }
+
+    /// Permanent delete of ONE key (T017 slice 3): one engine job over the
+    /// frozen COMPLETE versions walk — truncated or empty walks refuse
+    /// loud app-core-side; hide markers ride along so the name dies fully.
+    /// The confirm dialog (UI slice) owns the destructive language.
+    pub fn enqueue_delete_key_permanently(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        key: String,
+    ) -> Result<u64, BridgeError> {
+        if !get_app_capabilities().version_management {
+            return Err(BridgeError::Local {
+                message: "version history is disabled in this build \
+                          (version_management capability is off)"
+                    .to_owned(),
+            });
+        }
+        Ok(self
+            .inner
+            .enqueue_delete_key_permanently(engine_connection_id, bucket_id, key)?)
     }
 
     pub fn pause_job(&self, job_id: u64) -> Result<bool, BridgeError> {
@@ -393,6 +462,10 @@ pub enum JobKindDto {
     /// delete stages only after the copy receipt; recovery restarts at the
     /// copy — data-loss toward MORE copies, never fewer).
     Move,
+    /// Permanent delete of ONE key's whole version stack — one wire delete
+    /// per frozen plan target (versions + hide markers), resumed from the
+    /// absorb shell after a crash. Irreversible once each target lands.
+    PermDelete,
 }
 
 impl From<JobKind> for JobKindDto {
@@ -402,6 +475,7 @@ impl From<JobKind> for JobKindDto {
             JobKind::Download => JobKindDto::Download,
             JobKind::Copy => JobKindDto::Copy,
             JobKind::Move => JobKindDto::Move,
+            JobKind::PermDelete => JobKindDto::PermDelete,
         }
     }
 }

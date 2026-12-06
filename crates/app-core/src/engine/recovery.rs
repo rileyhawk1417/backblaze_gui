@@ -29,7 +29,10 @@ use super::history::TransferSummary;
 use super::checkpoint::{
     CHECKPOINT_PAYLOAD_VERSION, CheckpointPayload, CheckpointSink, LoadedLedger, PersistedSpec,
 };
-use super::core::{CopyMoveProgress, EngineHandle, EngineInner, JobRecord, LargeJobProgress};
+use super::core::{
+    CopyMoveProgress, DeleteVersionsProgress, EngineHandle, EngineInner, JobRecord,
+    LargeJobProgress,
+};
 use super::events::TransferEvent;
 use super::executor::{OpReceipt, ProgressReporter, TransferOp};
 use super::job::{ConnectionId, JobSpec, JobState, PartSlice};
@@ -208,6 +211,15 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
         (PersistedSpec::UploadLarge { .. }, None) => Some(LargeJobProgress::default()),
         _ => None,
     };
+    // A resumed perm-delete continues AT the first non-absorbed target —
+    // the shell IS the resume point (T017 slice-3 irreversibility law: no
+    // restart-at-scratch, unlike the copy's benign re-copy). The shell is
+    // always present for a DeleteVersions row (initial persist lands it).
+    let delete_progress = match (&payload.spec, &payload.delete) {
+        (PersistedSpec::DeleteVersions { .. }, Some(persisted)) => Some(persisted.to_progress()),
+        (PersistedSpec::DeleteVersions { .. }, None) => Some(DeleteVersionsProgress::default()),
+        _ => None,
+    };
 
     // Display bytes: completed parts' plan bytes (multipart), else 0 — the
     // claim's byte reset covers the fresh-run path.
@@ -228,6 +240,7 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
                 attempts: 0,
                 large,
                 copy_move,
+                delete_versions: delete_progress,
                 owned: false,
             },
         );
@@ -367,14 +380,24 @@ fn ledger_matches_shell(kind: &str, payload: &CheckpointPayload) -> bool {
         PersistedSpec::UploadLarge { .. } => "upload_large",
         PersistedSpec::Download { .. } => "download",
         PersistedSpec::CopyMove { .. } => "copy_move",
+        PersistedSpec::DeleteVersions { .. } => "perm_delete",
     };
     if kind != shell_kind {
         return false;
     }
     // Multipart shell always carries progress; one-shot never does.
+    // Same law for perm-delete: its delete progress always rides the shell.
     matches!(
-        (payload.large.is_some(), shell_kind),
-        (true, "upload_large") | (false, "upload") | (false, "download") | (false, "copy_move")
+        (
+            payload.large.is_some(),
+            payload.delete.is_some(),
+            shell_kind
+        ),
+        (true, _, "upload_large")
+            | (_, true, "perm_delete")
+            | (false, _, "upload")
+            | (false, _, "download")
+            | (false, _, "copy_move")
     )
 }
 
@@ -393,6 +416,8 @@ fn multipart_bytes_total(payload: &CheckpointPayload) -> u64 {
         (PersistedSpec::UploadLarge { plan, .. }, Some(_)) => {
             into_parts(plan).iter().map(|p| p.len).sum()
         }
+        // Perm-delete: the frozen plan's byte budget (markers contribute 0).
+        (PersistedSpec::DeleteVersions { targets, .. }, _) => targets.iter().map(|t| t.bytes).sum(),
         (
             PersistedSpec::Upload { .. }
             | PersistedSpec::Download { .. }

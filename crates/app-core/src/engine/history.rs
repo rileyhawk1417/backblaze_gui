@@ -135,6 +135,16 @@ pub fn summary_of(spec: &JobSpec, job_id: u64, outcome: &JobOutcome) -> Transfer
             dest_file_name.clone(),
             spec.bytes_total(),
         ),
+        // History row for a permanent delete: the emptied key in the key
+        // column; the bytes are the frozen plan's budget — the amount of
+        // stored data the job is set to remove (T017 slice 3).
+        JobSpec::DeleteVersions { bucket_id, key, .. } => (
+            "perm_delete",
+            bucket_id.clone(),
+            key.clone(),
+            String::new(),
+            spec.bytes_total(),
+        ),
     };
     let (outcome, error) = match outcome {
         JobOutcome::Completed => ("completed", None),

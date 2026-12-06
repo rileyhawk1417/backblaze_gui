@@ -16,9 +16,9 @@ use tokio::sync::watch;
 use crate::ConnectionError;
 use crate::engine::{BudgetConfig, Budgets};
 use crate::engine::{
-    EngineHandle, JobSpec, OpFuture, OpReceipt, PartSlice, PayloadSource, ProgressReporter,
-    RetryPolicy, TransferEvent, TransferHistory, TransferOp, TransferOpExecutor, TransferSummary,
-    UnfinishedFile,
+    DeleteTarget, EngineHandle, JobSpec, OpFuture, OpReceipt, PartSlice, PayloadSource,
+    ProgressReporter, RetryPolicy, TransferEvent, TransferHistory, TransferOp, TransferOpExecutor,
+    TransferSummary, UnfinishedFile,
 };
 
 const DOWNLOAD_BODY: &[u8] = b"engine-fake-download-body";
@@ -434,7 +434,9 @@ impl TransferOpExecutor for Fake {
                         .lock()
                         .expect("fake: copied ids")
                         .push((file_id.clone(), file_name.clone()));
-                    Ok(OpReceipt::Deleted {})
+                    Ok(OpReceipt::Deleted {
+                        file_id: file_id.clone(),
+                    })
                 }
                 TransferOp::ListUnfinishedFiles {
                     connection_id,
@@ -1164,6 +1166,197 @@ async fn requeue_failed_job_runs_fresh() {
             ..
         }
     )));
+}
+
+// --------------------------------------------- T017 slice 3 (perm delete)
+//
+// DeleteVersions engine laws: one wire delete per frozen target in plan
+// order; honest not_found tolerance (a version that vanished since the
+// walk is absorbed, never re-issued); kill-resume at the FIRST non-
+// absorbed target (irreversibility law — no restart-from-scratch); cancel
+// settles with exactly the work that was done.
+
+fn perm_delete_spec(targets: &[(&str, &str, u64)]) -> JobSpec {
+    JobSpec::DeleteVersions {
+        connection_id: 1,
+        bucket_id: "bucket-test".into(),
+        key: "docs/report.txt".into(),
+        targets: targets
+            .iter()
+            .map(|(id, name, bytes)| DeleteTarget {
+                file_id: (*id).into(),
+                file_name: (*name).into(),
+                bytes: *bytes,
+            })
+            .collect::<Vec<_>>()
+            .into(),
+    }
+}
+
+fn perm_delete_plan() -> Vec<(&'static str, &'static str, u64)> {
+    // Wire order: versions first, hide marker LAST (the walk law).
+    vec![
+        ("4_v1", "docs/report.txt", 150),
+        ("4_v2", "docs/report.txt", 150),
+        ("4_m_marker", "docs/report.txt", 0),
+    ]
+}
+
+#[tokio::test]
+async fn perm_delete_deletes_every_version_in_plan_order() {
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(1, 1), no_retry(), 256);
+    let id = engine.enqueue(perm_delete_spec(&perm_delete_plan()));
+
+    assert!(fake.wait_started(1, Duration::from_secs(3)).await);
+    fake.release(3);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+
+    // Every row the walk saw dies — regular versions AND the marker —
+    // in wire order (receipts absorb one-at-a-time; a reordered flow
+    // would violate the crash-window law).
+    assert_eq!(
+        fake.copied_source_ids(),
+        perm_delete_plan()
+            .iter()
+            .map(|(id, name, _)| ((*id).to_string(), (*name).to_string()))
+            .collect::<Vec<_>>(),
+        "all versions deleted, exact plan order"
+    );
+
+    // Byte honesty: the frozen plan sum is the job budget, and one marker
+    // row carries 0 bytes (nothing to count for a name entry).
+    let expected: u64 = perm_delete_plan().iter().map(|(_, _, b)| b).sum();
+    assert_eq!(snap.bytes_done, expected);
+    assert_eq!(snap.bytes_total, expected);
+    assert_eq!(snap.kind, crate::engine::JobKind::PermDelete);
+}
+
+#[tokio::test]
+async fn perm_delete_not_found_crash_window_is_absorbed_and_continues() {
+    // Law: between the enqueue walk and the delete call, the version may
+    // have vanished (B2 GC, race). The exact `not_found` code for the
+    // STAGED target is absorbed honestly — no retry storm, no fake re-
+    // delete — and the job moves to the next target.
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(1, 1), no_retry(), 256);
+    let id = engine.enqueue(perm_delete_spec(&perm_delete_plan()));
+
+    assert!(fake.wait_started(1, Duration::from_secs(3)).await);
+    fake.stage_failure(b2(400, "not_found", None));
+    fake.release(1);
+    assert!(fake.wait_started(2, Duration::from_secs(3)).await);
+    fake.release(2);
+    let snap = engine.settled(id).await;
+
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+    // The fake records EVERY receipt it builds, even one a plan error will
+    // reject (side effects fire before the popped plan is applied) — so the
+    // failed v1 delete is present too. The tolerance proof: with the
+    // failure absorbed, t1 AND the marker still ran and the job COMPLETED
+    // (a non-tolerant engine would have died at t0: no_retry, trace [v1]).
+    assert_eq!(
+        fake.copied_source_ids(),
+        perm_delete_plan()
+            .iter()
+            .map(|(id, name, _)| ((*id).to_string(), (*name).to_string()))
+            .collect::<Vec<_>>(),
+        "exact plan order, no re-issue of the absorbed target"
+    );
+    assert_eq!(fake.calls(), 3, "one call per plan row, zero re-issues");
+}
+
+#[tokio::test]
+async fn perm_delete_kill_resumes_at_first_non_absorbed_target() {
+    // Irreversibility law: deletes already absorbed stay absorbed — the
+    // resumed shell replays ONLY the tail (never re-deletes a version,
+    // never re-walks to find leftovers). Bytes: the receipt shell carries
+    // the absorbed work.
+    use crate::engine::{MemoryCheckpoints, NoopHistory, RecoveryAction};
+    let sink = Arc::new(MemoryCheckpoints::new());
+
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start_durable(
+        fake.clone(),
+        test_budgets(1, 1),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    let id = engine.enqueue(perm_delete_spec(&perm_delete_plan()));
+
+    // Absorb exactly the first target, park the second, kill.
+    assert!(fake.wait_started(1, Duration::from_secs(3)).await);
+    fake.release(1);
+    assert!(fake.wait_started(2, Duration::from_secs(3)).await);
+    drop(engine); // kill mid-delete (t1 parked at the gate)
+
+    let fake2 = Fake::new(vec![]);
+    let (engine2, outcomes) = EngineHandle::recover_durable(
+        fake2.clone(),
+        test_budgets(1, 1),
+        no_retry(),
+        256,
+        Arc::new(NoopHistory),
+        sink.clone(),
+    );
+    assert_eq!(outcomes.len(), 1);
+    assert!(matches!(
+        outcomes[0].action,
+        RecoveryAction::ResumedAsPaused
+    ));
+    assert_eq!(
+        engine2.snapshot(id).unwrap().bytes_done,
+        0,
+        "claim-time byte reset — the rerun re-accumulates from its own absorbs"
+    );
+    assert!(engine2.resume(id), "recovered delete job resumes");
+    fake2.release(2); // t1 tail + marker tail
+    let snap = engine2.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Completed));
+
+    // The NEW executor only ever saw the tail — v1's delete lives in the
+    // absorb shell, NOT in a replayed call. On Done the engine normalizes
+    // bytes_done to the plan total (absolute law: every planned byte of
+    // the key really is gone — the shell's v1 counts too).
+    let tail: Vec<String> = fake2
+        .copied_source_ids()
+        .into_iter()
+        .map(|(id, _)| id)
+        .collect();
+    assert_eq!(tail, vec!["4_v2".to_string(), "4_m_marker".to_string()]);
+    assert_eq!(snap.bytes_done, 300);
+    assert_eq!(snap.bytes_total, 300);
+}
+
+#[tokio::test]
+async fn perm_delete_cancel_mid_delete_absorbs_then_settles_cancelled() {
+    // Checkpoint law: the engine does not interrupt the op — cancel parks
+    // the job, release(1) lets the in-flight v1 delete return, its receipt
+    // absorbs HONESTLY (that version really died), and the loop head gate
+    // refuses the remaining tail. Exactly one version less than the plan.
+    let fake = Fake::new(vec![]);
+    let engine = EngineHandle::start(fake.clone(), test_budgets(1, 1), no_retry(), 256);
+    let id = engine.enqueue(perm_delete_spec(&perm_delete_plan()));
+
+    assert!(fake.wait_started(1, Duration::from_secs(3)).await);
+    assert!(engine.cancel(id), "delete cancel accepted");
+    fake.release(1);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+    assert_eq!(snap.outcome, Some(crate::engine::JobOutcome::Cancelled));
+    assert_eq!(
+        fake.copied_source_ids(),
+        vec![("4_v1".to_string(), "docs/report.txt".to_string())],
+        "only the in-flight delete really ran"
+    );
+    assert_eq!(snap.bytes_done, 150);
+    assert_eq!(fake.calls(), 1, "the tail never staged");
 }
 
 // ------------------------------------------------- claim-time byte reset

@@ -136,9 +136,14 @@ pub enum OpReceipt {
         sha1: Option<String>,
         bytes: u64,
     },
-    /// Delete receipt — `{fileId, fileName}` only (live 2026-12-06); no
-    /// progress content.
-    Deleted {},
+    /// Delete receipt — `{fileId, fileName}` (live 2026-12-06). The id
+    /// comes along as of T017 slice 3: permanent-delete jobs delete MANY
+    /// versions in one job, so the absorb needs to know WHICH staged
+    /// target this receipt settles (out-of-order / stray ids fail loud).
+    Deleted {
+        /// The server-echoed deleted version id (`fileId`).
+        file_id: String,
+    },
     Cancelled {
         /// true when the server acknowledged the cancel; false = "nothing to
         /// cancel" (file already gone) — both settle the job as
@@ -172,7 +177,7 @@ impl OpReceipt {
             OpReceipt::Copied { bytes, .. } => *bytes,
             OpReceipt::LargeFileStarted { .. }
             | OpReceipt::LargeFileFinished { .. }
-            | OpReceipt::Deleted {}
+            | OpReceipt::Deleted { .. }
             | OpReceipt::UnfinishedListed { .. }
             | OpReceipt::Cancelled { .. } => 0,
         }
@@ -205,8 +210,8 @@ impl std::fmt::Display for OpReceipt {
             OpReceipt::Copied { file_id, bytes, .. } => {
                 write!(f, "copied to {file_id} ({bytes} B)")
             }
-            OpReceipt::Deleted {} => {
-                write!(f, "deleted one source version")
+            OpReceipt::Deleted { file_id } => {
+                write!(f, "deleted version {file_id}")
             }
             OpReceipt::Cancelled { acknowledged } => {
                 write!(f, "cancelled (acknowledged={acknowledged})")
