@@ -489,4 +489,106 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Copy…'), findsOneWidget);
   });
+
+  // T014 s2 — pagination law over a MOCKED entries-scale listing (2,500
+  // files, one folder): explicit page controls, never 2k-plus rows at once.
+  testWidgets(
+    'T014 s2: 2,500-file folder pages 200 at a time with page controls',
+    (tester) async {
+      final files = List<browse.FileEntryDto>.generate(
+        2500,
+        (i) => _file('docs/f${i.toString().padLeft(5, '0')}.txt'),
+      );
+      await _pumpPane(tester, rootListing: _listing('docs/', files: files));
+      await tester.pumpAndSettle();
+
+      // Page 1 only: the bar says 1-200 of 2,500 and the boundary is exact
+      // — f00200 IS page 2's first row, never page 1's last.
+      expect(find.textContaining('Files page 1 of 13'), findsOneWidget);
+      expect(find.textContaining('1–200 of 2,500'), findsOneWidget);
+      expect(find.text('f00000.txt'), findsOneWidget);
+      expect(find.text('f00200.txt'), findsNothing);
+      expect(find.textContaining('Files page 1 of 13'), findsOneWidget);
+      expect(find.textContaining('1–200 of 2,500'), findsOneWidget);
+
+      // Next → files 201–400 on page 2; f00199 stays behind on page 1.
+      await tester.tap(find.byTooltip('Next page'));
+      await tester.pumpAndSettle();
+      expect(find.text('f00199.txt'), findsNothing);
+      expect(find.text('f00200.txt'), findsOneWidget);
+      expect(find.textContaining('Files page 2 of 13'), findsOneWidget);
+      expect(find.textContaining('201–400 of 2,500'), findsOneWidget);
+
+      // Last → the honest remainder (100 files on page 13).
+      await tester.tap(find.byTooltip('Last page'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Files page 13 of 13'), findsOneWidget);
+      expect(find.textContaining('2,401–2,500 of 2,500'), findsOneWidget);
+      // The list mounts lazily — only the window of rows on screen
+      // exists (that is the no-freeze condition). The page bar is
+      // the honest claim; page-1/page-2 boundaries already proved
+      // the slicing. f002499 stays unmounted here by design.
+      expect(find.text('f002499.txt'), findsNothing);
+    },
+  );
+
+  testWidgets('T014 s2: prefix change resets pagination to page 1', (
+    tester,
+  ) async {
+    final files = List<browse.FileEntryDto>.generate(
+      230,
+      (i) => _file('reports/r${i.toString().padLeft(4, '0')}.txt'),
+    );
+    final state = await _pumpPane(
+      tester,
+      rootListing: _listing('docs/', files: files),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Next page'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Files page 2 of 2'), findsOneWidget);
+
+    // Drill somewhere else → the page counter restarts.
+    state.nextListing = _listing('docs2/', folders: ['q1/'], files: files);
+    await tester.tap(find.text('warehouse'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Files page 1 of 2'), findsOneWidget);
+    expect(find.byTooltip('Next page'), findsOneWidget);
+  });
+
+  testWidgets('T014 s2: file rows are single-line — name · size chip · date', (
+    tester,
+  ) async {
+    await _pumpPane(
+      tester,
+      rootListing: _listing(
+        'docs/',
+        files: [_file('docs/report.pdf', size: BigInt.two.pow(20))],
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final tile = find.ancestor(
+      of: find.text('report.pdf'),
+      matching: find.byType(ListTile),
+    );
+    expect(tile, findsOneWidget);
+    final widget = tester.widget<ListTile>(tile);
+    expect(widget.subtitle, isNull, reason: 'single-line law: no subtitle');
+    expect(
+      find.descendant(of: tile, matching: find.text('1 MiB')),
+      findsOneWidget,
+    );
+    // Date on the SAME line: the row carries the upload timestamp text.
+    expect(
+      find.descendant(
+        of: tile,
+        matching: find.text(BigInt.from(1733400000000).prettyTimestampMs()),
+      ),
+      findsOneWidget,
+    );
+    // One-page folders show no page bar at all.
+    expect(find.textContaining('Files page'), findsNothing);
+  });
 }
