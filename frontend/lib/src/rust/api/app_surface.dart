@@ -8,6 +8,7 @@ import 'browse_surface.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'transfer_surface.dart';
+import 'trash_surface.dart';
 import 'versions_surface.dart';
 part 'app_surface.freezed.dart';
 
@@ -78,6 +79,11 @@ abstract class ConnectionHandle implements RustOpaqueInterface {
     required String prefix,
     required bool forceRefresh,
   });
+
+  /// The trash listing as a live walk (no cache — trash contents change
+  /// with every delete/restore/purge; the T014 freshness machinery is
+  /// deliberately not reused, the T017 slice-1 decision applies here too).
+  Future<TrashListingDto> listTrash({required String bucketId});
 
   /// Display/decision snapshot of the succeeded authorize.
   Future<ConnectionProfileDto> profile();

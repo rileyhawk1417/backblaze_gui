@@ -106,6 +106,16 @@ pub struct ConnectionProfile {
     pub allowed_bucket_ids: Vec<String>,
 }
 
+impl ConnectionProfile {
+    /// T028 slice 2: managing the trash lifecycle rule rides
+    /// `b2_update_bucket` — needs the `writeBuckets` grant on the key.
+    /// WITHOUT it: loud read-only fallback (observe the observed rule;
+    /// the UI says "managed in the web console"), never silent pretend.
+    pub fn can_write_buckets(&self) -> bool {
+        self.allowed_capabilities.iter().any(|c| c == "writeBuckets")
+    }
+}
+
 /// Page of file names in a bucket + the two-cursor... no: names list uses
 /// ONE cursor (`nextFileName`). Versions listing (two cursors) is a later
 /// slice; this facade stays at the shell's needs.
@@ -403,6 +413,23 @@ mod tests {
         assert_eq!(out.warnings.len(), 1);
         assert!(out.warnings[0].contains("secure storage"));
         assert_eq!(out.rows_deleted, 1, "db step still ran");
+    }
+
+    /// T028 slice 2: the recycle-bin rule gate — exact wire grant string.
+    #[test]
+    fn write_buckets_capability_reads_the_wire_grant() {
+        let mk = |caps: &[&str]| ConnectionProfile {
+            account_id: "acct".into(),
+            api_url: "https://api".into(),
+            s3_api_url: "https://s3".into(),
+            download_url: "https://dl".into(),
+            allowed_capabilities: caps.iter().map(|c| c.to_string()).collect(),
+            allowed_bucket_id: None,
+            allowed_bucket_name: None,
+            allowed_bucket_ids: vec![],
+        };
+        assert!(mk(&["listBuckets", "writeBuckets"]).can_write_buckets());
+        assert!(!mk(&["listFiles", "readBucketEncryption"]).can_write_buckets());
     }
 
     /// Forgetting something never saved: everything absent — quiet success,

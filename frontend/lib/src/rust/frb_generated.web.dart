@@ -11,6 +11,7 @@ import 'api/boundary_lab.dart';
 import 'api/browse_surface.dart';
 import 'api/simple.dart';
 import 'api/transfer_surface.dart';
+import 'api/trash_surface.dart';
 import 'api/vault_surface.dart';
 import 'api/versions_surface.dart';
 import 'dart:async';
@@ -253,6 +254,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TrashItemDto> dco_decode_list_trash_item_dto(dynamic raw);
+
+  @protected
   List<VersionRowDto> dco_decode_list_version_row_dto(dynamic raw);
 
   @protected
@@ -290,6 +294,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TransferHistoryRowDto dco_decode_transfer_history_row_dto(dynamic raw);
+
+  @protected
+  TrashItemDto dco_decode_trash_item_dto(dynamic raw);
+
+  @protected
+  TrashListingDto dco_decode_trash_listing_dto(dynamic raw);
 
   @protected
   int dco_decode_u_16(dynamic raw);
@@ -554,6 +564,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TrashItemDto> sse_decode_list_trash_item_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<VersionRowDto> sse_decode_list_version_row_dto(
     SseDeserializer deserializer,
   );
@@ -603,6 +618,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   TransferHistoryRowDto sse_decode_transfer_history_row_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  TrashItemDto sse_decode_trash_item_dto(SseDeserializer deserializer);
+
+  @protected
+  TrashListingDto sse_decode_trash_listing_dto(SseDeserializer deserializer);
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -924,6 +945,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_trash_item_dto(
+    List<TrashItemDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_version_row_dto(
     List<VersionRowDto> self,
     SseSerializer serializer,
@@ -986,6 +1013,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_transfer_history_row_dto(
     TransferHistoryRowDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_trash_item_dto(TrashItemDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_trash_listing_dto(
+    TrashListingDto self,
     SseSerializer serializer,
   );
 

@@ -14,6 +14,7 @@ pub mod engine;
 pub mod engine_surface;
 pub mod error_sentences;
 pub mod transport;
+pub mod trash;
 pub mod vault;
 pub mod versions;
 
