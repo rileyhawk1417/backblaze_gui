@@ -68,7 +68,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
 | ID | Task | Status | Depends on |
 |---|---|---|---|
-| [T016](tasks/T016-copy-move-rename.md) | Copy / move / rename + multi-object fan-out | not-started | T014, T007 |
+| [T016](tasks/T016-copy-move-rename.md) | Copy / move / rename + multi-object fan-out | slice 1 landed (engine copy/move/rename + folder-move batch, 92aa95c) | T014, T007 |
 | [T017](tasks/T017-version-history-restore.md) | Version history, restore, permanent delete | not-started | T014, T007 |
 | [T018](tasks/T018-search.md) | Search (three-tier semantics) | not-started | T006, T014 |
 | [T019](tasks/T019-sharing-links.md) | Sharing links | not-started | T007, T014 |
