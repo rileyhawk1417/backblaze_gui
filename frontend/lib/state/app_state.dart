@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../src/rust/api/app_surface.dart';
+import '../src/rust/api/browse_surface.dart' as browse;
 import '../src/rust/api/transfer_surface.dart' as transfer;
 import '../src/rust/api/vault_surface.dart' as vault;
 
@@ -37,6 +38,22 @@ class AppState extends ChangeNotifier {
   String? nextFileName; // cursor for the names listing
   bool loadingFiles = false;
   String? filesError;
+
+  // --- T016 4a: folder drill-down (the browse surface rides T014's
+  // cache-serve/freshness walk; the flat [files] listing stays loaded for
+  // the download-form sha1 lookup only).
+  String browsePrefix = '';
+  browse.FolderListingDto? browseListing;
+  bool loadingFolder = false;
+  String? browseError;
+
+  /// Test seam: a fake answering FolderListingDto without the bridge.
+  Future<browse.FolderListingDto> Function(
+    BucketDto bucket,
+    String prefix, {
+    required bool forceRefresh,
+  })?
+  browseLoader;
 
   // --- T012 slice 2: the transfer engine as a service (D2: Dart is a
   // client). The live session rides both worlds; the stream carries deltas,
@@ -667,8 +684,50 @@ class AppState extends ChangeNotifier {
 
   Future<void> selectBucket(BucketDto bucket) async {
     selectedBucket = bucket;
+    _clearBrowse();
     notifyListeners();
     await _loadFiles(reset: true);
+    await openFolder('');
+  }
+
+  /// T016 4a: walk/drill into [prefix] (a folder chip tap, or the same
+  /// prefix with `forceRefresh` for the explicit refresh button). The
+  /// freshness law lives app-core-side; the UI just shows what comes back
+  /// — cache-served or walked — and surfaces truncation honestly.
+  Future<void> openFolder(
+    String prefix, {
+    bool forceRefresh = false,
+  }) async {
+    final bucket = selectedBucket;
+    final handle = connection;
+    if (bucket == null || handle == null) return;
+    if (!forceRefresh &&
+        prefix == browsePrefix &&
+        browseListing != null &&
+        !loadingFolder) {
+      return;
+    }
+    loadingFolder = true;
+    browseError = null;
+    notifyListeners();
+    try {
+      final listing = browseLoader != null
+          ? await browseLoader!(bucket, prefix, forceRefresh: forceRefresh)
+          : await handle.listFolder(
+                bucketId: bucket.bucketId,
+                prefix: prefix,
+                forceRefresh: forceRefresh,
+              );
+      // Trust the walk's normalization: the stored key IS what the server
+      // answered for (never a locally-reconstructed prefix).
+      browsePrefix = listing.prefix;
+      browseListing = listing;
+    } on BridgeError catch (e) {
+      browseError = describeError(e);
+    } finally {
+      loadingFolder = false;
+      notifyListeners();
+    }
   }
 
   Future<void> loadMoreFiles() async {
@@ -703,6 +762,13 @@ class AppState extends ChangeNotifier {
     files = const [];
     nextFileName = null;
     filesError = null;
+    _clearBrowse();
+  }
+
+  void _clearBrowse() {
+    browsePrefix = '';
+    browseListing = null;
+    browseError = null;
   }
 
   /// One place turns the taxonomy into user-facing text. Per-variant so the

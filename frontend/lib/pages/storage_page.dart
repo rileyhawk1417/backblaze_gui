@@ -1,10 +1,14 @@
 import 'package:flutter/material.dart';
 
+import '../src/rust/api/browse_surface.dart' as browse;
 import '../state/app_state.dart';
 import '../util/format.dart';
+import '../widgets/verb_menu.dart';
 
-/// Storage browser: buckets list on the left, file names page on the right.
-/// Slice-1 shows names + sizes; per-bucket drill-down UX grows with features.
+/// Storage browser: buckets on the left, the selected bucket's folder tree
+/// on the right (T016 4a — breadcrumb drill-down riding T014's
+/// cache-serve/freshness walk). Rows carry the floating verb Popover; the
+/// row keeps its size, always.
 class StoragePage extends StatelessWidget {
   const StoragePage({super.key});
 
@@ -19,7 +23,7 @@ class StoragePage extends StatelessWidget {
       child: LayoutBuilder(builder: (context, constraints) {
         final wide = constraints.maxWidth > 880;
         final buckets = _BucketPane(state: state);
-        final files = _FilesPane(state: state);
+        final files = FilesPane(state: state);
         if (wide) {
           return Row(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -93,74 +97,304 @@ class _BucketPane extends StatelessWidget {
   }
 }
 
-class _FilesPane extends StatelessWidget {
-  const _FilesPane({required this.state});
+/// Segments of the current prefix — `docs/photos/` renders as
+/// `docs › photos` after the bucket chip. Tap a chip to drill to it.
+List<String> _prefixSegments(String prefix) => prefix.isEmpty
+    ? const []
+    : prefix
+        .split('/')
+        .where((s) => s.isNotEmpty)
+        .toList(growable: false);
+
+/// Public for widget tests: the pane under the `isConnected` gate.
+class FilesPane extends StatefulWidget {
+  const FilesPane({super.key, required this.state});
   final AppState state;
 
   @override
+  State<FilesPane> createState() => FilesPaneState();
+}
+
+class FilesPaneState extends State<FilesPane> {
+  String? _hoveredKey;
+
+  void _openMenu(BuildContext context, Offset rowGlobalOffset) {
+    showRowVerbMenu(context, rowGlobalOffset);
+  }
+
+  @override
   Widget build(BuildContext context) {
+    // Listen on the scope, not the constructor field: the pane must
+    // rebuild when browse state changes even if its parent skipped.
+    final state = AppStateScope.of(context, listen: true);
     final bucket = state.selectedBucket;
     if (bucket == null) return const Center(child: Text('Pick a bucket to browse.'));
     final theme = Theme.of(context);
+    final listing = state.browseListing;
+    final segments = _prefixSegments(state.browsePrefix);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text('Files in ${bucket.bucketName}', style: theme.textTheme.titleMedium),
-                  Text(
-                    '${state.files.length} shown'
-                    "${state.nextFileName != null ? " · more available" : ""}",
-                    style: theme.textTheme.bodySmall,
-                  ),
-                ],
-              ),
+              child: Text('Files in ${bucket.bucketName}', style: theme.textTheme.titleMedium),
+            ),
+            IconButton(
+              tooltip: 'Refresh folder',
+              onPressed: state.loadingFolder
+                  ? null
+                  : () => state.openFolder(state.browsePrefix, forceRefresh: true),
+              icon: const Icon(Icons.refresh),
             ),
           ],
         ),
-        if (state.filesError != null)
+        // Breadcrumb chips: the bucket is always the first crumb; a tap
+        // re-walks that prefix (T016 4a — navigation is the drill-down).
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 2,
+            runSpacing: 4,
+            children: [
+              _crumb(context, bucket.bucketName, '', isCurrent: segments.isEmpty),
+              for (var i = 0; i < segments.length; i++)
+                _crumb(
+                  context,
+                  segments[i],
+                  '${segments.take(i + 1).join('/')}/',
+                  isCurrent: i == segments.length - 1,
+                ),
+            ],
+          ),
+        ),
+        if (state.browseError != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
-            child: Text(state.filesError!, style: TextStyle(color: theme.colorScheme.error)),
+            child: Text(state.browseError!, style: TextStyle(color: theme.colorScheme.error)),
           ),
+        if (state.loadingFolder)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 8),
+            child: SizedBox(
+              width: 16,
+              height: 16,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+          ),
+        if (listing != null && listing.truncated)
+          _TruncationBanner(prefix: listing.prefix),
         const Divider(),
-        Expanded(
-          child: state.files.isEmpty
-              ? const Center(child: Text('(no file names on this page)'))
-              : ListView(
-                  children: [
-                    for (final f in state.files)
-                      ListTile(
-                        dense: true,
-                        title: Text(f.fileName, overflow: TextOverflow.ellipsis),
-                        subtitle: Text(
-                          '${f.contentType} · ${f.uploadTimestampMs.prettyTimestampMs()}',
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                        trailing: Text(f.contentLength.prettyBytes()),
-                      ),
-                  ],
-                ),
-        ),
-        if (state.nextFileName != null)
-          Padding(
-            padding: const EdgeInsets.only(top: 8),
-            child: OutlinedButton.icon(
-              icon: state.loadingFiles
-                  ? const SizedBox(
-                      width: 14, height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.unfold_more),
-              label: const Text('Load next page'),
-              onPressed: state.loadingFiles ? null : state.loadMoreFiles,
+        if (listing == null)
+          const Expanded(child: Center(child: Text('Pick a folder to browse.')))
+        else if (listing.folders.isEmpty && listing.files.isEmpty)
+          const Expanded(child: Center(child: Text('(empty folder)')))
+        else
+          Expanded(
+            child: ListView(
+              children: [
+                for (final folder in listing.folders)
+                  _FolderRow(
+                    key: ValueKey('folder:${listing.prefix}$folder'),
+                    name: folder,
+                    hovered: _hoveredKey == 'folder:$folder',
+                    onHover: (h) => setState(() => _hoveredKey = h ? 'folder:$folder' : null),
+                    onOpen: () => state.openFolder('${listing.prefix}$folder'),
+                    onMenu: _openMenu,
+                  ),
+                for (final f in listing.files)
+                  _FileRow(
+                    key: ValueKey('file:${f.key}'),
+                    entry: f,
+                    hovered: _hoveredKey == 'file:${f.key}',
+                    onHover: (h) => setState(() => _hoveredKey = h ? 'file:${f.key}' : null),
+                    onMenu: _openMenu,
+                  ),
+              ],
             ),
           ),
       ],
+    );
+  }
+
+  Widget _crumb(
+    BuildContext context,
+    String label,
+    String prefix, {
+    required bool isCurrent,
+  }) {
+    final state = AppStateScope.of(context, listen: false);
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      InkWell(
+        onTap: state.loadingFolder ? null : () => state.openFolder(prefix),
+        borderRadius: BorderRadius.circular(4),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+          child: Text(
+            label,
+            style: isCurrent
+                ? const TextStyle(fontWeight: FontWeight.w600)
+                : TextStyle(color: Theme.of(context).colorScheme.primary),
+          ),
+        ),
+      ),
+      if (!isCurrent) const Text('  ›  '),
+    ]);
+  }
+}
+
+/// T014 honesty law: a capped walk is a visible PREFIX of the real
+/// listing — the UI says so, never passing truncation off as completeness.
+class _TruncationBanner extends StatelessWidget {
+  const _TruncationBanner({required this.prefix});
+  final String prefix;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 6),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Text(
+        'Listing $prefix is a truncated prefix of the real one — more keys '
+        'exist than shown. Refresh to walk further.',
+        style: theme.textTheme.bodySmall,
+      ),
+    );
+  }
+}
+
+/// File row: name + size, the verb kebab floats on hover, right-click
+/// opens the same menu. The row NEVER changes size for the menu (4a law).
+class _FileRow extends StatelessWidget {
+  const _FileRow({
+    super.key,
+    required this.entry,
+    required this.hovered,
+    required this.onHover,
+    required this.onMenu,
+  });
+
+  final browse.FileEntryDto entry;
+  final bool hovered;
+  final void Function(bool) onHover;
+  final void Function(BuildContext, Offset) onMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    final rowKey = 'file:${entry.key}';
+    return MouseRegion(
+      onEnter: (_) => onHover(true),
+      onExit: (_) => onHover(false),
+      child: GestureDetector(
+        onSecondaryTapUp: (details) => onMenu(context, details.globalPosition),
+        child: ListTile(
+          dense: true,
+          title: Text(entry.displayName, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+            '${entry.contentType} · ${entry.uploadTimestamp.prettyTimestampMs()}',
+            overflow: TextOverflow.ellipsis,
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(entry.contentLength.prettyBytes()),
+              _Kebab(
+                visible: hovered,
+                onTap: () {
+                  final box = context.findRenderObject()! as RenderBox;
+                  onMenu(context, box.localToGlobal(Offset.zero));
+                },
+                label: rowKey,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FolderRow extends StatelessWidget {
+  const _FolderRow({
+    super.key,
+    required this.name,
+    required this.hovered,
+    required this.onHover,
+    required this.onOpen,
+    required this.onMenu,
+  });
+
+  final String name;
+  final bool hovered;
+  final void Function(bool) onHover;
+  final VoidCallback onOpen;
+  final void Function(BuildContext, Offset) onMenu;
+
+  @override
+  Widget build(BuildContext context) {
+    final rowKey = 'folder:$name';
+    return MouseRegion(
+      onEnter: (_) => onHover(true),
+      onExit: (_) => onHover(false),
+      child: GestureDetector(
+        onSecondaryTapUp: (details) => onMenu(context, details.globalPosition),
+        child: ListTile(
+          dense: true,
+          leading: const Icon(Icons.folder_outlined),
+          title: Text(name, overflow: TextOverflow.ellipsis),
+          onTap: onOpen,
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              _Kebab(
+                visible: hovered,
+                onTap: () {
+                  final box = context.findRenderObject()! as RenderBox;
+                  onMenu(context, box.localToGlobal(Offset.zero));
+                },
+                label: rowKey,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// The kebab affordance: invisible (but space-holding) until hover, so the
+/// row size never changes when the menu affordance appears.
+class _Kebab extends StatelessWidget {
+  const _Kebab({
+    required this.visible,
+    required this.onTap,
+    required this.label,
+  });
+
+  final bool visible;
+  final VoidCallback onTap;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return IconButton(
+      key: ValueKey('kebab:$label'),
+      tooltip: 'Actions',
+      // The row-verb Popover (T016 4a): floats over the list, row untouched.
+      onPressed: onTap,
+      visualDensity: VisualDensity.compact,
+      splashRadius: 16,
+      icon: Icon(
+        Icons.more_vert,
+        size: 18,
+        color: visible ? Theme.of(context).colorScheme.onSurface : Colors.transparent,
+      ),
     );
   }
 }
