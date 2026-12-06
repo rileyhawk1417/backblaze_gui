@@ -151,16 +151,25 @@ Seven decisions, all locked by the user:
 **Multi-select PARKED** until single-file verbs work; the picker mechanism (checkboxes vs tile
 taps) is decided then too.
 
-**Implementation order (each lands two-commit style):** **4a** Storage drill-down + popover verb
-menu → **4b** dialog family (single file + folder variants, collision pre-flight, freshness-gate
+**Implementation order (each lands two-commit style): **4a LANDED** (drill-down + popover) → **4b** dialog family (single file + folder variants, collision pre-flight, freshness-gate
 refusal sentence surfaced) → **4c** batch rows on Transfers. Facade note for 4b: auto-rename
 mints non-colliding child dest names at enqueue time — a facade/planner concern, not engine.
 Per-child percent for 4c rides existing engine progress events; batch aggregates ride
 `batch_snapshots`.
 
+**4a — LANDED.** Storage's files pane is now the folder browser over T014's `list_folder`:
+breadcrumb chips (bucket = first crumb), folder rows drill by join, the truncation honesty
+banner renders, refresh force-walks. Row verb menu = floating Popover (row size NEVER changes;
+transparent-but-tappable space-holding kebab; right-click opens the same menu; outside tap
+closes); all four verbs rendered DISABLED until 4b wires the dialogs. AppState grew the browse
+layer (`browsePrefix`/`browseListing`, `openFolder` trusting the walk's normalized prefix; the
+flat names listing stays for the download-form sha1 lookup). 5 new widget tests
+(storage_page_test.dart): drill navigation, honesty banner, forceRefresh, the popover law — row
+rect identical with menu open — disabled verbs never close the menu, folder rows share the trigger.
+
 ### Remaining (later slices)
 
 - [x] Slice 2 (engine path): >5 GB copy via `b2_copy_part` — LANDED offline (2026-12-06): 4-stage `CopyLarge` jobs, resume-at-first-non-absorbed-slice, delete-flag persistence, ceiling routing + clamp. **Live leg parked** (one synthetic ~5.2 GB upload → copy → kill/resume proof against real B2; scheduled for an overnight wired run).
 - [x] Slice 3: kill-test verification for interrupted folder moves — LANDED (2026-12-06, `57d3da0`): persisted `transfer_batches` registry + plan-then-fire enqueue + boot repair (keep live/settled, re-enqueue the rest) + id-minting ceiling across ledger AND history + deterministic kill audit. **UI slice still parked** (needs the design pass).
-- [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language — **DESIGN LOCKED (user, 2026-12-06)**: popover verb menu, breadcrumb drill-down (4a), informative single dialogs for copy/move/rename with collision auto-rename (4b), short/verbose batch rows with per-child percent (4c). Multi-select parked until single-file works. Implementation not started.
+- [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language — **DESIGN LOCKED (user, 2026-12-06)**: popover verb menu, breadcrumb drill-down (4a), informative single dialogs for copy/move/rename with collision auto-rename (4b), short/verbose batch rows with per-child percent (4c). Multi-select parked until single-file works. **4a LANDED**; 4b/4c in progress.
 - [x] **Cache-drop law DECIDED (user, 2026-12-06) — option A, UI-owned re-list; landed same day (+2 gate tests).** The cache is browse-owned: the engine NEVER writes `object_cache` rows at settle; completed moves/renames (and T028's future deletes) leave §12's freshness walk to reconcile. The stale-verb window is closed by the enqueue gate instead: `cached_row_for` requires the bucket freshness stamp in-window ([`browse::listing_is_fresh`], same `LISTING_TTL` law as the folder view) — stale/never-walked refuses loud ("listing is stale … browse the folder again, then retry"). Seeding a destination row from copy receipts was REJECTED (a row the walk never saw violates the stamp-from-real-listing law; receipts can't fill content_type/upload_timestamp honestly). T017 verbs are immune by construction — restore/unhide/perm-delete walk the LIVE version stack, never this cache. Option 2/4 (engine writes cache) revisit ONLY if the UI slice can't guarantee re-listing after completion.

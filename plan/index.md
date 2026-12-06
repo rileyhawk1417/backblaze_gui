@@ -68,7 +68,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 
 | ID | Task | Status | Depends on |
 |---|---|---|---|
-| [T016](tasks/T016-copy-move-rename.md) | Copy / move / rename + multi-object fan-out | slices 1+2+3 landed (engine copy/move/rename + folder batches 92aa95c; sliced >5 GB copies df7e80a; persisted batch registry — kill-window repair 57d3da0); UI design LOCKED (popover verbs, breadcrumb drill-down 4a, informative dialogs w/ collision auto-rename 4b, short/verbose batch rows 4c); cache-drop law decided — enqueue freshness gate landed (option A) | T014, T007 |
+| [T016](tasks/T016-copy-move-rename.md) | Copy / move / rename + multi-object fan-out | slices 1+2+3 landed (engine copy/move/rename + folder batches 92aa95c; sliced >5 GB copies df7e80a; persisted batch registry — kill-window repair 57d3da0); UI design LOCKED; 4a LANDED (breadcrumb drill-down + popover verb menu) — 4b informative dialogs w/ collision auto-rename + 4c short/verbose batch rows in progress; cache-drop law decided — enqueue freshness gate landed (option A) | T014, T007 |
 | [T017](tasks/T017-version-history-restore.md) | Version history, restore, permanent delete | slices 1+2+3 backend landed (live-walk data layer, restore/unhide verbs, perm-delete engine job — `cd3c5bc`, `74e2779`; UI waits design pass) | T014, T007 |
 | [T018](tasks/T018-search.md) | Search (three-tier semantics) | not-started | T006, T014 |
 | [T019](tasks/T019-sharing-links.md) | Sharing links | not-started | T007, T014 |
