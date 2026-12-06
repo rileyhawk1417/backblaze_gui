@@ -46,13 +46,34 @@ Code: `crates/app-core/src/engine/*` (job/executor/core/checkpoint/recovery/hist
 - `copy_file_accumulation_versions_list` — version rows show copies as `action:"upload"` while the receipt says `"copy"` — the app's version walk keys on names+rows, never receipt-vs-row parity.
 - `delete_file_version` — receipt is `{fileId, fileName}` only.
 
-Contract evidence: `docs/contract_b2_behaviour.md` b2_copy_file/b2_delete_file_version sections. TODO(t016-slice-2): >5 GB copy through `b2_copy_part` (doc-sourced only tonight).
+Contract evidence: `docs/contract_b2_behaviour.md` b2_copy_file/b2_delete_file_version sections. >5 GB copy landed as slice 2 (below).
 
 **Suites:** app-core lib **133 passed** (`--skip keyring`; 128 baseline + 5 new CopyMove tests), bridge **16** (`--skip vault_status`), flutter analyze clean, flutter **34**, clippy+fmt clean.
 
+### Slice 2 — >5 GB sliced server-side copies (`b2_copy_part`) (2026-12-06, offline build)
+
+Code: `crates/b2-client/src/types/large_file.rs` (`CopyPartRequest`) + `large_files.rs` (`B2Session::copy_part`), `crates/app-core/src/engine/*` (`JobSpec::CopyLarge`, `TransferOp::CopyPart`, 4-stage loader, checkpoint flag, recovery ledger), `engine_surface.rs` (`copy_spec_from_row` routing), `history.rs`.
+
+**Laws landed this slice (all test-pinned):**
+
+1. **CopyLarge is a 4-stage looping engine job** — `JobSpec::CopyLarge { source_file_id, source_file_name, dest_file_name, content_type, delete_source, plan: Arc<[PartSlice]>, expected_bytes }`. Load order: `StartLargeFile` (destination; content type/content fixed HERE) → `CopyPart` for the first non-absorbed slice → `FinishLargeFile` (server-echo sha1s, plan order) → `DeleteFile` for moves, gated on `large.finished`. **A delete staged before the finish is data-loss ordering** — the loader gate makes it unrepresentable.
+2. **Resume at the FIRST NON-ABSORBED SLICE** (NOT restart-at-copy — a re-`StartLargeFile` would re-copy every completed part). Multipart progress rides the same `record.large` ledger as uploads; the loader finds the first slice missing from `large.completed`.
+3. **The move-leg flag rides `CheckpointPayload.copy_large`** (`PersistedCopyLarge { deleted }`) — NOT the CopyMove container. Crash-window coverage is pinned three ways: kill after the finish → resume **at the delete leg only** (no re-copy, no re-finish); kill after the delete's own persist → resume at **nothing** (never re-delete a moved source); kill mid-copy → resume at the next part, delete still last.
+4. **Absorb-time durability extends to CopyLarge** — the incremental persist gate (`UploadLarge | DeleteVersions | CopyLarge`) persists after EVERY absorbed receipt: part receipts, the finish, and the delete flag are each crash-durable.
+5. **Integrity verifies only when comparable** — part receipts are SERVER ECHOES for bytes the engine never held; the finish checks order + duplicates + `total_bytes == plan total`, never digests. A `Copied` receipt settling a sliced copy job fails loud (one-call receipt cannot settle a sliced copy).
+6. **Routing law (`copy_spec_from_row`)** — `content_length ≤ 5_000_000_000` (DECIMAL ceiling, exactly-at rides) → one-call `CopyMove`; above → `CopyLarge` with the recommended part size clamped `min(rec, 5 GB)` BEFORE planning (every slice ≤ ceiling by construction; `TooSmall` therefore impossible for >ceiling sources). A sub-minimum recommended size refuses loud at enqueue (Plan error) — no invented slice sizes.
+7. **History vs ledger keys** — the settled history row names the DESTINATION (`remote_key`/`local_path` = dest name, byte total = plan sum, kind `copy_large`); the LEDGER row keeps the working-state SOURCE key (interrupt rows lean on it), parts columns ride the plan.
+8. **Orphan-sweep ownership** — a `copy_large` Paused shell's destination file id is SPARED by `recovery_reconcile` (the half-filled copy must not be swept by its own engine); un-owned unfinished files still cancel.
+9. **v4 doc facts baked (2026-12-06)** — request `{sourceFileId, largeFileId, partNumber, range?}` (the field is `largeFileId`, NOT `destinationFileId`); the wire range is the INCLUSIVE header form `bytes=<start>-<end>` (`offset + len - 1`, pinned at the serde boundary); responses re-use `UploadPartReceipt`; there is NO numeric part-size cap (partNumber ≤ 10000 is the only wired limit); error mapping: `400 source_too_large`, `416 range_not_satisfiable`; encryption inherits from the destination large file.
+10. **Directory moves fan out through the same router** — one auth snapshot feeds every child's `copy_spec_from_row`; an oversized child is still a MOVE (delete rides the finish) and fails the WHOLE fan-out loud when its plan is impossible (no half-batch landings).
+
+**Suites:** app-core 167 (`--skip keyring`, +17 vs slice 1), bridge 16 (`--skip vault_status`), b2-client 48+18 (+2 serde pins), flutter 34, clippy 0 warnings, fmt clean.
+
+**Parked:** the LIVE leg (one synthetic ~5.2 GB upload → copy → kill/resume proof against real B2) needs a wired connection — scheduled as an overnight run; doc-sourced facts above carry the implementation until then.
+
 ### Remaining (later slices)
 
-- [ ] Slice 2: >5 GB copy via `b2_copy_part` (live capture + engine path). Implementation buildable offline; the live leg needs one synthetic ~5.2 GB upload — parked as an overnight wired-connection run (weak link makes 55+ part uploads miserable).
+- [x] Slice 2 (engine path): >5 GB copy via `b2_copy_part` — LANDED offline (2026-12-06): 4-stage `CopyLarge` jobs, resume-at-first-non-absorbed-slice, delete-flag persistence, ceiling routing + clamp. **Live leg parked** (one synthetic ~5.2 GB upload → copy → kill/resume proof against real B2; scheduled for an overnight wired run).
 - [ ] Slice 3: kill-test verification for interrupted folder moves (checkpoint → restart → end-state audit).
 - [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language (needs the user's design pass — parked; spec to be pre-drafted so the pass is review-and-decide).
 - [x] **Cache-drop law DECIDED (user, 2026-12-06) — option A, UI-owned re-list; landed same day (+2 gate tests).** The cache is browse-owned: the engine NEVER writes `object_cache` rows at settle; completed moves/renames (and T028's future deletes) leave §12's freshness walk to reconcile. The stale-verb window is closed by the enqueue gate instead: `cached_row_for` requires the bucket freshness stamp in-window ([`browse::listing_is_fresh`], same `LISTING_TTL` law as the folder view) — stale/never-walked refuses loud ("listing is stale … browse the folder again, then retry"). Seeding a destination row from copy receipts was REJECTED (a row the walk never saw violates the stamp-from-real-listing law; receipts can't fill content_type/upload_timestamp honestly). T017 verbs are immune by construction — restore/unhide/perm-delete walk the LIVE version stack, never this cache. Option 2/4 (engine writes cache) revisit ONLY if the UI slice can't guarantee re-listing after completion.
