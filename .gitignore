@@ -10,3 +10,5 @@ docs/reference/b2sdk/
 .env
 .env.*
 crates/harness/env_loader.sh
+# Night-run raw artifacts (git-ignored; durable state lives in plan/night-*.md)
+/var/run/
