@@ -72,6 +72,13 @@ class AppState extends ChangeNotifier {
   final Map<BigInt, String> retryNotes = {};
   String? engineError;
   bool engineBusy = false;
+
+  /// T015 completion — settled transfer history (History chip on
+  /// Transfers). Durable db rows, newest first; [historyLoaded] is the
+  /// lazy one-shot so switching chips never re-reads without cause.
+  final List<transfer.TransferHistoryRowDto> historyRows = [];
+  bool historyLoaded = false;
+  bool historyLoading = false;
   bool watching = false;
   StreamSubscription<transfer.TransferEventDto>? _eventSub;
 
@@ -1039,6 +1046,26 @@ class AppState extends ChangeNotifier {
     batchChildren[batchId] =
         await engineHandle.batchChildSnapshots(batchId: batchId) ?? const [];
     notifyListeners();
+  }
+
+  /// T015 completion — the History chip's one-shot read. Never touches the
+  /// live jobs map and never needs a connection; a failed read leaves the
+  /// (loud) engineError untouched and marks loaded so the row shows
+  /// instead of spinning forever.
+  Future<void> refreshHistory() async {
+    if (historyLoaded || historyLoading) return;
+    historyLoading = true;
+    notifyListeners();
+    try {
+      final rows = await transfer.listTransferHistory(limit: 200);
+      historyRows
+        ..clear()
+        ..addAll(rows);
+      historyLoaded = true;
+    } finally {
+      historyLoading = false;
+      notifyListeners();
+    }
   }
 
   Future<void> refreshBuckets() async {

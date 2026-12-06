@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'transfer_surface.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 Future<TransferEngineHandle> getTransferEngine() =>
     RustLib.instance.api.crateApiTransferSurfaceGetTransferEngine();
@@ -21,6 +21,14 @@ Future<TransferEngineHandle> getTransferEngine() =>
 /// (`transport` / `invalid_response` / `local`) for the others.
 Future<String> errorSentence({required String code}) =>
     RustLib.instance.api.crateApiTransferSurfaceErrorSentence(code: code);
+
+/// Settled transfer history, newest first (T015 completion slice). Reads
+/// the app database directly — history is durable, it never needs a live
+/// connection, and it must not touch the engine's live jobs map.
+Future<List<TransferHistoryRowDto>> listTransferHistory({required int limit}) =>
+    RustLib.instance.api.crateApiTransferSurfaceListTransferHistory(
+      limit: limit,
+    );
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<TransferEngineHandle>>
 abstract class TransferEngineHandle implements RustOpaqueInterface {
@@ -384,4 +392,65 @@ sealed class TransferEventDto with _$TransferEventDto {
     required BigInt jobId,
     required String error,
   }) = TransferEventDto_Failed;
+}
+
+/// One settled transfer row (T015 completion: the History view). Bridge
+/// mirror of app-core's `HistoryRecord` — no internal types cross (law 1);
+/// `job_id`/`total_bytes` ride `u64` → Dart `BigInt` (law 2).
+class TransferHistoryRowDto {
+  final BigInt jobId;
+
+  /// `"upload"` or `"download"`.
+  final String kind;
+  final String bucketId;
+  final String remoteKey;
+
+  /// Source (uploads) or destination (downloads) local path; `""` when
+  /// the payload rode memory only.
+  final String localPath;
+
+  /// Planned total — the ledger's `bytes_done` differs on partial work.
+  final BigInt totalBytes;
+
+  /// `"completed"`, `"cancelled"` or `"failed"`.
+  final String outcome;
+
+  /// Failure text for `"failed"` rows, already the human sentence.
+  final String? error;
+
+  const TransferHistoryRowDto({
+    required this.jobId,
+    required this.kind,
+    required this.bucketId,
+    required this.remoteKey,
+    required this.localPath,
+    required this.totalBytes,
+    required this.outcome,
+    this.error,
+  });
+
+  @override
+  int get hashCode =>
+      jobId.hashCode ^
+      kind.hashCode ^
+      bucketId.hashCode ^
+      remoteKey.hashCode ^
+      localPath.hashCode ^
+      totalBytes.hashCode ^
+      outcome.hashCode ^
+      error.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is TransferHistoryRowDto &&
+          runtimeType == other.runtimeType &&
+          jobId == other.jobId &&
+          kind == other.kind &&
+          bucketId == other.bucketId &&
+          remoteKey == other.remoteKey &&
+          localPath == other.localPath &&
+          totalBytes == other.totalBytes &&
+          outcome == other.outcome &&
+          error == other.error;
 }

@@ -579,9 +579,39 @@ impl Database {
         tx.commit()
     }
 
+    /// Settled rows, newest first, capped by `limit` (T015 completion: the
+    /// History view reads this — never the live jobs map).
+    pub fn list_history(&self, limit: u32) -> rusqlite::Result<Vec<HistoryRecord>> {
+        let conn = self.conn_ref();
+        let mut stmt = conn.prepare(
+            "SELECT job_id, kind, bucket_id, remote_key, local_path,
+                    total_bytes, outcome, error
+             FROM transfer_history
+             ORDER BY job_id DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map([limit], |r| {
+                let error: Option<String> = r.get(7)?;
+                Ok(HistoryRecord {
+                    job_id: r.get(0)?,
+                    kind: r.get(1)?,
+                    bucket_id: r.get(2)?,
+                    remote_key: r.get(3)?,
+                    local_path: r.get(4)?,
+                    total_bytes: r.get(5)?,
+                    outcome: r.get(6)?,
+                    error,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     // -----------------------------------------------------------------------
     // transfer_checkpoints (T011's durable shell)
     // -----------------------------------------------------------------------
+
 
     pub fn write_checkpoint(&self, job_id: u64, payload_json: &str) -> rusqlite::Result<()> {
         let conn = self.conn_ref();

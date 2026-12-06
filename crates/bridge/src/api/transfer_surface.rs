@@ -402,6 +402,53 @@ pub fn error_sentence(code: String) -> String {
     app_core::error_sentences::sentence_for(&code)
 }
 
+/// One settled transfer row (T015 completion: the History view). Bridge
+/// mirror of app-core's `HistoryRecord` — no internal types cross (law 1);
+/// `job_id`/`total_bytes` ride `u64` → Dart `BigInt` (law 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransferHistoryRowDto {
+    pub job_id: u64,
+    /// `"upload"` or `"download"`.
+    pub kind: String,
+    pub bucket_id: String,
+    pub remote_key: String,
+    /// Source (uploads) or destination (downloads) local path; `""` when
+    /// the payload rode memory only.
+    pub local_path: String,
+    /// Planned total — the ledger's `bytes_done` differs on partial work.
+    pub total_bytes: u64,
+    /// `"completed"`, `"cancelled"` or `"failed"`.
+    pub outcome: String,
+    /// Failure text for `"failed"` rows, already the human sentence.
+    pub error: Option<String>,
+}
+
+/// Settled transfer history, newest first (T015 completion slice). Reads
+/// the app database directly — history is durable, it never needs a live
+/// connection, and it must not touch the engine's live jobs map.
+pub fn list_transfer_history(limit: u32) -> Vec<TransferHistoryRowDto> {
+    let rows = app_core::db::shared_db()
+        .with_sql(|db| db.list_history(limit))
+        .unwrap_or_else(|e| {
+            // Best-effort by law (matches DbHistory best-effort writes): a
+            // broken db yields an empty history, never a wedged UI.
+            eprintln!("list_transfer_history read failed: {e}");
+            Vec::new()
+        });
+    rows.into_iter()
+        .map(|r| TransferHistoryRowDto {
+            job_id: r.job_id,
+            kind: r.kind,
+            bucket_id: r.bucket_id,
+            remote_key: r.remote_key,
+            local_path: r.local_path,
+            total_bytes: r.total_bytes,
+            outcome: r.outcome,
+            error: r.error,
+        })
+        .collect()
+}
+
 impl ConnectionHandle {
     /// Ride one live session for both worlds: the shell's synchronous data
     /// calls AND engine transfers (re-auth lands once, for both). Returns

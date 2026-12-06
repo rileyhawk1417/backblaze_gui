@@ -246,6 +246,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SavedConnectionDto> dco_decode_list_saved_connection_dto(dynamic raw);
 
   @protected
+  List<TransferHistoryRowDto> dco_decode_list_transfer_history_row_dto(
+    dynamic raw,
+  );
+
+  @protected
   List<VersionRowDto> dco_decode_list_version_row_dto(dynamic raw);
 
   @protected
@@ -280,6 +285,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TransferEventDto dco_decode_transfer_event_dto(dynamic raw);
+
+  @protected
+  TransferHistoryRowDto dco_decode_transfer_history_row_dto(dynamic raw);
 
   @protected
   int dco_decode_u_16(dynamic raw);
@@ -539,6 +547,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<TransferHistoryRowDto> sse_decode_list_transfer_history_row_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<VersionRowDto> sse_decode_list_version_row_dto(
     SseDeserializer deserializer,
   );
@@ -583,6 +596,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   TransferEventDto sse_decode_transfer_event_dto(SseDeserializer deserializer);
+
+  @protected
+  TransferHistoryRowDto sse_decode_transfer_history_row_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   int sse_decode_u_16(SseDeserializer deserializer);
@@ -898,6 +916,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_transfer_history_row_dto(
+    List<TransferHistoryRowDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_version_row_dto(
     List<VersionRowDto> self,
     SseSerializer serializer,
@@ -954,6 +978,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_transfer_event_dto(
     TransferEventDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_transfer_history_row_dto(
+    TransferHistoryRowDto self,
     SseSerializer serializer,
   );
 

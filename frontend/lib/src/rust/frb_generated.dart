@@ -72,7 +72,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1663140228;
+  int get rustContentHash => 163510911;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -366,6 +366,9 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiSimpleInitApp();
 
   Future<BigInt> crateApiBoundaryLabLabResourceDropCount();
+
+  Future<List<TransferHistoryRowDto>>
+  crateApiTransferSurfaceListTransferHistory({required int limit});
 
   ListPage crateApiBoundaryLabNextPageAfter({PlatformInt64? cursor});
 
@@ -2533,13 +2536,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "lab_resource_drop_count", argNames: []);
 
   @override
+  Future<List<TransferHistoryRowDto>>
+  crateApiTransferSurfaceListTransferHistory({required int limit}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(limit, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 51,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_transfer_history_row_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiTransferSurfaceListTransferHistoryConstMeta,
+        argValues: [limit],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiTransferSurfaceListTransferHistoryConstMeta =>
+      const TaskConstMeta(
+        debugName: "list_transfer_history",
+        argNames: ["limit"],
+      );
+
+  @override
   ListPage crateApiBoundaryLabNextPageAfter({PlatformInt64? cursor}) {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_opt_box_autoadd_i_64(cursor, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 51)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 52)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_page,
@@ -2564,7 +2599,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 53,
             port: port_,
           );
         },
@@ -2599,7 +2634,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 53,
+              funcId: 54,
               port: port_,
             );
           },
@@ -2628,7 +2663,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 54)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 55)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_vault_status_dto,
@@ -3217,6 +3252,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<TransferHistoryRowDto> dco_decode_list_transfer_history_row_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_transfer_history_row_dto)
+        .toList();
+  }
+
+  @protected
   List<VersionRowDto> dco_decode_list_version_row_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_version_row_dto).toList();
@@ -3353,6 +3398,24 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw Exception("unreachable");
     }
+  }
+
+  @protected
+  TransferHistoryRowDto dco_decode_transfer_history_row_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 8)
+      throw Exception('unexpected arr length: expect 8 but see ${arr.length}');
+    return TransferHistoryRowDto(
+      jobId: dco_decode_u_64(arr[0]),
+      kind: dco_decode_String(arr[1]),
+      bucketId: dco_decode_String(arr[2]),
+      remoteKey: dco_decode_String(arr[3]),
+      localPath: dco_decode_String(arr[4]),
+      totalBytes: dco_decode_u_64(arr[5]),
+      outcome: dco_decode_String(arr[6]),
+      error: dco_decode_opt_String(arr[7]),
+    );
   }
 
   @protected
@@ -4146,6 +4209,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<TransferHistoryRowDto> sse_decode_list_transfer_history_row_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <TransferHistoryRowDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_transfer_history_row_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<VersionRowDto> sse_decode_list_version_row_dto(
     SseDeserializer deserializer,
   ) {
@@ -4343,6 +4420,31 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       default:
         throw UnimplementedError('');
     }
+  }
+
+  @protected
+  TransferHistoryRowDto sse_decode_transfer_history_row_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_jobId = sse_decode_u_64(deserializer);
+    var var_kind = sse_decode_String(deserializer);
+    var var_bucketId = sse_decode_String(deserializer);
+    var var_remoteKey = sse_decode_String(deserializer);
+    var var_localPath = sse_decode_String(deserializer);
+    var var_totalBytes = sse_decode_u_64(deserializer);
+    var var_outcome = sse_decode_String(deserializer);
+    var var_error = sse_decode_opt_String(deserializer);
+    return TransferHistoryRowDto(
+      jobId: var_jobId,
+      kind: var_kind,
+      bucketId: var_bucketId,
+      remoteKey: var_remoteKey,
+      localPath: var_localPath,
+      totalBytes: var_totalBytes,
+      outcome: var_outcome,
+      error: var_error,
+    );
   }
 
   @protected
@@ -5092,6 +5194,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_transfer_history_row_dto(
+    List<TransferHistoryRowDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_transfer_history_row_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_version_row_dto(
     List<VersionRowDto> self,
     SseSerializer serializer,
@@ -5274,6 +5388,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         sse_encode_u_64(jobId, serializer);
         sse_encode_String(error, serializer);
     }
+  }
+
+  @protected
+  void sse_encode_transfer_history_row_dto(
+    TransferHistoryRowDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_u_64(self.jobId, serializer);
+    sse_encode_String(self.kind, serializer);
+    sse_encode_String(self.bucketId, serializer);
+    sse_encode_String(self.remoteKey, serializer);
+    sse_encode_String(self.localPath, serializer);
+    sse_encode_u_64(self.totalBytes, serializer);
+    sse_encode_String(self.outcome, serializer);
+    sse_encode_opt_String(self.error, serializer);
   }
 
   @protected

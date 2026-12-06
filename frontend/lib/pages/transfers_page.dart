@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart' as fs;
 import 'package:flutter/material.dart';
 
@@ -31,6 +32,12 @@ class _TransfersPageState extends State<TransfersPage> {
   String? _formError;
   String? _sourcePath;
   String? _destPath;
+
+  /// T015 completion — 0 = Active (live queue), 1 = History (settled rows).
+  /// Filtering is a VIEW concern only: engine events keep landing on the
+  /// state maps either way (freshest-wins law), so switching back re-renders
+  /// the exact current truth with no fighting, no dupes.
+  int _segment = 0;
 
   @override
   void dispose() {
@@ -66,54 +73,220 @@ class _TransfersPageState extends State<TransfersPage> {
         if (!batchIds.containsKey(job.jobId)) job,
     ];
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        if (state.engineError != null) _ErrorBanner(state: state),
-        _EnqueueCard(
-          state: state,
-          fileName: _fileName,
-          contentType: _contentType,
-          expectedSha1: _expectedSha1,
-          fileId: _fileId,
-          sourcePath: _sourcePath,
-          destPath: _destPath,
-          formError: _formError,
-          onFormError: (message) => setState(() => _formError = message),
-          onPickSource: (picked) => setState(() {
-            _sourcePath = picked.path;
-            _fileName.text = remoteNameFromPick(picked) ?? _fileName.text;
-            _formError = null;
-          }),
-          onPickDestination: (directory) => setState(() {
-            _destPath = directory;
-            _formError = null;
-          }),
-        ),
-        const SizedBox(height: 12),
-        if (state.batches.isNotEmpty)
-          for (final entry in state.batches.entries)
-            _BatchCard(key: ValueKey('batch:${entry.key}'), batch: entry.value),
-        if (standalone.isEmpty && state.batches.isEmpty)
-          Center(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 32),
-              child: Text(
-                state.watching
-                    ? 'No transfers yet.'
-                    : 'Attaching to the engine…',
-                style: theme.textTheme.bodySmall,
-              ),
+    return DropTarget(
+      onDragDone: (details) {
+        for (final file in details.files) {
+          // T015 completion: a drop rides the OS-picker seams — folder =
+          // destination pick, file = source pick, same form fields.
+          applyDroppedPathToEnqueueForm(
+            path: file.path,
+            onSource: (p) => setState(() {
+              _sourcePath = p;
+              _fileName.text = _baseName(p);
+              _formError = null;
+            }),
+            onDestination: (d) => setState(() {
+              _destPath = d;
+              _formError = null;
+            }),
+          );
+        }
+      },
+      child: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          _SegmentChips(
+            segment: _segment,
+            onSelected: (sel) {
+              setState(() => _segment = sel);
+              if (sel == 1) state.refreshHistory();
+            },
+          ),
+          const SizedBox(height: 12),
+          if (state.engineError != null) _ErrorBanner(state: state),
+          if (_segment == 1)
+            _HistoryList(state: state)
+          else ...[
+            _EnqueueCard(
+              state: state,
+              fileName: _fileName,
+              contentType: _contentType,
+              expectedSha1: _expectedSha1,
+              fileId: _fileId,
+              sourcePath: _sourcePath,
+              destPath: _destPath,
+              formError: _formError,
+              onFormError: (message) => setState(() => _formError = message),
+              onPickSource: (picked) => setState(() {
+                _sourcePath = picked.path;
+                _fileName.text = remoteNameFromPick(picked) ?? _fileName.text;
+                _formError = null;
+              }),
+              onPickDestination: (directory) => setState(() {
+                _destPath = directory;
+                _formError = null;
+              }),
             ),
-          )
-        else
-          for (final job in standalone)
-            _JobCard(job: job, retryNote: state.retryNotes[job.jobId]),
-      ],
+            const SizedBox(height: 12),
+            if (state.batches.isNotEmpty)
+              for (final entry in state.batches.entries)
+                _BatchCard(
+                  key: ValueKey('batch:${entry.key}'),
+                  batch: entry.value,
+                ),
+            if (standalone.isEmpty && state.batches.isEmpty)
+              Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 32),
+                  child: Text(
+                    state.watching
+                        ? 'No transfers yet.'
+                        : 'Attaching to the engine…',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+              )
+            else
+              for (final job in standalone)
+                _JobCard(job: job, retryNote: state.retryNotes[job.jobId]),
+          ],
+        ],
+      ),
     );
   }
 
   void clearFormError() => setState(() => _formError = null);
+}
+
+/// T015 completion: drops ride the OS-picker seams. A dropped folder is a
+/// destination pick; a dropped file is a source pick (name prefilled) — the
+/// SAME form fields the OS pickers write. Exposed for tests.
+void applyDroppedPathToEnqueueForm({
+  required String path,
+  required void Function(String source) onSource,
+  required void Function(String destination) onDestination,
+}) {
+  if (FileSystemEntity.isDirectorySync(path)) {
+    onDestination(path);
+  } else {
+    onSource(path);
+  }
+}
+
+/// T015 completion — the Active/History filter chip row. History load is
+/// the state's lazy one-shot; switching chips never re-reads.
+class _SegmentChips extends StatelessWidget {
+  const _SegmentChips({required this.segment, required this.onSelected});
+
+  final int segment;
+  final void Function(int) onSelected;
+
+  @override
+  Widget build(BuildContext context) {
+    return SegmentedButton<int>(
+      segments: const [
+        ButtonSegment(
+          value: 0,
+          label: Text('Active'),
+          icon: Icon(Icons.swap_vert),
+        ),
+        ButtonSegment(
+          value: 1,
+          label: Text('History'),
+          icon: Icon(Icons.history),
+        ),
+      ],
+      selected: {segment},
+      onSelectionChanged: (sel) => onSelected(sel.first),
+    );
+  }
+}
+
+/// Settled rows, newest first — data comes from the durable
+/// `transfer_history` table via the state's one-shot read, NEVER the live
+/// jobs map (law: the History view must not fight the engine stream).
+class _HistoryList extends StatelessWidget {
+  const _HistoryList({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    if (state.historyLoading && state.historyRows.isEmpty) {
+      return const Center(
+        child: Padding(
+          padding: EdgeInsets.symmetric(vertical: 32),
+          child: Text('Loading history…'),
+        ),
+      );
+    }
+    if (state.historyRows.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 32),
+          child: Text(
+            'No settled transfers yet.',
+            style: theme.textTheme.bodySmall,
+          ),
+        ),
+      );
+    }
+    return Column(
+      children: [
+        for (final row in state.historyRows)
+          _HistoryCard(key: ValueKey('hist:${row.jobId}'), row: row),
+      ],
+    );
+  }
+}
+
+class _HistoryCard extends StatelessWidget {
+  const _HistoryCard({super.key, required this.row});
+
+  final transfer.TransferHistoryRowDto row;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final (outcomeLabel, outcomeColor) = switch (row.outcome) {
+      'completed' => ('completed', Colors.green),
+      'cancelled' => ('cancelled', Colors.orange),
+      _ => ('failed', theme.colorScheme.error),
+    };
+    final name = row.remoteKey.isEmpty ? row.localPath : row.remoteKey;
+    return Card(
+      child: ListTile(
+        dense: true,
+        leading: Icon(
+          row.kind == 'upload'
+              ? Icons.upload_outlined
+              : Icons.download_outlined,
+        ),
+        title: Row(
+          children: [
+            Expanded(child: Text(name, overflow: TextOverflow.ellipsis)),
+            const SizedBox(width: 8),
+            Chip(
+              label: Text(outcomeLabel),
+              labelStyle: TextStyle(color: outcomeColor, fontSize: 12),
+              side: BorderSide(color: outcomeColor),
+              visualDensity: VisualDensity.compact,
+            ),
+          ],
+        ),
+        subtitle: row.error == null
+            ? Text(row.localPath, overflow: TextOverflow.ellipsis)
+            : Text(
+                row.error!,
+                style: TextStyle(color: theme.colorScheme.error),
+                overflow: TextOverflow.ellipsis,
+                maxLines: 2,
+              ),
+        trailing: Text(row.totalBytes.prettyBytes()),
+      ),
+    );
+  }
 }
 
 /// Pure helpers exposed for tests: picker result → form value mapping.
