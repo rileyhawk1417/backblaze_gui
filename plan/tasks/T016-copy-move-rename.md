@@ -52,7 +52,7 @@ Contract evidence: `docs/contract_b2_behaviour.md` b2_copy_file/b2_delete_file_v
 
 ### Remaining (later slices)
 
-- [ ] Slice 2: >5 GB copy via `b2_copy_part` (live capture + engine path).
+- [ ] Slice 2: >5 GB copy via `b2_copy_part` (live capture + engine path). Implementation buildable offline; the live leg needs one synthetic ~5.2 GB upload — parked as an overnight wired-connection run (weak link makes 55+ part uploads miserable).
 - [ ] Slice 3: kill-test verification for interrupted folder moves (checkpoint → restart → end-state audit).
-- [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language (needs the user's design pass — parked).
-- [ ] Cache-drop law for completed moves (T014 rows currently stay stale until the next freshness walk — honest but worth a dedicated decision; noted as an open question for the user).
+- [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language (needs the user's design pass — parked; spec to be pre-drafted so the pass is review-and-decide).
+- [x] **Cache-drop law DECIDED (user, 2026-12-06) — option A, UI-owned re-list; landed same day (+2 gate tests).** The cache is browse-owned: the engine NEVER writes `object_cache` rows at settle; completed moves/renames (and T028's future deletes) leave §12's freshness walk to reconcile. The stale-verb window is closed by the enqueue gate instead: `cached_row_for` requires the bucket freshness stamp in-window ([`browse::listing_is_fresh`], same `LISTING_TTL` law as the folder view) — stale/never-walked refuses loud ("listing is stale … browse the folder again, then retry"). Seeding a destination row from copy receipts was REJECTED (a row the walk never saw violates the stamp-from-real-listing law; receipts can't fill content_type/upload_timestamp honestly). T017 verbs are immune by construction — restore/unhide/perm-delete walk the LIVE version stack, never this cache. Option 2/4 (engine writes cache) revisit ONLY if the UI slice can't guarantee re-listing after completion.
