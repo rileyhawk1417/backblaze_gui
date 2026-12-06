@@ -288,7 +288,10 @@ mod tests {
         }"#;
         let auth: AuthAccount = serde_json::from_str(json).expect("restricted scope must decode");
         let allowed = &auth.api_info.storage_api.allowed;
-        assert_eq!(allowed.bucket_id.as_deref(), Some("ae78481125250795aa29091a"));
+        assert_eq!(
+            allowed.bucket_id.as_deref(),
+            Some("ae78481125250795aa29091a")
+        );
         assert_eq!(allowed.bucket_name.as_deref(), Some("backups-only"));
         assert!(allowed.buckets.is_none()); // legacy field absent on modern wire
     }

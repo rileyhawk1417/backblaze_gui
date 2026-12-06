@@ -1,7 +1,7 @@
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use harness::session::B2Session;
 use harness::types::errors::HarnessError;
 use harness::utils::constants::{BACK_BLAZE_API, BACK_BLAZE_API_VERSION};
-use base64::{Engine as _, engine::general_purpose::STANDARD};
 use reqwest::header::AUTHORIZATION;
 use serde_json::{Value, json};
 use sha1::Digest;
@@ -183,15 +183,14 @@ async fn t016_captures(
         .ok_or("token missing")?; // top-level, not under storageApi (s2 law)
     let storage = &session_body["apiInfo"]["storageApi"];
     let call = |name: &str| format!("{api_url}/b2api/{VERSION}/{name}");
-    let post =
-        |name: String, json_body: Value| async move {
-            reqwest::Client::new()
-                .post(&name)
-                .header(AUTHORIZATION, token)
-                .json(&json_body)
-                .send()
-                .await
-        };
+    let post = |name: String, json_body: Value| async move {
+        reqwest::Client::new()
+            .post(&name)
+            .header(AUTHORIZATION, token)
+            .json(&json_body)
+            .send()
+            .await
+    };
 
     // Upload one scratch source file from a temp path (harness upload is
     // path-based; the ascii REMOTE name rides X-Bz-File-Name — that law is
@@ -268,10 +267,7 @@ async fn t016_captures(
     }
 
     // 3. Copy a source that does not exist: the error shape (one flipped char).
-    let bad_id = uploaded.file_id
-        [..uploaded.file_id.len() - 1]
-        .to_owned()
-        + "x";
+    let bad_id = uploaded.file_id[..uploaded.file_id.len() - 1].to_owned() + "x";
     let bad = post(
         call("b2_copy_file"),
         json!({ "sourceFileId": bad_id, "fileName": name_b }),
