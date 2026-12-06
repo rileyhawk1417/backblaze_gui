@@ -1,6 +1,6 @@
 # T016 — Copy / move / rename + multi-object fan-out
 
-- **Status:** `in-progress` — slice 1 landed (see below)
+- **Status:** `in-progress` — slices 1–3 landed (engine path is done); UI slice DESIGN LOCKED (2026-12-06, see below), implementation 4a/4b/4c not started
 - **Milestone:** M4 ([index.md](../index.md))
 - **Depends on:** [T014](T014-browse-ui-cache-rules.md), [T007](T007-client-auth-session-core-calls.md) — copy_file semantics from T004 verdict
 
@@ -108,13 +108,59 @@ repair from. Slice 3 persists the grouping itself.
 **Suites:** app-core 171 (+4, `--skip keyring`), bridge 16 (`--skip vault_status`), flutter 34,
 clippy clean, fmt clean.
 
-**Parked:** directory verbs' UI slice (confirm dialog + resumable-batch panel) awaits the user
-design pass; the S2 live leg (synthetic ~5.2 GB kill/resume proof against real B2) rides the
-overnight wired run.
+**Parked:** the LIVE leg (synthetic ~5.2 GB kill/resume proof against real B2) rides the
+overnight wired run. UI slice: design locked same day (below); implementation next.
+
+### UI slice — design locked (2026-12-06, user pass on mockups v1 + v2)
+
+The engine/facade/bridge surface is complete (slices 1–3); the UI is pure presentation over it.
+Seven decisions, all locked by the user:
+
+1. **Verb home = floating Popover, not an inline menu** — row height NEVER changes; a kebab
+   (appears on hover; right-click also opens) anchors an OverlayPortal menu (Copy… / Move… /
+   Rename… / separator / Permanently delete…) that escapes the row box and closes on outside
+   click. Same trigger works for file and folder rows.
+2. **Folder navigation = breadcrumb drill-down on the Storage page** (slice 4a). The page today
+   is a flat names-and-sizes list; T014's `list_folder(prefix)` already walks prefixes — this is
+   Flutter-only work.
+3. **Destination = an explicit dialog section**, not a separate picker: bucket › clickable
+   breadcrumb chips + free-typed final segment (typing a new name lands in a new folder — B2 keys
+   are prefixes; no mkdir exists or is needed). **Same-bucket only** — cross-bucket copy is an
+   engine fact (CopyMove spec carries one bucket) and stays out.
+4. **Tiering: ONE informative dialog for copy AND move — no two-step, no typed confirm.** The
+   T013 destructive tier stays reserved for whole-connection forget. Move keeps the
+   source-version-removal sentence ("…then the current version under photos/ is removed; older
+   versions of the source name stay in its version list") — visible fact, not a scary gate.
+5. **Collision handling (the move/rename block):** pre-flighted against the freshness-scoped
+   destination listing; amber card names each clashing file; options = **Auto-rename to
+   `name (1).ext` (default ON)** or **Pick another folder…**. Copy's dialog keeps the collision
+   card too (a same-name copy still adds a version) but is otherwise minimal: "A new version of
+   X is created at dest. Nothing is modified at the source." Honest-race footnote on all variants:
+   a name appearing between check and landing safely becomes an extra version (D5 accumulation
+   law is the safety net — no overwrite path exists to get wrong).
+6. **Rename = the move dialog** (same informative tier): destination pre-filled to the current
+   folder, plus the "the old name keeps its version history" line; collision block still applies.
+7. **Batch rows = short by default, verbose on demand.** Collapsed: status pill + aggregate bar
+   + one counts line ("13 of 20 files moved · 2 waiting · 1 failed") + footer (Pause/Resume,
+   Cancel, View more). Expanded ("View more" in place): live per-child rows — name, stage, **percent**
+   from engine progress ("copying · slice 4 of 9 · 44%"; queued = waiting; failed = sentence),
+   sorted running → waiting → failed, scroll-capped, "13 done above ▴" roll + **Retry failed…**
+   (T015 law, already wired at the bridge). Relaunch after an app death shows interrupted batches
+   resumable (slice-3 registry reading).
+
+**Multi-select PARKED** until single-file verbs work; the picker mechanism (checkboxes vs tile
+taps) is decided then too.
+
+**Implementation order (each lands two-commit style):** **4a** Storage drill-down + popover verb
+menu → **4b** dialog family (single file + folder variants, collision pre-flight, freshness-gate
+refusal sentence surfaced) → **4c** batch rows on Transfers. Facade note for 4b: auto-rename
+mints non-colliding child dest names at enqueue time — a facade/planner concern, not engine.
+Per-child percent for 4c rides existing engine progress events; batch aggregates ride
+`batch_snapshots`.
 
 ### Remaining (later slices)
 
 - [x] Slice 2 (engine path): >5 GB copy via `b2_copy_part` — LANDED offline (2026-12-06): 4-stage `CopyLarge` jobs, resume-at-first-non-absorbed-slice, delete-flag persistence, ceiling routing + clamp. **Live leg parked** (one synthetic ~5.2 GB upload → copy → kill/resume proof against real B2; scheduled for an overnight wired run).
 - [x] Slice 3: kill-test verification for interrupted folder moves — LANDED (2026-12-06, `57d3da0`): persisted `transfer_batches` registry + plan-then-fire enqueue + boot repair (keep live/settled, re-enqueue the rest) + id-minting ceiling across ledger AND history + deterministic kill audit. **UI slice still parked** (needs the design pass).
-- [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language (needs the user's design pass — parked; spec to be pre-drafted so the pass is review-and-decide).
+- [ ] UI slice: copy/move/rename verbs + confirm dialog with version-accumulation language — **DESIGN LOCKED (user, 2026-12-06)**: popover verb menu, breadcrumb drill-down (4a), informative single dialogs for copy/move/rename with collision auto-rename (4b), short/verbose batch rows with per-child percent (4c). Multi-select parked until single-file works. Implementation not started.
 - [x] **Cache-drop law DECIDED (user, 2026-12-06) — option A, UI-owned re-list; landed same day (+2 gate tests).** The cache is browse-owned: the engine NEVER writes `object_cache` rows at settle; completed moves/renames (and T028's future deletes) leave §12's freshness walk to reconcile. The stale-verb window is closed by the enqueue gate instead: `cached_row_for` requires the bucket freshness stamp in-window ([`browse::listing_is_fresh`], same `LISTING_TTL` law as the folder view) — stale/never-walked refuses loud ("listing is stale … browse the folder again, then retry"). Seeding a destination row from copy receipts was REJECTED (a row the walk never saw violates the stamp-from-real-listing law; receipts can't fill content_type/upload_timestamp honestly). T017 verbs are immune by construction — restore/unhide/perm-delete walk the LIVE version stack, never this cache. Option 2/4 (engine writes cache) revisit ONLY if the UI slice can't guarantee re-listing after completion.
