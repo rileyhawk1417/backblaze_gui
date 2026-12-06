@@ -234,7 +234,8 @@ fn job_row(job_id: u64) -> crate::db::JobRecord {
 fn history_lists_newest_first_and_honors_limit() {
     let db = Database::open_in_memory().unwrap();
     for id in 1..=5u64 {
-        db.record_history(&history_row(id, "completed", None)).unwrap();
+        db.record_history(&history_row(id, "completed", None))
+            .unwrap();
     }
     let rows = db.list_history(3).unwrap();
     assert_eq!(rows.len(), 3, "limit caps the read");

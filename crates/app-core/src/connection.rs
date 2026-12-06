@@ -112,7 +112,9 @@ impl ConnectionProfile {
     /// WITHOUT it: loud read-only fallback (observe the observed rule;
     /// the UI says "managed in the web console"), never silent pretend.
     pub fn can_write_buckets(&self) -> bool {
-        self.allowed_capabilities.iter().any(|c| c == "writeBuckets")
+        self.allowed_capabilities
+            .iter()
+            .any(|c| c == "writeBuckets")
     }
 }
 

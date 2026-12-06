@@ -151,10 +151,7 @@ mod tests {
     #[test]
     fn trash_key_rules_round_trip() {
         assert_eq!(trash_key_for("docs/a.txt"), "trash/docs/a.txt");
-        assert_eq!(
-            original_key_of("trash/docs/a.txt").unwrap(),
-            "docs/a.txt"
-        );
+        assert_eq!(original_key_of("trash/docs/a.txt").unwrap(), "docs/a.txt");
         // Outside the prefix: None, never a mangled "original".
         assert_eq!(original_key_of("docs/plain.txt"), None);
         assert_eq!(original_key_of("trashy/foo"), None);
@@ -211,8 +208,15 @@ mod tests {
             calls += 1;
             match calls {
                 1 => {
-                    assert_eq!(n.as_deref(), Some(TRASH_PREFIX), "walk starts at the prefix");
-                    Ok(page(vec![entry("f1", "trash/a.txt", 10, None)], Some("trash/b.txt")))
+                    assert_eq!(
+                        n.as_deref(),
+                        Some(TRASH_PREFIX),
+                        "walk starts at the prefix"
+                    );
+                    Ok(page(
+                        vec![entry("f1", "trash/a.txt", 10, None)],
+                        Some("trash/b.txt"),
+                    ))
                 }
                 _ => Ok(page(vec![entry("f2", "trash/b.txt", 20, None)], None)),
             }

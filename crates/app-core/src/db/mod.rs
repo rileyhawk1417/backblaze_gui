@@ -612,7 +612,6 @@ impl Database {
     // transfer_checkpoints (T011's durable shell)
     // -----------------------------------------------------------------------
 
-
     pub fn write_checkpoint(&self, job_id: u64, payload_json: &str) -> rusqlite::Result<()> {
         let conn = self.conn_ref();
         conn.execute(
