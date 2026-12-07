@@ -55,3 +55,42 @@ Delete = `b2_hide_file`; restore = delete the marker (instant, free, zero extra 
 - Slice-4 UI placeholder note (2026-12-07, user): while slices 1–3 build, a place-holder is
   allowed — a DISABLED Settings row "Recycle bin — coming soon" (no fake actions, no empty
   trash rail destination). Real UI waits for the slice-4 design pass.
+
+## Slice-4 UI design DRAFT (2026-12-08 — locks on user answers; grounded in the landed shell)
+
+Shell today: 4 rail destinations (Connection/Storage/Transfers/Diagnostics); verbs = popover
+menu over rows (T016); dialogs = informative two-step family (T016 4b); version rows ride
+row-expansion (T017 concept A). Bridge verbs landed and waiting: `list_trash`,
+`enqueue_delete_to_trash`, `enqueue_restore_from_trash`, `enqueue_empty_trash` (frontend not
+consuming yet; enqueue verbs currently answer "disabled in this build").
+
+1. **Trash page = 5th rail destination ("Trash", icon `delete_outline`)** (proposal) — reachable
+   globally like Transfers; bucket picker mirrors Storage's. Alternative if user prefers:
+   Storage sub-tab.
+   - Rows: name, size, "trashed ≈ <date>" from the newest version's upload ts + the rule's
+     purge window, honest `≈`; self-hidden trash copies render a "hidden marker" chip (T017
+     law: hide markers are DATA, restore still works — proven live).
+   - Truncation honesty: when `truncated`, a caption "…first 500 shown — empty trash still
+     deletes everything" (perm-delete engine re-freezes the FULL plan server-side).
+   - Verbs: row → **Restore** (default), **Permanently delete…**; header → **Empty trash…**.
+     Restore = two-leg copy back, engine-tracked (shows on Transfers like any job). Perm-delete
+     + Empty = T017 two-step typed-word confirms (word = item key / bucket name), naming the
+     exact thing destroyed + storage-won estimate.
+   - Empty state: one-line law — "Trash purges itself ~N days after each item arrives; times are ≈, not guaranteed."
+2. **Recycle toggle lives per-bucket on the Storage page** (proposal) — a header row beside the
+   bucket picker: "Recycle bin — deletes move to trash, purged by B2 after ~N days". Toggling
+   ON/OFF = `b2_update_bucket` trash-prefix rule via the landed slices. Without `writeBuckets`:
+   switch disables loud with "managed in the web console" + observed-rule state still drives
+   verb gating (read-only fallback already specced in slice 1).
+3. **Delete-verb swap law** (proposal) — recycle-ON bucket: file-row verb becomes "Move to
+   trash…" (default delete) with confirm dialog naming the key + "a full copy is parked until ≈
+   <date>; storage doubles during the window" (trade-offs surfaced, never hidden);
+   "Permanently delete…" remains as the second, danger-styled verb. Recycle-OFF bucket: verbs
+   unchanged (permanent delete only). Gate NEVER silent either way (writeFiles capability + recycle state).
+4. **Purge timing format**: relative-then-absolute ("purges ≈ in 3 days — Dec 12"); near-deadline
+   restore (< 1 rule-day) shows an acknowledge-once risk line ("the purge can land before the
+   copy finishes — restoring now is at your own risk").
+5. **Frontend surfaces** (files): `pages/trash_page.dart` (new), storage header toggle card,
+   `verb_menu.dart` gains recycle-aware verb sets, `verb_dialogs.dart` gains trash confirms,
+   `app_state.dart` consumes `listTrash` + 3 enqueue verbs; widget tests on the trash page +
+   dialog laws, mirroring `verb_dialogs_test.dart` patterns. Placeholder Settings row dies with this slice.
