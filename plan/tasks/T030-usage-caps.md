@@ -1,6 +1,6 @@
 # T030 — Usage & caps surface (app-counted wire usage, honest cap guardrails)
 
-- **Status:** `s1 in-progress (started 2026-12-08)`
+- **Status:** `s1 code landed 2026-12-08 (live numeric proof rides the T028 legs)`
 - **Milestone:** M4
 - **Depends on:** [T006](T006-local-db-foundation.md), [T010](T010-transfer-engine.md), [T012](T012-bridge-surface-app-shell.md), [T029](T029-download-ux.md) (config-card pattern)
 
@@ -24,14 +24,31 @@ errors into loud, friendly state instead of a generic sentence.
 
 ## Slices
 
-- [ ] **Slice 1 — ledger + today card:** `daily_usage` table (day PK; upload/download/copy
-  bytes, deleted objects; upsert per UTC day). Ledger hooks at the engine's
-  `JobOutcome::Completed → JobState::Done` transition (core.rs ~:1818) — count once per
-  terminal completion, by spec lane (upload→up, download→down, copy/move/trash→copy,
-  perm-delete→deleted). Bridge `UsageSurfaceDto` (today + trailing 7 days). Flutter card
-  on the Connection page: "Wire used today: ↑ X ↓ Y (+ Z server-side)" + 7-day mini list.
-  Counters are ADDITIVE on Completed only — a job that retries counts its final pass
-  (duplicated bytes across attempts are honest over-counts; note in the card's explainer).
+- [x] **Slice 1 — ledger + today card — LANDED 2026-12-08** (code; live numbers pending):
+  `daily_usage` table (day PK; upload/download/copy bytes, deleted objects; upsert per
+  UTC day) — Step 6 migration in schema.rs (nine tables now; schema tests updated).
+  **Implementation delta vs the sketch above:** the ledger hooks ride `DbHistory.record`
+  (engine/history.rs), NOT a `JobOutcome::Completed` hook in core.rs — the history sink
+  already reaches every settle with the db in hand, outside the jobs lock, inside the
+  settle transaction, so the engine stays usage-blind and there is no second call site
+  to forget. Lane map: upload→up, download→down, copy_move/copy_large/trash_delete→copy
+  (server-side), perm_delete→+1 deleted object; unknown kinds + zero-delta settles mint
+  NO day row (absent day = the card's zero state). Bridge `UsageDayDto` (u64→BigInt,
+  numbers law) read via `Database::usage_days(days)` (best-effort empty on db failure,
+  mirroring list_transfer_history). Flutter `_UsageSection` card on the Connection page
+  inside the CONNECTED block (an offline shell never touches the db bridge):
+  newest-day-first lines "↑ X  ↓ Y  (+Z server-side, N deleted for good)", loads on
+  first build (gate-card pattern), `AppState.refreshUsage` also re-fires on every
+  completed transfer event. Tests pin: completed-only counting, additive lanes,
+  perm-delete +1s, failed/cancelled count nothing, ordering/limit, empty-card honesty,
+  explainer sentence ("apps can't read that"). Suites: flutter **+111** · app-core
+  **200** · bridge 18 · clippy -D warnings 0 · fmt/analyzer clean. **Honest caveats:**
+  (1) retry double-moved bytes still count the final pass once (over-count per lane
+  attempt is invisible to the ledger — unchanged from the design note); (2) a download
+  planned with UNKNOWN size (planned total 0) under-counts — actual-receipt bytes would
+  fix it in s2+; (3) live numeric proof rides the T028 legs: the cap-blocked legs
+  landed no bytes today, so the first real numbers appear when the waiter's reset
+  probe fires (upload+copy lanes).
 - [ ] **Slice 2 — user cap + guardrails + sentences:** config pref `dailyDownloadCapBytes`
   (T029 get/set pref pattern; empty = unset). Card renders "of your N GB cap: M%"; colors
   warn ≥80%, loud ≥95%. `error_sentences`: `download_cap_exceeded` gets its own sentence

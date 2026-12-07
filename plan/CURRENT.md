@@ -1,6 +1,6 @@
 # CURRENT — working board
 
-**Target:** **T030 s1 — usage ledger + today card (new task 2026-12-08 from the cap wall).**
+**Target:** ~~T030 s1~~ **s1 CODE LANDED 2026-12-08** — usage ledger + Connection card. Next slice: **T030 s2 — user cap + % guardrails + `download_cap_exceeded` sentence.**
 Why: the T028 restore leg died on the account's exhausted daily download cap
 (`b2_copy_file` → 403 `download_cap_exceeded`) and the UI has zero visibility of it.
 Research verdict: B2 has NO usage/caps API for normal accounts (caps = console-only;
@@ -10,6 +10,7 @@ hooks at the engine Completed transition), Connection page card "Wire used today
 (+server-side)"; s2 = user-declared cap + % guardrails + `download_cap_exceeded`
 sentence (currently falls to the generic fallback — s2 fixes). Board tails below stay
 as listed; the T028 machine-leg machinery keeps running while T030 lands.
+**s1 receipt:** ledger rides `DbHistory.record` inside the settle transaction (engine stays usage-blind; no core.rs hook); `daily_usage` = schema Step 6 (nine tables); read `Database::usage_days` → `UsageDayDto` (BigInt) → `_UsageSection` card in the connected block (loads on first build; event hook refreshes on completed transfers). Suites flutter **+111** · app-core **200** · bridge 18 · clippy 0 · fmt/analyzer clean. Caveats in the task file: planned-unknown downloads under-count; live numeric proof rides the T028 legs (cap legs moved no bytes today).
 **Tails: T028 legs (machine, ARMED) · T013 keyring-unlocked gate (user) · T007/T012 (user-driven, parked).**
 Board swept `33474ee`. T015 e2e CLOSED 2026-12-08 with byte-exact proof: 411 fix `b487869` · engine prefix-drop fix `4f53d61` (+ unit test + `dir_probe` live probe) · big-file stream-hash leg matched `a9df38e7022c196f…` · all leg scratch removed (5 bare keys + local tree). Suites flutter **+109** · app-core **198** · bridge 18 · b2-client 51+18 · clippy 0 · fmt clean · analyzer clean.
 
