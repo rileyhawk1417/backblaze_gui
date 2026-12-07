@@ -172,10 +172,32 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   ConnectionProfileDto dco_decode_connection_profile_dto(dynamic raw);
 
   @protected
+  DirectoryChildActionDto dco_decode_directory_child_action_dto(dynamic raw);
+
+  @protected
+  DirectoryChildDecisionDto dco_decode_directory_child_decision_dto(
+    dynamic raw,
+  );
+
+  @protected
+  DirectoryDownloadPreviewChildDto
+  dco_decode_directory_download_preview_child_dto(dynamic raw);
+
+  @protected
+  DirectoryDownloadPreviewDto dco_decode_directory_download_preview_dto(
+    dynamic raw,
+  );
+
+  @protected
   DownloadCollisionDto dco_decode_download_collision_dto(dynamic raw);
 
   @protected
   DownloadDto dco_decode_download_dto(dynamic raw);
+
+  @protected
+  EnqueuedDirectoryDownloadDto dco_decode_enqueued_directory_download_dto(
+    dynamic raw,
+  );
 
   @protected
   EntryDto dco_decode_entry_dto(dynamic raw);
@@ -224,6 +246,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BucketDto> dco_decode_list_bucket_dto(dynamic raw);
+
+  @protected
+  List<DirectoryChildDecisionDto> dco_decode_list_directory_child_decision_dto(
+    dynamic raw,
+  );
+
+  @protected
+  List<DirectoryDownloadPreviewChildDto>
+  dco_decode_list_directory_download_preview_child_dto(dynamic raw);
 
   @protected
   List<EntryDto> dco_decode_list_entry_dto(dynamic raw);
@@ -479,12 +510,36 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  DirectoryChildActionDto sse_decode_directory_child_action_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectoryChildDecisionDto sse_decode_directory_child_decision_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DirectoryDownloadPreviewChildDto
+  sse_decode_directory_download_preview_child_dto(SseDeserializer deserializer);
+
+  @protected
+  DirectoryDownloadPreviewDto sse_decode_directory_download_preview_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   DownloadCollisionDto sse_decode_download_collision_dto(
     SseDeserializer deserializer,
   );
 
   @protected
   DownloadDto sse_decode_download_dto(SseDeserializer deserializer);
+
+  @protected
+  EnqueuedDirectoryDownloadDto sse_decode_enqueued_directory_download_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   EntryDto sse_decode_entry_dto(SseDeserializer deserializer);
@@ -535,6 +590,17 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<BucketDto> sse_decode_list_bucket_dto(SseDeserializer deserializer);
+
+  @protected
+  List<DirectoryChildDecisionDto> sse_decode_list_directory_child_decision_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  List<DirectoryDownloadPreviewChildDto>
+  sse_decode_list_directory_download_preview_child_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<EntryDto> sse_decode_list_entry_dto(SseDeserializer deserializer);
@@ -843,6 +909,30 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_directory_child_action_dto(
+    DirectoryChildActionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_directory_child_decision_dto(
+    DirectoryChildDecisionDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_directory_download_preview_child_dto(
+    DirectoryDownloadPreviewChildDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_directory_download_preview_dto(
+    DirectoryDownloadPreviewDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_download_collision_dto(
     DownloadCollisionDto self,
     SseSerializer serializer,
@@ -850,6 +940,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_download_dto(DownloadDto self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_enqueued_directory_download_dto(
+    EnqueuedDirectoryDownloadDto self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_entry_dto(EntryDto self, SseSerializer serializer);
@@ -917,6 +1013,18 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_list_bucket_dto(
     List<BucketDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_directory_child_decision_dto(
+    List<DirectoryChildDecisionDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_list_directory_download_preview_child_dto(
+    List<DirectoryDownloadPreviewChildDto> self,
     SseSerializer serializer,
   );
 

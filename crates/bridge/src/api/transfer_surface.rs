@@ -32,6 +32,102 @@ pub fn get_transfer_engine() -> TransferEngineHandle {
     }
 }
 
+#[derive(Clone, Debug)]
+pub struct DirectoryDownloadPreviewChildDto {
+    pub original_key: String,
+    pub rel_path: String,
+    pub file_id: String,
+    pub content_length: u64,
+    pub content_sha1: String,
+}
+
+impl From<app_core::engine_surface::DirectoryDownloadPreviewChild>
+    for DirectoryDownloadPreviewChildDto
+{
+    fn from(c: app_core::engine_surface::DirectoryDownloadPreviewChild) -> Self {
+        Self {
+            original_key: c.original_key,
+            rel_path: c.rel_path,
+            file_id: c.file_id,
+            content_length: c.content_length,
+            content_sha1: c.content_sha1,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct DirectoryDownloadPreviewDto {
+    pub children: Vec<DirectoryDownloadPreviewChildDto>,
+}
+
+impl From<app_core::engine_surface::DirectoryDownloadPreview> for DirectoryDownloadPreviewDto {
+    fn from(p: app_core::engine_surface::DirectoryDownloadPreview) -> Self {
+        Self {
+            children: p
+                .children
+                .into_iter()
+                .map(DirectoryDownloadPreviewChildDto::from)
+                .collect(),
+        }
+    }
+}
+
+/// T029 s3 — one child's fate in a planned directory download.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DirectoryChildActionDto {
+    Download,
+    Skip,
+    SaveAsNew,
+    Overwrite,
+}
+
+impl From<app_core::engine_surface::DirectoryChildAction> for DirectoryChildActionDto {
+    fn from(a: app_core::engine_surface::DirectoryChildAction) -> Self {
+        match a {
+            app_core::engine_surface::DirectoryChildAction::Download => Self::Download,
+            app_core::engine_surface::DirectoryChildAction::Skip => Self::Skip,
+            app_core::engine_surface::DirectoryChildAction::SaveAsNew => Self::SaveAsNew,
+            app_core::engine_surface::DirectoryChildAction::Overwrite => Self::Overwrite,
+        }
+    }
+}
+
+impl From<DirectoryChildActionDto> for app_core::engine_surface::DirectoryChildAction {
+    fn from(a: DirectoryChildActionDto) -> Self {
+        match a {
+            DirectoryChildActionDto::Download => Self::Download,
+            DirectoryChildActionDto::Skip => Self::Skip,
+            DirectoryChildActionDto::SaveAsNew => Self::SaveAsNew,
+            DirectoryChildActionDto::Overwrite => Self::Overwrite,
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct DirectoryChildDecisionDto {
+    pub key: String,
+    pub action: DirectoryChildActionDto,
+}
+
+/// T029 s3 — a planned directory download's outcome. `batch_id: None`
+/// means every child was skipped: no batch, no rows.
+#[derive(Clone, Debug)]
+pub struct EnqueuedDirectoryDownloadDto {
+    pub batch_id: Option<u64>,
+    pub queued: u64,
+    pub skipped: u64,
+}
+
+impl From<app_core::engine_surface::DirectoryDownloadOutcome> for EnqueuedDirectoryDownloadDto {
+    fn from(o: app_core::engine_surface::DirectoryDownloadOutcome) -> Self {
+        Self {
+            batch_id: o.batch_id,
+            queued: o.queued,
+            skipped: o.skipped,
+        }
+    }
+}
+
 impl TransferEngineHandle {
     /// Snapshot-on-attach for callers that want just the list (the stream
     /// variant below carries it too, as the first return value).
@@ -403,6 +499,48 @@ impl TransferEngineHandle {
             &key_prefix,
             &destination_dir,
         )?)
+    }
+
+    /// T029 s3 — the dialog's planning surface: the cached subtree under
+    /// [key_prefix] mapped to mirrored rel paths with the walk's own
+    /// numbering. Nothing hashes, nothing writes, no destination needed.
+    pub fn preview_download_directory(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        key_prefix: String,
+    ) -> Result<DirectoryDownloadPreviewDto, BridgeError> {
+        Ok(DirectoryDownloadPreviewDto::from(
+            self.inner
+                .preview_download_directory(engine_connection_id, bucket_id, &key_prefix)?,
+        ))
+    }
+
+    /// T029 s3 — the PLANNED directory download: the dialog decided every
+    /// child (the enqueue-time gate). Skipped children enqueue nothing and
+    /// register no rows; every walked key must carry a decision.
+    pub fn enqueue_download_directory_planned(
+        &self,
+        engine_connection_id: u64,
+        bucket_id: String,
+        key_prefix: String,
+        destination_dir: String,
+        decisions: Vec<DirectoryChildDecisionDto>,
+    ) -> Result<EnqueuedDirectoryDownloadDto, BridgeError> {
+        let map = decisions
+            .into_iter()
+            .map(|d| (d.key, d.action.into()))
+            .collect::<std::collections::HashMap<String, app_core::engine_surface::DirectoryChildAction>>();
+        Ok(self
+            .inner
+            .enqueue_download_directory_planned(
+                engine_connection_id,
+                bucket_id,
+                &key_prefix,
+                &destination_dir,
+                &map,
+            )?
+            .into())
     }
 
     pub fn batch_snapshot(&self, batch_id: u64) -> Result<BatchSnapshotDto, BridgeError> {

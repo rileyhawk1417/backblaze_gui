@@ -98,8 +98,21 @@ fn connection_error_text(err: &ConnectionError) -> String {
 fn mirror_path(
     destination_dir: &Path,
     rel: &str,
-    taken: &mut std::collections::HashSet<PathBuf>,
+    taken: &mut std::collections::HashSet<String>,
 ) -> PathBuf {
+    let rel_str = mirror_rel(rel, taken);
+    let mut dest = destination_dir.to_path_buf();
+    for seg in rel_str.split('/') {
+        dest.push(seg);
+    }
+    dest
+}
+
+/// The RELATIVE half of the mirror law, string-formed so the T029 s3
+/// preview and the enqueue walk share it verbatim: same walk order (cache
+/// rows sort by key) produces the same `-{n}` numbering, so the dialog's
+/// picture of a child's destination is always the path the engine writes.
+fn mirror_rel(rel: &str, taken: &mut std::collections::HashSet<String>) -> String {
     let mut segments: Vec<String> = rel
         .split('/')
         .filter(|s| !s.is_empty())
@@ -108,14 +121,8 @@ fn mirror_path(
     if segments.is_empty() {
         segments.push("unnamed".to_owned());
     }
-    let make_dest = |segments: &[String]| {
-        let mut dest = destination_dir.to_path_buf();
-        for seg in segments {
-            dest.push(seg);
-        }
-        dest
-    };
-    let mut dest = make_dest(&segments);
+    let join = |segments: &[String]| segments.join("/");
+    let mut dest = join(&segments);
     if taken.contains(&dest) {
         // Collision: disambiguate the leaf with -1, -2, ... before the
         // extension (or at the end of an extensionless leaf).
@@ -127,7 +134,7 @@ fn mirror_path(
                 Some(dot) if dot > 0 => format!("{}{}{}", &leaf[..dot], suffix, &leaf[dot..]),
                 _ => format!("{leaf}{suffix}"),
             };
-            let candidate = make_dest(&[segments.as_slice(), &[candidate_leaf]].concat());
+            let candidate = join(&[segments.clone(), vec![candidate_leaf]].concat());
             if !taken.contains(&candidate) {
                 dest = candidate;
                 break;
@@ -137,6 +144,83 @@ fn mirror_path(
     }
     taken.insert(dest.clone());
     dest
+}
+
+/// The next free `stem (N).ext` beside [path] — the Dart dialog's
+/// nextFreeName law in rust form. T029 s3: planned directory downloads
+/// save-as-new children mint HERE, frozen at the moment the engine takes
+/// the job (the dialog's mint preview is display-only, so a name taken
+/// between the dialog and the button never overwrites anything).
+fn next_free_dest(path: PathBuf) -> PathBuf {
+    let parent = path
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| Path::new(".").to_path_buf());
+    let file_name = path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or_default()
+        .to_owned();
+    let (stem, ext) = match file_name.rfind('.') {
+        Some(0) | None => (file_name.as_str(), ""),
+        Some(dot) => (&file_name[..dot], &file_name[dot..]),
+    };
+    let mut i = 1usize;
+    loop {
+        let candidate = parent.join(format!("{stem} ({i}){ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+        i += 1;
+    }
+}
+
+/// The leaf of [rel] replaced by [leaf] — the directory part kept
+/// verbatim (same shape as the T016 4b renames leaf override).
+fn rel_with_leaf(rel: &str, leaf: &str) -> String {
+    match rel.rfind('/') {
+        Some(slash) => format!("{}/{}", &rel[..slash], leaf),
+        None => leaf.to_owned(),
+    }
+}
+
+/// T029 s3 — one child's fate in a planned directory download, decided
+/// in the dialog BEFORE any engine job exists (the enqueue-time gate law).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DirectoryChildAction {
+    Download,
+    Skip,
+    SaveAsNew,
+    Overwrite,
+}
+
+/// T029 s3 — the dialog's picture of a planned subtree: nothing hashed,
+/// nothing written, no destination required.
+#[derive(Debug, Clone)]
+pub struct DirectoryDownloadPreview {
+    pub children: Vec<DirectoryDownloadPreviewChild>,
+}
+
+/// One planned child. `rel_path` is the mirrored destination relative to
+/// the chosen folder under the SAME law the enqueue walk applies, so
+/// client-side existence checks on `destination + rel_path` see exactly
+/// what the engine will write.
+#[derive(Debug, Clone)]
+pub struct DirectoryDownloadPreviewChild {
+    pub original_key: String,
+    pub rel_path: String,
+    pub file_id: String,
+    pub content_length: u64,
+    pub content_sha1: String,
+}
+
+/// T029 s3 — what a planned directory download produced.
+#[derive(Debug, Clone)]
+pub struct DirectoryDownloadOutcome {
+    /// None when every child was skipped: no batch exists, no rows.
+    pub batch_id: Option<BatchId>,
+    pub queued: u64,
+    pub skipped: u64,
 }
 
 /// A running engine bound to its live connection registry.
@@ -619,6 +703,46 @@ impl TransferEngine {
         )
     }
 
+    /// T029 s3 — the dialog's planning surface: the cached subtree under
+    /// `key_prefix` as the enqueue walk would map it (same `mirror_rel`
+    /// law, same ORDER BY, so rel paths here are the destinations the
+    /// engine writes), with no destination needed, no directories created
+    /// and no hashing — destination-relative local facts are computed
+    /// client-side per chosen folder at the gate.
+    pub fn preview_download_directory(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        key_prefix: &str,
+    ) -> Result<DirectoryDownloadPreview, EngineFacadeError> {
+        if self.connections.session(connection_id).is_none() {
+            return Err(EngineFacadeError::UnknownConnection { connection_id });
+        }
+        let rows: Vec<ObjectCacheRow> = shared_db()
+            .with(|db| db.list_objects_under_prefix(&bucket_id, key_prefix))
+            .map_err(|e| EngineFacadeError::Io {
+                what: format!("cache read for download preview: {e}"),
+            })?;
+        let mut taken = std::collections::HashSet::new();
+        let children = rows
+            .iter()
+            .map(|row| {
+                let rel = row
+                    .original_key
+                    .strip_prefix(key_prefix)
+                    .unwrap_or(&row.original_key);
+                DirectoryDownloadPreviewChild {
+                    original_key: row.original_key.clone(),
+                    rel_path: mirror_rel(rel, &mut taken),
+                    file_id: row.file_id.clone(),
+                    content_length: row.content_length,
+                    content_sha1: row.content_sha1.clone(),
+                }
+            })
+            .collect();
+        Ok(DirectoryDownloadPreview { children })
+    }
+
     /// Enqueue a directory download from the CACHE under `key_prefix`
     /// ("what you see is what downloads" — T014's view is the pick set; a
     /// remotely-deleted key still downloads-or-fails-loud per child).
@@ -634,6 +758,52 @@ impl TransferEngine {
         key_prefix: &str,
         destination_dir: impl AsRef<Path>,
     ) -> Result<BatchId, EngineFacadeError> {
+        let outcome = self.enqueue_download_directory_inner(
+            connection_id,
+            bucket_id,
+            key_prefix,
+            destination_dir,
+            None,
+        )?;
+        Ok(outcome
+            .batch_id
+            .expect("legacy walk keeps the empty-cache refusal: it enqueues nonempty"))
+    }
+
+    /// T029 s3 — the PLANNED directory download: the dialog decided every
+    /// child before this call (the enqueue-time gate law), so the walk is
+    /// decisions-only here. Skipped children enqueue nothing, write
+    /// nothing and register no job row (slice 4 honesty: their count rides
+    /// the batch name — "N skipped (already had them)"); save-as-new
+    /// re-mints the next free `name (N).ext` here, frozen at enqueue (the
+    /// dialog's mint preview is display-only). A walked key without a
+    /// decision fails loud — the view changed mid-dialog, nothing
+    /// enqueues, the dialog must be reopened.
+    pub fn enqueue_download_directory_planned(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        key_prefix: &str,
+        destination_dir: impl AsRef<Path>,
+        decisions: &std::collections::HashMap<String, DirectoryChildAction>,
+    ) -> Result<DirectoryDownloadOutcome, EngineFacadeError> {
+        self.enqueue_download_directory_inner(
+            connection_id,
+            bucket_id,
+            key_prefix,
+            destination_dir,
+            Some(decisions),
+        )
+    }
+
+    fn enqueue_download_directory_inner(
+        &self,
+        connection_id: ConnectionId,
+        bucket_id: String,
+        key_prefix: &str,
+        destination_dir: impl AsRef<Path>,
+        decisions: Option<&std::collections::HashMap<String, DirectoryChildAction>>,
+    ) -> Result<DirectoryDownloadOutcome, EngineFacadeError> {
         let destination_dir = destination_dir.as_ref();
         if self.connections.session(connection_id).is_none() {
             return Err(EngineFacadeError::UnknownConnection { connection_id });
@@ -656,13 +826,63 @@ impl TransferEngine {
         // EVERY child before any is enqueued, so a plan/prepare failure
         // leaves nothing enqueued and no batch id is ever handed out.
         let mut planned: Vec<JobSpec> = Vec::with_capacity(rows.len());
-        let mut taken: std::collections::HashSet<PathBuf> = std::collections::HashSet::new();
+        let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
+        let mut skipped: u64 = 0;
         for row in &rows {
             let rel = row
                 .original_key
                 .strip_prefix(key_prefix)
                 .unwrap_or(&row.original_key);
+            // The planned call must decide EVERY walked key: the dialog did
+            // its own walk an instant ago, so a gap means the pick set moved
+            // mid-dialog and the decision was never made.
+            let action = match decisions {
+                None => DirectoryChildAction::Download,
+                Some(map) => match map.get(row.original_key.as_str()) {
+                    Some(action) => *action,
+                    None => {
+                        return Err(EngineFacadeError::Plan {
+                            what: format!(
+                                "{} — the folder view changed while you were deciding \
+                                 (\"{}\" has no decision). Reopen the dialog.",
+                                destination_dir.display(),
+                                row.original_key
+                            ),
+                        });
+                    }
+                },
+            };
+            if action == DirectoryChildAction::Skip {
+                // Slice 4 honesty: a skipped child enqueues nothing, writes
+                // nothing and registers no job row — its count rides the
+                // batch name.
+                skipped += 1;
+                continue;
+            }
             let dest = mirror_path(destination_dir, rel, &mut taken);
+            let dest = match action {
+                DirectoryChildAction::SaveAsNew => next_free_dest(dest.clone()),
+                _ => dest,
+            };
+            // The minted name takes the walk's taken set too: a distinct
+            // remote key literally named "a (1).txt" must never land on a
+            // minted child's path.
+            if action == DirectoryChildAction::SaveAsNew {
+                taken.insert(rel_with_leaf(
+                    rel,
+                    dest.file_name().and_then(|n| n.to_str()).unwrap_or(rel),
+                ));
+            }
+            // The job's display name is the minted LOCAL name for
+            // save-as-new children — the transfer view tells the truth
+            // about what will appear on disk.
+            let file_name = match action {
+                DirectoryChildAction::SaveAsNew => rel_with_leaf(
+                    rel,
+                    dest.file_name().and_then(|n| n.to_str()).unwrap_or(rel),
+                ),
+                _ => row.original_key.clone(),
+            };
             if let Some(parent) = dest.parent() {
                 std::fs::create_dir_all(parent).map_err(|e| EngineFacadeError::Io {
                     what: format!("{}: {e}", parent.display()),
@@ -672,9 +892,16 @@ impl TransferEngine {
                 connection_id,
                 bucket_id: bucket_id.clone(),
                 file_id: row.file_id.clone(),
-                file_name: row.original_key.clone(),
+                file_name,
                 expected_sha1: row.content_sha1.clone(),
                 destination: Some(dest),
+            });
+        }
+        if planned.is_empty() {
+            return Ok(DirectoryDownloadOutcome {
+                batch_id: None,
+                queued: 0,
+                skipped,
             });
         }
         let children = planned
@@ -684,18 +911,27 @@ impl TransferEngine {
                 (id, spec)
             })
             .collect();
-        self.register_batch(
+        let mut name = format!(
+            "{}:{} → {}",
+            bucket_id,
+            key_prefix,
+            destination_dir.display()
+        );
+        if skipped > 0 {
+            name.push_str(&format!(" · {skipped} skipped (already had them)"));
+        }
+        let batch_id = self.register_batch(
             BatchKind::DirectoryDownload,
-            format!(
-                "{}:{} → {}",
-                bucket_id,
-                key_prefix,
-                destination_dir.display()
-            ),
+            name,
             children,
             destination_dir.display().to_string(),
             key_prefix.to_owned(),
-        )
+        )?;
+        Ok(DirectoryDownloadOutcome {
+            batch_id: Some(batch_id),
+            queued: rows.len() as u64 - skipped,
+            skipped,
+        })
     }
 
     /// Server-side single-file copy (T016). The copy does not move bytes
@@ -1908,7 +2144,7 @@ mod tests {
         assert!(c2.file_name().unwrap().to_string_lossy().contains("-1"));
     }
 
-    fn take_reset(taken: &mut std::collections::HashSet<std::path::PathBuf>) {
+    fn take_reset(taken: &mut std::collections::HashSet<String>) {
         taken.clear();
     }
 
@@ -2751,5 +2987,190 @@ mod tests {
             64,
         ));
         assert!(small_engine.batch_child_snapshots(99_999).is_none());
+    }
+
+    // ---- T029 s3: planned directory downloads — decisions at enqueue ----
+
+    fn seed_plan_rows(bucket: &str, rows: &[(&str, u64)]) {
+        crate::test_support::test_data_dir();
+        shared_db()
+            .with_sql(|db| {
+                db.upsert_bucket(&crate::db::BucketCacheRow {
+                    bucket_id: bucket.to_owned(),
+                    bucket_name: format!("{bucket}-name"),
+                    bucket_type: "allPrivate".to_owned(),
+                    revision: 1,
+                })?;
+                for (key, len) in rows {
+                    db.upsert_object(
+                        bucket,
+                        &crate::db::ObjectCacheRow {
+                            original_key: (*key).to_owned(),
+                            file_id: format!("4_{bucket}_{}", key.replace('/', "_")),
+                            content_length: *len,
+                            content_sha1: "deadbeef".to_owned(),
+                            content_type: "application/octet-stream".to_owned(),
+                            upload_timestamp: 0,
+                        },
+                    )?;
+                }
+                Ok(())
+            })
+            .expect("seed plan rows");
+    }
+
+    #[test]
+    fn planned_download_skips_children_and_names_the_batch() {
+        let engine = small_engine();
+        let conn = engine.attach_session(fake_session(100));
+        seed_plan_rows(
+            "4_zz_t029s3_skip",
+            &[("docs/a.txt", 12), ("docs/b.txt", 34)],
+        );
+        let dest = std::env::temp_dir().join(format!("t029s3-skip-{}", std::process::id()));
+        std::fs::create_dir_all(&dest).unwrap();
+        let mut decisions = HashMap::new();
+        decisions.insert("docs/a.txt".to_owned(), DirectoryChildAction::Download);
+        decisions.insert("docs/b.txt".to_owned(), DirectoryChildAction::Skip);
+        let out = engine
+            .enqueue_download_directory_planned(
+                conn,
+                "4_zz_t029s3_skip".into(),
+                "docs/",
+                &dest,
+                &decisions,
+            )
+            .expect("planned enqueue");
+        assert_eq!((out.queued, out.skipped), (1, 1));
+        let batch_id = out.batch_id.expect("queued > 0 means a batch exists");
+        assert_eq!(engine.batch_children(batch_id).len(), 1);
+        let name = &engine
+            .batch_snapshots()
+            .into_iter()
+            .find(|b| b.id == batch_id)
+            .expect("batch registered")
+            .name;
+        // Slice 4 honesty: the skipped count rides the batch name — the
+        // skipped child exists as NO job row.
+        assert!(
+            name.contains("1 skipped (already had them)"),
+            "batch name must carry the skipped count, got: {name}"
+        );
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn planned_download_requires_every_walked_key_decided() {
+        let engine = small_engine();
+        let conn = engine.attach_session(fake_session(100));
+        seed_plan_rows(
+            "4_zz_t029s3_undecided",
+            &[("docs/a.txt", 12), ("docs/b.txt", 34)],
+        );
+        let dest = std::env::temp_dir().join(format!("t029s3-undecided-{}", std::process::id()));
+        std::fs::create_dir_all(&dest).unwrap();
+        let mut decisions = HashMap::new();
+        decisions.insert("docs/a.txt".to_owned(), DirectoryChildAction::Download);
+        // The durable batch history is shared across the test process — the
+        // no-side-effect claim is "no NEW batch", not an empty ledger.
+        let batches_before = engine.batch_snapshots().len();
+        let err = engine
+            .enqueue_download_directory_planned(
+                conn,
+                "4_zz_t029s3_undecided".into(),
+                "docs/",
+                &dest,
+                &decisions,
+            )
+            .expect_err("a walked key without a decision must fail loud");
+        assert!(
+            err.to_string().contains("no decision"),
+            "the refusal must tell the user to reopen: {err}"
+        );
+        // Plan failures leave nothing behind: no jobs, no new batch id ever
+        // handed out (plan-then-fire law).
+        assert!(engine.snapshots().is_empty());
+        assert_eq!(engine.batch_snapshots().len(), batches_before);
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn planned_download_save_as_new_mints_frozen_at_enqueue() {
+        let engine = small_engine();
+        let conn = engine.attach_session(fake_session(100));
+        seed_plan_rows("4_zz_t029s3_mint", &[("docs/a.txt", 12)]);
+        let dest = std::env::temp_dir().join(format!("t029s3-mint-{}", std::process::id()));
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::write(dest.join("a.txt"), b"local").unwrap();
+        std::fs::write(dest.join("a (1).txt"), b"local too").unwrap();
+        let mut decisions = HashMap::new();
+        decisions.insert("docs/a.txt".to_owned(), DirectoryChildAction::SaveAsNew);
+        let out = engine
+            .enqueue_download_directory_planned(
+                conn,
+                "4_zz_t029s3_mint".into(),
+                "docs/",
+                &dest,
+                &decisions,
+            )
+            .expect("planned enqueue");
+        let batch_id = out.batch_id.expect("minted children enqueue");
+        let child = &engine.batch_child_snapshots(batch_id).unwrap()[0];
+        // The display name is the minted LOCAL name (a (2) — both a.txt and
+        // a (1).txt existed when the gate minted), so the transfer view
+        // tells the truth about what appears on disk. The key here is flat
+        // under `docs/`, so the minted rel is the leaf alone.
+        assert_eq!(child.name, "a (2).txt");
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn planned_download_all_skipped_enqueues_nothing() {
+        let engine = small_engine();
+        let conn = engine.attach_session(fake_session(100));
+        seed_plan_rows("4_zz_t029s3_allskip", &[("docs/a.txt", 12)]);
+        let dest = std::env::temp_dir().join(format!("t029s3-allskip-{}", std::process::id()));
+        std::fs::create_dir_all(&dest).unwrap();
+        let mut decisions = HashMap::new();
+        decisions.insert("docs/a.txt".to_owned(), DirectoryChildAction::Skip);
+        let out = engine
+            .enqueue_download_directory_planned(
+                conn,
+                "4_zz_t029s3_allskip".into(),
+                "docs/",
+                &dest,
+                &decisions,
+            )
+            .expect("planned enqueue");
+        assert_eq!(out.queued, 0);
+        assert_eq!(out.skipped, 1);
+        assert!(
+            out.batch_id.is_none(),
+            "no batch may exist when every child was skipped"
+        );
+        assert!(engine.snapshots().is_empty());
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    #[test]
+    fn preview_download_directory_maps_mirrored_rels() {
+        let engine = small_engine();
+        let conn = engine.attach_session(fake_session(100));
+        // Rows sort by key: `x/a<b.txt` (`<` = 0x3C) precedes `x/a_b.txt`
+        // (`_` = 0x5F); both sanitize to `a_b.txt` so the walk's taken set
+        // must number the second — the preview shows the SAME rel the
+        // enqueue walk will write.
+        seed_plan_rows("4_zz_t029s3_preview", &[("x/a<b.txt", 3), ("x/a_b.txt", 5)]);
+        let preview = engine
+            .preview_download_directory(conn, "4_zz_t029s3_preview".into(), "x/")
+            .expect("preview");
+        let rels: Vec<String> = preview
+            .children
+            .iter()
+            .map(|c| c.rel_path.clone())
+            .collect();
+        assert_eq!(rels, vec!["a_b.txt".to_owned(), "a_b-1.txt".to_owned()]);
+        assert_eq!(preview.children[0].content_length, 3);
+        assert_eq!(preview.children[1].content_length, 5);
     }
 }

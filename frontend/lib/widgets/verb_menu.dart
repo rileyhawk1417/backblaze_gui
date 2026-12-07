@@ -14,6 +14,7 @@ import 'package:flutter/material.dart';
 /// component the history dialog uses.
 enum RowVerb {
   download,
+  downloadDirectory,
   copy,
   move,
   rename,
@@ -54,8 +55,17 @@ Future<RowVerb?> showRowVerbMenu(
             child: Text('Permanently delete…'),
           ),
         ];
+  // T029 s3: folder rows gain the planned directory-download verb — same
+  // enqueue-time gate as single files, one decision per child.
+  final folderItems = <PopupMenuEntry<RowVerb>>[
+    const PopupMenuDivider(),
+    const PopupMenuItem<RowVerb>(
+      value: RowVerb.downloadDirectory,
+      child: Text('Download folder…'),
+    ),
+  ];
   final fileItems = isFolder
-      ? const <PopupMenuEntry<RowVerb>>[]
+      ? folderItems
       : <PopupMenuEntry<RowVerb>>[
           const PopupMenuDivider(),
           const PopupMenuItem<RowVerb>(

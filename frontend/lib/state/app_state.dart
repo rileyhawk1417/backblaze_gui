@@ -651,6 +651,72 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// T029 s3 — the dialog's planning surface: the cached subtree under
+  /// [keyPrefix] mapped to mirrored rel paths with the walk's numbering
+  /// (rust-side truth). Nothing hashes, nothing writes, no destination
+  /// needed — the dialog checks destination-relative existence client-side.
+  Future<transfer.DirectoryDownloadPreviewDto?> previewDownloadDirectory({
+    required String bucketId,
+    required String keyPrefix,
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return null;
+    }
+    try {
+      final preview = await engineHandle.previewDownloadDirectory(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        keyPrefix: keyPrefix,
+      );
+      engineError = null;
+      return preview;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// T029 s3 — the PLANNED directory download: the dialog decided every
+  /// child (the enqueue-time gate); a decision key the walk no longer sees
+  /// fails loud rust-side and the dialog must be reopened.
+  Future<transfer.EnqueuedDirectoryDownloadDto?>
+      enqueueDownloadDirectoryPlanned({
+    required String bucketId,
+    required String keyPrefix,
+    required String destinationDir,
+    required List<transfer.DirectoryChildDecisionDto> decisions,
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return null;
+    }
+    try {
+      final out = await engineHandle.enqueueDownloadDirectoryPlanned(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        keyPrefix: keyPrefix,
+        destinationDir: destinationDir,
+        decisions: decisions,
+      );
+      engineError = null;
+      return out;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      notifyListeners();
+      return null;
+    } finally {
+      notifyListeners();
+    }
+  }
+
   /// Enqueue a download. `expectedSha1` should come from the listing row
   /// (T004 integrity law); destination null keeps bytes in the receipt.
   /// `bucketId` rides metadata into the engine's history row.

@@ -158,6 +158,28 @@ class FilesPaneState extends State<FilesPane> {
       recycleOn: state.recycleDaysOf(bucket.bucketId) != null,
     );
     if (verb == null || !context.mounted) return;
+    if (verb == RowVerb.downloadDirectory && file == null) {
+      // T029 s3 — the planned directory download: preview the cached
+      // subtree rust-side first (same walk the enqueue uses), then open
+      // the per-child decision dialog. Engine errors surface loud in the
+      // pane's banner; the dialog handles the empty-cache case itself.
+      final preview = await state.previewDownloadDirectory(
+        bucketId: bucket.bucketId,
+        keyPrefix: '${state.browsePrefix}$folderName/',
+      );
+      if (!context.mounted) return;
+      if (preview == null) return;
+      await showDirectoryDownloadConfirm(
+        context,
+        state: state,
+        bucketId: bucket.bucketId,
+        bucketName: bucket.bucketName,
+        keyPrefix: '${state.browsePrefix}$folderName/',
+        folderName: folderName!,
+        preview: preview,
+      );
+      return;
+    }
     if (verb == RowVerb.download && file != null) {
       // T029 s2 — the enqueue-time gate dialog: destination + per-download
       // override, then a frozen plan into state.enqueueDownload. The row

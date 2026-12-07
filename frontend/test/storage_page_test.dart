@@ -494,6 +494,8 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('kebab:folder:assets/')));
     await tester.pumpAndSettle();
     expect(find.text('Copy…'), findsOneWidget);
+    // T029 s3: folder rows carry the planned-download verb.
+    expect(find.text('Download folder…'), findsOneWidget);
   });
 
   // T014 s2 — pagination law over a MOCKED entries-scale listing (2,500

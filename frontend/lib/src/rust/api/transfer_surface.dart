@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'transfer_surface.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 Future<TransferEngineHandle> getTransferEngine() =>
     RustLib.instance.api.crateApiTransferSurfaceGetTransferEngine();
@@ -118,6 +118,17 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
     required String destinationDir,
   });
 
+  /// T029 s3 — the PLANNED directory download: the dialog decided every
+  /// child (the enqueue-time gate). Skipped children enqueue nothing and
+  /// register no rows; every walked key must carry a decision.
+  Future<EnqueuedDirectoryDownloadDto> enqueueDownloadDirectoryPlanned({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String keyPrefix,
+    required String destinationDir,
+    required List<DirectoryChildDecisionDto> decisions,
+  });
+
   /// Recycle-bin empty: one perm-delete job PER trashed key. The listing
   /// walk refuses truncated loud (a half-seen trash never silently
   /// empties); same capability gate as the delete verb.
@@ -208,6 +219,15 @@ abstract class TransferEngineHandle implements RustOpaqueInterface {
   Future<BigInt> pauseBatch({required BigInt batchId});
 
   Future<bool> pauseJob({required BigInt jobId});
+
+  /// T029 s3 — the dialog's planning surface: the cached subtree under
+  /// [key_prefix] mapped to mirrored rel paths with the walk's own
+  /// numbering. Nothing hashes, nothing writes, no destination needed.
+  Future<DirectoryDownloadPreviewDto> previewDownloadDirectory({
+    required BigInt engineConnectionId,
+    required String bucketId,
+    required String keyPrefix,
+  });
 
   /// Re-queue a failed job (explicit operator action).
   Future<bool> requeueJob({required BigInt jobId});
@@ -304,6 +324,107 @@ class BatchSnapshotDto {
 }
 
 enum BatchStateDto { queued, running, paused, done, failed }
+
+/// T029 s3 — one child's fate in a planned directory download.
+enum DirectoryChildActionDto { download, skip, saveAsNew, overwrite }
+
+class DirectoryChildDecisionDto {
+  final String key;
+  final DirectoryChildActionDto action;
+
+  const DirectoryChildDecisionDto({required this.key, required this.action});
+
+  @override
+  int get hashCode => key.hashCode ^ action.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectoryChildDecisionDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          action == other.action;
+}
+
+class DirectoryDownloadPreviewChildDto {
+  final String originalKey;
+  final String relPath;
+  final String fileId;
+  final BigInt contentLength;
+  final String contentSha1;
+
+  const DirectoryDownloadPreviewChildDto({
+    required this.originalKey,
+    required this.relPath,
+    required this.fileId,
+    required this.contentLength,
+    required this.contentSha1,
+  });
+
+  @override
+  int get hashCode =>
+      originalKey.hashCode ^
+      relPath.hashCode ^
+      fileId.hashCode ^
+      contentLength.hashCode ^
+      contentSha1.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectoryDownloadPreviewChildDto &&
+          runtimeType == other.runtimeType &&
+          originalKey == other.originalKey &&
+          relPath == other.relPath &&
+          fileId == other.fileId &&
+          contentLength == other.contentLength &&
+          contentSha1 == other.contentSha1;
+}
+
+class DirectoryDownloadPreviewDto {
+  final List<DirectoryDownloadPreviewChildDto> children;
+
+  const DirectoryDownloadPreviewDto({required this.children});
+
+  static Future<DirectoryDownloadPreviewDto> default_() => RustLib.instance.api
+      .crateApiTransferSurfaceDirectoryDownloadPreviewDtoDefault();
+
+  @override
+  int get hashCode => children.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is DirectoryDownloadPreviewDto &&
+          runtimeType == other.runtimeType &&
+          children == other.children;
+}
+
+/// T029 s3 — a planned directory download's outcome. `batch_id: None`
+/// means every child was skipped: no batch, no rows.
+class EnqueuedDirectoryDownloadDto {
+  final BigInt? batchId;
+  final BigInt queued;
+  final BigInt skipped;
+
+  const EnqueuedDirectoryDownloadDto({
+    this.batchId,
+    required this.queued,
+    required this.skipped,
+  });
+
+  @override
+  int get hashCode => batchId.hashCode ^ queued.hashCode ^ skipped.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is EnqueuedDirectoryDownloadDto &&
+          runtimeType == other.runtimeType &&
+          batchId == other.batchId &&
+          queued == other.queued &&
+          skipped == other.skipped;
+}
 
 enum JobKindDto {
   upload,
