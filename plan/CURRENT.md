@@ -1,27 +1,25 @@
 # CURRENT — working board
 
-**Target:** ~~T030 s1~~ **s1 CODE LANDED 2026-12-08** — usage ledger + Connection card. Next slice: **T030 s2 — user cap + % guardrails + `download_cap_exceeded` sentence.**
+**Target:** ~~T030 s2~~ **s2 LANDED 2026-12-08 (`497369a`)** — user cap + guardrails + cap-hit stamp. T030 code-complete except docs tail (contract reset-convention line still needs the T028 waiter's live observation).
 Why: the T028 restore leg died on the account's exhausted daily download cap
-(`b2_copy_file` → 403 `download_cap_exceeded`) and the UI has zero visibility of it.
+(`b2_copy_file` → 403 `download_cap_exceeded`) and the UI had zero visibility of it.
 Research verdict: B2 has NO usage/caps API for normal accounts (caps = console-only;
 only live lane = console scrape with account email+password — parked as T030 s3 behind
-user decision). So the app counts its own wire bytes per UTC day (`daily_usage` table,
-hooks at the engine Completed transition), Connection page card "Wire used today ↑↓
-(+server-side)"; s2 = user-declared cap + % guardrails + `download_cap_exceeded`
-sentence (currently falls to the generic fallback — s2 fixes). Board tails below stay
-as listed; the T028 machine-leg machinery keeps running while T030 lands.
-**s1 receipt:** ledger rides `DbHistory.record` inside the settle transaction (engine stays usage-blind; no core.rs hook); `daily_usage` = schema Step 6 (nine tables); read `Database::usage_days` → `UsageDayDto` (BigInt) → `_UsageSection` card in the connected block (loads on first build; event hook refreshes on completed transfers). Suites flutter **+111** · app-core **200** · bridge 18 · clippy 0 · fmt/analyzer clean. Caveats in the task file: planned-unknown downloads under-count; live numeric proof rides the T028 legs (cap legs moved no bytes today).
+user decision). The app now counts its own wire bytes per UTC day AND lets the user
+declare a GB cap from the console page; the card speaks the wall plainly.
+**s2 receipt:** cap seam `get/set_daily_download_cap` (pref `download.daily_cap_bytes`, GB console units, unparsable = unset); card states reading→unset explainer→percent with warn ≥80% / loud ≥95% (sentences, never color-alone) + whole-GB editor; `download_cap_exceeded` owns a reset sentence (pinned verbatim); cap-hit day stamps on `TransferEventDto_Failed` (substring `download_cap_exceeded` in the raw engine failure), best-effort pref, in-memory day wins. Suites flutter **+118** · app-core **201** · bridge 18 · clippy 0 · fmt/analyzer clean. Live reset observation pending (T028 waiter = sensor).
+**s2 tail-fix (`0dc0b37`):** engine-surface + db-parent tests now serialize on one process-wide lock — parallel boot-repair passes raced ledger rows (skipped children vanished between reads) and a double migration ("table connections already exists"); 3 consecutive combined sweeps green after 2 flaky failures.
 **Tails: T028 legs (machine, ARMED) · T013 keyring-unlocked gate (user) · T007/T012 (user-driven, parked).**
 Board swept `33474ee`. T015 e2e CLOSED 2026-12-08 with byte-exact proof: 411 fix `b487869` · engine prefix-drop fix `4f53d61` (+ unit test + `dir_probe` live probe) · big-file stream-hash leg matched `a9df38e7022c196f…` · all leg scratch removed (5 bare keys + local tree). Suites flutter **+109** · app-core **198** · bridge 18 · b2-client 51+18 · clippy 0 · fmt clean · analyzer clean.
 
 **The tails (in close-off order):**
 1. ~~T015 e2e~~ — **CLOSED 2026-12-08, byte-exact** (see T015 task file for the full receipt).
-2. **T028 restore-trust legs (machine-owned, ARMED):** the restore leg 403'd mid-copy on the exhausted daily download cap (T015's 5.5 GB verify ate it — cap-interaction contract line landed). Waiter loop probes the cap every 30 min (pid `536107`, `var/run/20261208/trash-legs/loop.log`): on first 200 → rerun leg (copy-of-HIDDEN-version proof) → sweep leftovers → arm the timing fixture. An 8 h read-only scheduled observer then captures auto-hide + purge-lag flips and lands close-out docs itself (self-cancels on capture or 96 h).
+2. **T028 restore-trust legs (machine-owned, ARMED):** the restore leg 403'd mid-copy on the exhausted daily download cap (T015's 5.5 GB verify ate it — cap-interaction contract line landed). Waiter loop probes the cap every 30 min (pid `727594`, detached via setsid after the session-child death 2026-12-08, `var/run/20261208/trash-legs/loop.pid`/`loop.log`): on first 200 → rerun leg (copy-of-HIDDEN-version proof) → sweep leftovers → arm the timing fixture. An 8 h read-only scheduled observer then captures auto-hide + purge-lag flips and lands close-out docs itself (self-cancels on capture or 96 h).
 3. **T013 keyring-unlocked live gate rerun (user owns the unlock).**
 4. **T007 user-owned decode suite · T012 Windows runtime smoke (user's VM)** —
    parked until the user drives them.
 
-**Running:** T028 leg machinery — cap-probe waiter pid `536107` (every 30 min; on cap reset: restore leg → sweep → timing arm; log `var/run/20261208/trash-legs/loop.log`) and the 8-h read-only scheduled observer `t028-timing-observer` (captures hide→purge stages, lands close-out docs, deletes itself on capture or 96 h).
+**Running:** T028 leg machinery — cap-probe waiter pid `727594` (detached, every 30 min; on cap reset: restore leg → sweep → timing arm; log `var/run/20261208/trash-legs/loop.log`) and the 8-h read-only scheduled observer `t028-timing-observer` (captures hide→purge stages, lands close-out docs, deletes itself on capture or 96 h).
 
 **Next (pending user calls):** push (origin `2fa8af8`, now ~54 ahead) · next task
 pick (T028 restore-trust legs are machine-driven; T018 search / T019 sharing /

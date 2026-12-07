@@ -49,14 +49,26 @@ errors into loud, friendly state instead of a generic sentence.
   fix it in s2+; (3) live numeric proof rides the T028 legs: the cap-blocked legs
   landed no bytes today, so the first real numbers appear when the waiter's reset
   probe fires (upload+copy lanes).
-- [ ] **Slice 2 — user cap + guardrails + sentences:** config pref `dailyDownloadCapBytes`
-  (T029 get/set pref pattern; empty = unset). Card renders "of your N GB cap: M%"; colors
-  warn ≥80%, loud ≥95%. `error_sentences`: `download_cap_exceeded` gets its own sentence
-  ("Backblaze has cut us off until your daily cap resets — usually by midnight UTC.
-  Finishing transfers waits; nothing is lost.") + unit test; cap-hit detection stamps the
-  day so the card shows "cap hit today" (a state, not just an error line). The T028
-  waiter's cap-reset probe (var/run/20261208/trash-legs/loop.log) is our live sensor for
-  the ACTUAL reset convention — recorded into the contract doc when it fires.
+- [x] **Slice 2 — user cap + guardrails + sentences — LANDED 2026-12-08** (`497369a`):
+  pref `download.daily_cap_bytes` rides its own seam (`get/set_daily_download_cap`,
+  bridge `config_surface.rs`) while the cap-hit day stamps the generic config seam
+  (`download.cap_hit_day` — a state marker, not a config value). GB = console units
+  (whole-GB editor, digits-only field; junk read as unset so a malformed pref never
+  wedges the card). Card states: reading… → unset explainer → `% of your N GB cap`
+  with warn ≥80% ("Over 80% of the cap — the wall is getting close.") and loud ≥95%
+  ("Cap nearly gone — hold off big downloads until the reset.") — color is never the
+  message; sentences carry it. `error_sentences`: `download_cap_exceeded` gets its own
+  reset sentence (pinned verbatim; blank-failure loop extended). Cap-hit day stamp
+  rides the event path: `AppState.maybeStampCapHit` hooks `TransferEventDto_Failed`
+  (substring match inside the engine's raw rendered failure — the wire code survives
+  verbatim, so the matcher is a plain substring), best-effort pref write, in-memory
+  day always wins display, next failure retries the stamp. Tests pin: unset explainer,
+  40% no guardrail, exactly-80% warn-not-loud, 96% loud sentence, GB save →
+  `250 GB = BigInt 250e9` write, cap-hit stamp from a mid-flight failed event,
+  sentence verbatim. Suite receipt: flutter **+118** · app-core **201** · bridge 18 ·
+  b2-client 51 · clippy -D warnings 0 · fmt/analyzer clean. Live reset-convention
+  observation still pending (the T028 waiter's 30-min probe is the sensor — recorded
+  into the contract doc when it fires).
 - [ ] **Slice 3 (PARKED — user decision):** live caps/usage via the console scrape lane
   (account email+password in vault, TOTP possible, ToS surface). Only worth touching if
   the user asks for TRUE account-side numbers; app-counted truth is the default.
