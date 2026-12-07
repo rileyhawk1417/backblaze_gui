@@ -73,3 +73,10 @@ Users can add/edit/select/remove B2 connections non-technically (plan §7), incl
 - [x] Degraded-mode (no keyring) path shows the loud, persistent notice (D4)
 - [x] Forget-detach hang root-caused + fixed (2026-12-05 night): idle `watch_engine_events` SSE cancel deadlocked the forget tail (`await _eventSub?.cancel()` never returned after detach, engine parked on `recv().await`); fix = fire-and-forget cancel + loud `vaultBusy` guard on `forgetSaved`; live-detach repro verified fixed on-device (banner paints, row drops, UI unwinds)
 
+
+- [x] Degraded-vault LIVE proof (2026-12-08, `examples/vault_live.rs`, commit `c190df8`): the
+  dbus session connection is process-cached, so keyring-less runs must be FRESH subprocesses
+  born on a dead bus. All legs pass — FileVault fallback `store→fetch→delete` round-trips with
+  the loud D4 note ("keyring unavailable — using a passphrase-encrypted file vault"), secret
+  never plaintext in `credentials.enc`; NullVault refuses with the loose-connection law; a live
+  bus boots non-degraded. Closes the T012 "degraded surfacing not live-proven" deferral.

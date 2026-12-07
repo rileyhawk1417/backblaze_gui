@@ -5,9 +5,12 @@
   5f837b7 · 35abcb5/48ec786 · 589ba7d) · **T029 download-UX skeleton designed** (dedupe settings gate
   LOCKED, task file + index landed `9a0d322`-chain). Suites: b2-client 50+18, app-core 183, bridge 18,
   frontend 79; clippy 0, fmt clean, analyze clean.
-**Tier B live legs — BLOCKED on secrets, for morning:** T028 `examples/lifecycle_roundtrip.rs`
-  (scratch bucket, B2_KEY_ID/B2_APP_KEY not in env), T017 real-bucket verification, T013
-  degraded-vault burst, T015 multi-GB e2e (rides T016 S2 budget). Passphrase prompt = HARD STOP.
+**Tier B live legs — RUNNING (2026-12-08):** T028 s1 LIVE-ROUNDED (`29282fb` + contract doc);
+  b2_get_bucket RETIRED on the wire (list_buckets+bucketId is the read). T017 real-bucket
+  live-VERIFIED (`50ac996`, examples/versions_live.rs — walk/restore/hide/perm-delete round
+  trip). T013 degraded-vault LIVE-PROVEN (`c190df8`, examples/vault_live.rs — fresh subprocesses
+  on a dead bus; dbus is process-cached). Leg W fix landed (`838a875`) + live phase1-rerun
+  GRINDING (PID 312834, big-source copy 11/56 at ~2 parts/10 min wire throttle 333 KB/s).
 **LEG W FINDING (parked):** phase0 kill+ledger PASS; phase1 registry repair 1/5 — root cause
   `engine_surface.rs:1290` filter_map drops non-rehydrated Done children; fix shape in T016 task file.
 **Done recently:** T028 s1–s3 + T029 skeleton · T015 completion · T014 s2 · T017 UI · T016 complete.

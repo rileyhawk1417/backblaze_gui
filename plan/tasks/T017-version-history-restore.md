@@ -140,3 +140,12 @@ Suites: app-core lib **148** (+5 versions pins, +4 engine perm-delete tests), br
   `prettyTimestampMs()`/`prettyBytes()` from util/format.dart (never duplicate).
 - **POC disposition:** concept-A path superseded by production; POC file kept until
   the POC-drop commit (user sign-off pending) — concept B code dies with it.
+
+## Live verification (2026-12-08 morning, Tier B)
+
+- [x] Done-condition 1 proven on the REAL bucket (`ae7848…`): `examples/versions_live.rs`
+  round-trips the production walk seam — 2 versions upload → `list_versions_for_key` head-first
+  truth → `restore_target` head-copy rides `b2_copy_file` and STACKS (re-list: 3 rows, copy is
+  head, both originals stay) → hide marker walks as a row → `unhide_target` deletes exactly the
+  marker → `perm_delete_targets` plan deletes all 3 → re-walk lists ZERO. Scratch `t017-live/`
+  swept both sides ("ROUND-TRIP COMPLETE"). Commit `50ac996` (test(t017)).
