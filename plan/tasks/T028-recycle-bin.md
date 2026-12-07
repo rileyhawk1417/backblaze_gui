@@ -99,3 +99,43 @@ storage-header draft: bucket settings live on the CONNECTION page (per-connectio
 toggle, `verb_menu.dart` gains recycle-aware verb sets, `verb_dialogs.dart` gains trash confirms,
 `app_state.dart` consumes `listTrash` + 3 enqueue verbs; widget tests on the trash page + dialog
 laws, mirroring `verb_dialogs_test.dart` patterns. Placeholder Settings row dies with this slice.
+
+## Slice 4 — LANDED (2026-12-08, `2de4185`)
+
+All four locked laws implemented, offline-tested, no silent gates:
+
+- **`pages/trash_page.dart`** (new, 5th rail destination, icon `delete_outline`): live walk per
+  bucket pick (default = storage-selected bucket), honest row line
+  "trashed ≈ <ts> · purges ≈ <date> · <size> · N copies" (+ "hidden marker" on hide rows),
+  `trashPurgeDate` = trashed ts + 1 hide + 7 purge ≈ 8 days (≈ never comes off). Truncation
+  caption "First N shown — the walk hit its page cap. Empty trash refuses to run on a half-seen
+  trash" + Empty disabled on truncated walks. Row verbs: Restore (single confirm, "nothing
+  older is ever dropped", "restoring never deletes") / Permanently delete… (T017 two-step on
+  the `trash/<key>` key). Header Empty trash… two-step with typed bucket name word.
+- **Connection page recycle card** (user lock: bucket settings bind per-connection): per-bucket
+  SwitchListTile; OFF sentence "OFF — deletes remove permanently, no trash copy", ON sentence
+  names the ≈ days-after-hiding purge; `setRecycle` fires then re-lists buckets (observed
+  truth, never a remembered flip); errors ride `recycleError` loud. Without `writeBuckets`:
+  switch disabled + "managed in the web console — this key can read the rule but not change it".
+- **Delete-verb swap** (`verb_menu.dart`): `recycleOn` param = observed rule of the current
+  bucket; ON → "Move to trash…"(default) + "Permanently delete…"(danger); OFF → T017 set
+  unchanged. Storage routing: move-to-trash pre-walks versions for the honest head bytes,
+  purge date = now + window.
+- **`verb_dialogs.dart`**: `showTypedWordConfirm` generalizes the T013 typed law (button dead
+  until exact match). Move-to-trash: step-1 names the parked copy, purge end, storage doubling
+  and the "original (whole version history) is removed at job time" fact; step-2 word = the
+  key. Restore: single step (copy tier). Empty: step-1 count/bytes, step-2 word = bucket name.
+- **`app_state.dart`**: `deleteKeyToTrash`/`restoreFromTrash`/`emptyTrash` enqueue wrappers
+  (engine null → "engine is not attached"), `setRecycle` + `recycleDaysOf` (observed truth),
+  `loadTrash` (fresh walk each call) + `trashLoading/trashTruncated/trashPagesWalked/trashError`.
+
+Rust additions in the same commit: `recycle_window_days/observed_recycle_days/next_lifecycle_rules`
+(lifecycle preserves non-trash rules), `connection.get_bucket` via `b2_list_buckets`+bucketId
+(`b2_get_bucket` retired), bridge `BucketDto.recycle_days/can_write_buckets` + loud refuse verb.
+
+Tests: `trash_flow_test.dart` 12 (verb swap, typed confirms, truncation law, connection card,
+purge date). Suites: flutter 84/84 · app-core 187 · bridge 18 · b2-client 50 · clippy 0 · fmt clean.
+
+Deferred polish (not slice gates): relative-then-absolute purge format ("in 3 days — Dec 12")
+currently renders absolute-only ("purges ≈ Dec 15"); near-deadline acknowledge-once restore risk
+line not wired (restore stays free-form). Both are wording-only follow-ups.
