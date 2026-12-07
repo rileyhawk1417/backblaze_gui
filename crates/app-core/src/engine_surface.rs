@@ -1953,6 +1953,7 @@ mod tests {
     /// slash, "" = bucket root.
     #[test]
     fn upload_directory_children_carry_the_key_prefix() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         let dir = std::env::temp_dir().join(format!("t015-diru-{}", std::process::id()));
@@ -1999,6 +2000,7 @@ mod tests {
 
     #[test]
     fn small_upload_accepted_with_spec_derived_totals() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         let path = tmp_file("small", 50);
@@ -2023,6 +2025,7 @@ mod tests {
 
     #[test]
     fn large_upload_accepted_when_above_recommended_size() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100)); // recommended 100 B!
         // 250 B file > recommended → the LARGE path; planning math is proven
@@ -2046,6 +2049,7 @@ mod tests {
 
     #[test]
     fn slice_plan_math_is_exact() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         // Pure planning: boundary + rounding. (Planner law recommended >=
         // minimum is asserted below with an absurd pair.)
         let plan = TransferEngine::plan_for(250, 100, 1).expect("plan");
@@ -2070,6 +2074,7 @@ mod tests {
 
     #[test]
     fn unknown_connection_fails_before_enqueue() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let path = tmp_file("orphan", 10);
         let err = engine
@@ -2106,6 +2111,7 @@ mod tests {
 
     #[test]
     fn missing_source_fails_at_enqueue_not_in_the_engine() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         let err = engine
@@ -2124,6 +2130,7 @@ mod tests {
 
     #[test]
     fn download_enqueues_with_destination() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         let job = engine
@@ -2143,6 +2150,7 @@ mod tests {
 
     #[test]
     fn watcher_delivery_and_detach_are_exact() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         let (tx, rx) = mpsc::channel::<TransferEvent>();
@@ -2196,11 +2204,13 @@ mod tests {
 
     #[test]
     fn singleton_is_process_wide() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         assert!(std::ptr::eq(engine(), engine()));
     }
 
     #[test]
     fn mirror_path_maps_components_and_never_collides() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let mut taken = std::collections::HashSet::new();
         let dir = std::env::temp_dir();
         // Legal leaf maps through verbatim (display_name_of is NFC + safe).
@@ -2262,6 +2272,7 @@ mod tests {
 
     #[test]
     fn copy_verb_refuses_when_listing_stale_or_never_walked() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
 
@@ -2307,6 +2318,7 @@ mod tests {
 
     #[test]
     fn copy_verb_accepts_fresh_listing_rows() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         seed_cached_row("4_zz_t016_gate_fresh", "docs/a.txt");
@@ -2347,6 +2359,7 @@ mod tests {
 
     #[test]
     fn copy_routing_keeps_one_call_at_and_below_the_ceiling() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         // 300 B → one-call copy with exact expectations.
         let spec = TransferEngine::copy_spec_from_row(
             7,
@@ -2390,6 +2403,7 @@ mod tests {
 
     #[test]
     fn copy_routing_slices_one_byte_past_the_ceiling() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let over = crate::versions::MAX_COPY_FILE_BYTES + 1;
         let spec = TransferEngine::copy_spec_from_row(
             7,
@@ -2438,6 +2452,7 @@ mod tests {
 
     #[test]
     fn copy_routing_clamps_an_oversized_recommended_size() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         // rec 8 GB > the 5 GB copy ceiling: the CLAMP makes every slice ≤
         // ceiling (a single 6 GB slice would breach b2_copy_part's ceiling —
         // the doc-verified part-number cap is 10000, NOT part bytes).
@@ -2464,6 +2479,7 @@ mod tests {
 
     #[test]
     fn copy_routing_refuses_a_sub_minimum_recommended_size() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         // rec 4 B < min 5 B: planning is IMPOSSIBLE no matter the ceiling —
         // enqueue refuses loud (Plan error) instead of inventing a slice size.
         let err = TransferEngine::copy_spec_from_row(
@@ -2484,6 +2500,7 @@ mod tests {
 
     #[test]
     fn move_routing_flags_ride_both_kinds() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         // A small row with move=true stays CopyMove-kind MOVE (delete rides).
         let small_move = TransferEngine::copy_spec_from_row(
             7,
@@ -2562,6 +2579,7 @@ mod tests {
 
     #[test]
     fn directory_move_fans_out_small_children_one_call_and_oversized_sliced() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let small_engine = Arc::new(TransferEngine::spawn(
             RetryPolicy {
                 max_attempts: 1,
@@ -2623,6 +2641,7 @@ mod tests {
 
     #[test]
     fn directory_move_fails_loud_when_an_oversized_child_cannot_plan() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = Arc::new(TransferEngine::spawn(
             RetryPolicy {
                 max_attempts: 1,
@@ -2693,6 +2712,7 @@ mod tests {
 
     #[test]
     fn register_batch_persists_grouping_and_child_specs() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = registry_engine(false);
         let s1 = move_spec_child(1, "reg-a");
         let s2 = move_spec_child(1, "reg-b");
@@ -2738,6 +2758,7 @@ mod tests {
 
     #[test]
     fn boot_repairs_the_registry_and_lifts_the_fresh_id_ceiling() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         // Seed the world the KILL leaves behind, then boot a recovering
         // engine over it: child 50041 settled (history row), child 50042's
         // ledger shell is live (recovery rehydrates it Paused), child 50043
@@ -2906,6 +2927,7 @@ mod tests {
 
     #[test]
     fn unknown_batch_kind_drops_loud_at_boot() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine0 = registry_engine(false);
         shared_db()
             .with_sql(|db| {
@@ -2934,6 +2956,7 @@ mod tests {
 
     #[test]
     fn copy_directory_fans_out_children_with_no_delete_leg() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let small_engine = Arc::new(TransferEngine::spawn(
             RetryPolicy {
                 max_attempts: 1,
@@ -3005,6 +3028,7 @@ mod tests {
 
     #[test]
     fn copy_directory_leaf_renames_keep_the_subtree_mirror() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let small_engine = Arc::new(TransferEngine::spawn(
             RetryPolicy {
                 max_attempts: 1,
@@ -3063,6 +3087,7 @@ mod tests {
 
     #[test]
     fn batch_child_snapshots_answer_none_for_unknown_ids() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let small_engine = Arc::new(TransferEngine::spawn(
             RetryPolicy {
                 max_attempts: 1,
@@ -3106,6 +3131,7 @@ mod tests {
 
     #[test]
     fn planned_download_skips_children_and_names_the_batch() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         seed_plan_rows(
@@ -3149,6 +3175,7 @@ mod tests {
     // skip must never again be only a count in a name.
     #[test]
     fn planned_download_skipped_children_ride_the_batch_record() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(101));
         seed_plan_rows(
@@ -3200,6 +3227,7 @@ mod tests {
 
     #[test]
     fn planned_download_requires_every_walked_key_decided() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         seed_plan_rows(
@@ -3235,6 +3263,7 @@ mod tests {
 
     #[test]
     fn planned_download_save_as_new_mints_frozen_at_enqueue() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         seed_plan_rows("4_zz_t029s3_mint", &[("docs/a.txt", 12)]);
@@ -3265,6 +3294,7 @@ mod tests {
 
     #[test]
     fn planned_download_all_skipped_enqueues_nothing() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         seed_plan_rows("4_zz_t029s3_allskip", &[("docs/a.txt", 12)]);
@@ -3293,6 +3323,7 @@ mod tests {
 
     #[test]
     fn preview_download_directory_maps_mirrored_rels() {
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         // Rows sort by key: `x/a<b.txt` (`<` = 0x3C) precedes `x/a_b.txt`

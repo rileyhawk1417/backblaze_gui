@@ -39,7 +39,7 @@ pub use vault::{
 #[cfg(test)]
 pub(crate) mod test_support {
     use std::path::{Path, PathBuf};
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, MutexGuard, OnceLock};
 
     use b2_client::types::auth::AuthAccount;
 
@@ -68,5 +68,15 @@ pub(crate) mod test_support {
             crate::db::SharedDb::point_tests_at(&dir);
             dir
         })
+    }
+
+    /// Process-wide serialization for tests that boot engines against the
+    /// shared-db singleton (bitten 2026-12-08: parallel boot-repair passes
+    /// raced a ledger assert — skipped children vanished between two reads
+    /// of the same row). Engine-surface tests hold this for their whole
+    /// body; a millisecond of serialization must always beat a flake.
+    pub(crate) fn engine_test_lock() -> MutexGuard<'static, ()> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        LOCK.lock().expect("engine test lock poisoned")
     }
 }

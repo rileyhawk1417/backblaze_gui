@@ -129,6 +129,11 @@ mod tests {
     /// tests would race on the override).
     #[test]
     fn open_lazily_failures_uncached_and_closure_errors_stay_in_tact() {
+        // The parent override is process-wide: while we poison it, no other
+        // thread may open (or re-point) the singleton — parallel boot passes
+        // raced a migration into an already-migrated db ("table connections
+        // already exists", bitten 2026-12-08). Hold the engine test lock.
+        let _eng_db_lock = crate::test_support::engine_test_lock();
         let restore = TEST_DB_PARENT.lock().unwrap().clone();
         // 1. A file-in-place-of-dir fails loud on the outer Open arm and
         //    stays uncached (the next call retries the open).
