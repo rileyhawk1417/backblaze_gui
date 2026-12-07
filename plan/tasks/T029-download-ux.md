@@ -184,3 +184,30 @@ untouched) · fmt clean · analyzer clean.
 
 Deferred to slice 4: the Transfers-view skipped-children presentation decision (batch
 name already carries the count).
+
+## Slice 4 — LANDED (2026-12-08, `994ecd0`)
+
+The Transfers-view skipped-children decision, made: **the skip names itself, per
+child, in the expanded batch card**. The count rides the batch name (s3 law kept);
+expanded, a skipped section appears under the children rows:
+
+- "**N skipped — nothing was downloaded for these (already in the destination)**" +
+  one row per skip: the rel path (the same one the dialog showed and the engine
+  would have written) + the would-have-landed size. Same visibility cap law as
+  children rows: 8 rows, the tail counted honestly ("… and N more skipped").
+- Engine (`engine_surface.rs` + `engine/batch.rs`): the walk collects each skipped
+  child as `SkippedChild { rel_path, content_length }`; `register_batch` takes the
+  list; `BatchSnapshot` derives it verbatim. Boot rebuilds it from the ledger —
+  durable, never live-only. Every other batch kind carries an empty list.
+- Persistence: migration step 5 (`ALTER TABLE transfer_batches ADD COLUMN skipped
+  TEXT NOT NULL DEFAULT '[]'`; down = `DROP COLUMN`), `BatchRecord.skipped`
+  serialized `(rel_path, content_length)` JSON, upsert/list parse loud.
+- Bridge: `BatchSnapshotDto.skipped` -> `BatchSkippedChildDto { rel_path,
+  content_length: BigInt }` (FRB regen).
+- Tests: engine `planned_download_skipped_children_ride_the_batch_record` (live
+  snapshot == ledger row == boot-rehydrated view); Transfers `planned download
+  names its skipped children when expanded` (collapsed shows nothing extra,
+  expanded shows header + rows + 8-cap tail).
+
+**T029 complete (s1–s4).** Baselines after s4: flutter **+109** · app-core **197** ·
+bridge 18 · b2-client 50 · clippy 0 · fmt clean · analyzer clean.
