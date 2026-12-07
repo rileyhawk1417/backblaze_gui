@@ -1,6 +1,6 @@
 # CURRENT — working board
 
-**Target:** ~~T030 s2~~ **s2 LANDED 2026-12-08 (`497369a`)** — user cap + guardrails + cap-hit stamp. T030 code-complete except docs tail (contract reset-convention line still needs the T028 waiter's live observation).
+**Target:** T022 **prep-rider POC — Android headstart** (user-invited, night 2026-12-08→09): bridge `.so` for android in an emulator + headless Kotlin-init prototype (FRB/cargokit D3 re-validation). Night file = `plan/night-20261208.md` (ticking ops file). Machine tail meanwhile: T028 waiter pid `727594` on cap reset drives restore leg → sweep → timing arm; T030 s2's contract reset-convention line lands when the probe fires. T030 s2 itself LANDED 2026-12-08 (`497369a`+`0dc0b37`): receipt in the s2 block below.
 Why: the T028 restore leg died on the account's exhausted daily download cap
 (`b2_copy_file` → 403 `download_cap_exceeded`) and the UI had zero visibility of it.
 Research verdict: B2 has NO usage/caps API for normal accounts (caps = console-only;
