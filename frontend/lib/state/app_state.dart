@@ -102,6 +102,11 @@ class AppState extends ChangeNotifier {
   /// remembered write. [configError] carries read/write failures loud.
   config.DownloadCollisionDto? downloadCollision;
   String? configError;
+
+  /// T029 s2 — the last download destination (the confirmed remember-last
+  /// policy), persisted as a plain preference. Loaded before the download
+  /// confirm shows; written only after a successful enqueue.
+  String? downloadDir;
   bool historyLoading = false;
   bool watching = false;
   StreamSubscription<transfer.TransferEventDto>? _eventSub;
@@ -1113,6 +1118,33 @@ class AppState extends ChangeNotifier {
       trashLoading = false;
       notifyListeners();
     }
+  }
+
+  /// T029 s2 — persist the destination this download actually used.
+  Future<void> setDownloadDir(String dir) async {
+    try {
+      await config.setConfig(key: 'download.last_destination', value: dir);
+      downloadDir = dir;
+    } catch (e) {
+      // Remembering is an affordance, not the transfer — a failed write
+      // never blocks the download; the next dialog just re-asks.
+      configError = 'could not remember the destination: $e';
+    }
+    notifyListeners();
+  }
+
+  /// T029 s2 — read the remembered destination (loud on failure). Called
+  /// by the download confirm before its dialog shows.
+  Future<void> loadDownloadDir() async {
+    try {
+      downloadDir = await config.getConfig(
+        key: 'download.last_destination',
+      );
+      configError = null;
+    } catch (e) {
+      configError = 'could not read the settings database: $e';
+    }
+    notifyListeners();
   }
 
   /// The observed recycle state for a bucket — `Some(purge days)` on,

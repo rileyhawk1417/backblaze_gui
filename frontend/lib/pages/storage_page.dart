@@ -2,8 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../src/rust/api/browse_surface.dart' as browse;
 import '../state/app_state.dart';
-import 'trash_page.dart' show trashPurgeDate;
 import '../util/format.dart';
+import '../widgets/download_dialogs.dart';
 import '../widgets/verb_dialogs.dart';
 import '../widgets/verb_menu.dart';
 import '../widgets/version_history.dart';
@@ -158,6 +158,23 @@ class FilesPaneState extends State<FilesPane> {
       recycleOn: state.recycleDaysOf(bucket.bucketId) != null,
     );
     if (verb == null || !context.mounted) return;
+    if (verb == RowVerb.download && file != null) {
+      // T029 s2 — the enqueue-time gate dialog: destination + per-download
+      // override, then a frozen plan into state.enqueueDownload. The row
+      // already carries the truth the gate needs (id, listing sha1).
+      await showDownloadConfirm(
+        context,
+        state: state,
+        bucketId: bucket.bucketId,
+        bucketName: bucket.bucketName,
+        remoteKey: file.key,
+        fileId: file.fileId,
+        fileName: file.displayName,
+        bytes: file.contentLength,
+        expectedSha1: file.contentSha1,
+      );
+      return;
+    }
     if (verb == RowVerb.versionHistory && file != null) {
       await showVersionHistoryDialog(
         context,
@@ -218,7 +235,9 @@ class FilesPaneState extends State<FilesPane> {
         context,
         key: file.key,
         bytes: headBytes,
-        purgeDate: trashPurgeDate(BigInt.from(DateTime.now().millisecondsSinceEpoch)),
+        purgeAt: trashPurgeDateTime(
+          BigInt.from(DateTime.now().millisecondsSinceEpoch),
+        ),
         onConfirm: () => state.deleteKeyToTrash(
           bucketId: bucket.bucketId,
           key: file.key,

@@ -192,28 +192,11 @@ class _TrashPageState extends State<TrashPage> {
 }
 
 /// `≈ <date>` for a trash copy's purge: trashed ts + the full window
-/// (1 hide day + 7 purge days ≈ 8 days). Server-side timing — the "≈"
-/// never comes off.
-String trashPurgeDate(BigInt trashedMs) {
-  final dt = DateTime.fromMillisecondsSinceEpoch(
-    trashedMs.toInt() + 8 * 24 * 3600 * 1000,
-  );
-  const months = [
-    'Jan',
-    'Feb',
-    'Mar',
-    'Apr',
-    'May',
-    'Jun',
-    'Jul',
-    'Aug',
-    'Sep',
-    'Oct',
-    'Nov',
-    'Dec',
-  ];
-  return '${months[dt.month - 1]} ${dt.day}';
-}
+/// (1 hide day + 7 purge days ≈ 8 days). Absolute form — kept for the
+/// typed-confirm step-2 sentence context; surfaces use
+/// [relativePurgeWindow] for the row/subtitle honesty.
+String trashPurgeDate(BigInt trashedMs) =>
+    formatMonthDay(trashPurgeDateTime(trashedMs));
 
 enum TrashVerb { restore, permDelete }
 
@@ -245,7 +228,8 @@ class _TrashRow extends StatelessWidget {
         title: Text(item.originalKey, overflow: TextOverflow.ellipsis),
         subtitle: Text(
           'trashed ≈ ${item.headUploadTimestampMs.prettyTimestampMs()} · '
-          'purges ≈ ${trashPurgeDate(item.headUploadTimestampMs)} · '
+          'purges ≈ '
+          '${relativePurgeWindow(trashPurgeDateTime(item.headUploadTimestampMs))} · '
           '${item.headBytes.prettyBytes()} · $copies'
           '${item.hidden ? ' · hidden marker' : ''}',
           style: theme.textTheme.bodySmall,
@@ -272,6 +256,9 @@ class _TrashRow extends StatelessWidget {
         await showRestoreTrashConfirm(
           context,
           originalKey: item.originalKey,
+          // Near-deadline acknowledge (T028 s4 polish): the truth of how
+          // soon this copy purges rides the trashed timestamp + window.
+          purgeAt: trashPurgeDateTime(item.headUploadTimestampMs),
           onConfirm: () => state.restoreFromTrash(
             bucketId: bucketId,
             trashKey: 'trash/${item.originalKey}',

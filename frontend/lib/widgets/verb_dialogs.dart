@@ -700,7 +700,7 @@ Future<void> showTypedWordConfirm(
             ),
             actions: [
               TextButton(
-                onPressed: () => Navigator.pop(dialogContext),
+                onPressed: () => Navigator.pop(context),
                 child: const Text('Cancel'),
               ),
               FilledButton(
@@ -735,9 +735,10 @@ Future<void> showMoveToTrashConfirm(
   BuildContext context, {
   required String key,
   required BigInt bytes,
-  required String purgeDate,
+  required DateTime purgeAt,
   required VoidCallback onConfirm,
 }) {
+  final relative = relativePurgeWindow(purgeAt);
   return showDialog<void>(
     context: context,
     builder: (step1Context) => AlertDialog(
@@ -752,7 +753,7 @@ Future<void> showMoveToTrashConfirm(
             'Moves to the bucket\u2019s trash: a full copy '
             '(${bytes.prettyBytes()} — copies park whole) goes under '
             '"trash/$key" until it '
-            'purges \u2248 $purgeDate (server-side timing, \u2248 not '
+            'purges ≈ $relative (server-side timing, ≈ not '
             'guaranteed). Storage doubles while the copy is parked.',
           ),
           const SizedBox(height: 8),
@@ -780,7 +781,7 @@ Future<void> showMoveToTrashConfirm(
               sentences: [
                 'This deletes the original "$key" and its whole version '
                     'history from B2. The parked trash copy keeps restoring '
-                    'possible until \u2248 $purgeDate.',
+                    'possible until ≈ $relative.',
                 'There is no undo for the original. Type the key to confirm.',
               ],
               onConfirm: onConfirm,
@@ -793,30 +794,72 @@ Future<void> showMoveToTrashConfirm(
   );
 }
 
+/// How close a purge must be before restoring demands the one-time
+/// acknowledge. Overdue purges count too — the honest urgency only grows.
+const restoreNearPurgeDays = 2;
+
 /// Restore-from-trash confirm — copy tier, single step: a pure B2-side
 /// copy comes back under the original name; versions accumulate (the T017
 /// never-overrides law); the trash copy stays for its timer.
+/// [purgeAt] (when known) adds the near-deadline acknowledge-once: inside
+/// [restoreNearPurgeDays] (or overdue) the Restore button stays dead until
+/// the user checks "I know this copy purges soon" — a copy that could
+/// vanish never gets restored on autopilot.
 Future<void> showRestoreTrashConfirm(
   BuildContext context, {
   required String originalKey,
+  DateTime? purgeAt,
   required VoidCallback onConfirm,
 }) {
+  final near =
+      purgeAt != null && purgeDaysAway(purgeAt) <= restoreNearPurgeDays;
+  final relative = purgeAt == null ? null : relativePurgeWindow(purgeAt);
   return showDialog<void>(
     context: context,
-    builder: (dialogContext) => AlertDialog(
+    builder: (dialogContext) => _RestoreTrashDialog(
+      originalKey: originalKey,
+      near: near,
+      relative: relative,
+      onConfirm: onConfirm,
+    ),
+  );
+}
+
+class _RestoreTrashDialog extends StatefulWidget {
+  const _RestoreTrashDialog({
+    required this.originalKey,
+    required this.near,
+    required this.relative,
+    required this.onConfirm,
+  });
+  final String originalKey;
+  final bool near;
+  final String? relative;
+  final VoidCallback onConfirm;
+
+  @override
+  State<_RestoreTrashDialog> createState() => _RestoreTrashDialogState();
+}
+
+class _RestoreTrashDialogState extends State<_RestoreTrashDialog> {
+  bool _acknowledged = false;
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
       title: const Text('Restore from trash…'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            '"$originalKey"',
+            '"${widget.originalKey}"',
             style: const TextStyle(fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
           Text(
             'An \u2248instant copy (never moved) of the parked trash version '
-            'comes back as "$originalKey" \u2014 if something is already '
+            'comes back as "${widget.originalKey}" \u2014 if something is already '
             'there, the restored copy lands as the newest version and '
             'nothing older is ever dropped.',
           ),
@@ -825,23 +868,41 @@ Future<void> showRestoreTrashConfirm(
             'The trash copy stays exactly where it is until its own purge '
             'timer (restoring never deletes).',
           ),
+          if (widget.near) ...[
+            const SizedBox(height: 8),
+            Text(
+              'This copy purges ≈ ${widget.relative} — restoring now is '
+              'safe, but waiting too long leaves nothing to restore.',
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              dense: true,
+              value: _acknowledged,
+              onChanged: (checked) =>
+                  setState(() => _acknowledged = checked ?? false),
+              title: const Text('I know this copy purges soon'),
+            ),
+          ],
         ],
       ),
       actions: [
         TextButton(
-          onPressed: () => Navigator.pop(dialogContext),
+          onPressed: () => Navigator.pop(context),
           child: const Text('Cancel'),
         ),
         FilledButton(
-          onPressed: () {
-            Navigator.pop(dialogContext);
-            onConfirm();
-          },
+          onPressed: !widget.near || _acknowledged
+              ? () {
+                  Navigator.pop(context);
+                  widget.onConfirm();
+                }
+              : null,
           child: const Text('Restore'),
         ),
       ],
-    ),
-  );
+    );
+  }
 }
 
 /// Empty-trash confirm — two steps; step 2 is the typed bucket name (the

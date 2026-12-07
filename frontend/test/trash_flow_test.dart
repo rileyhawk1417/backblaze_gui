@@ -208,7 +208,7 @@ void main() {
                   context,
                   key: 'docs/a.txt',
                   bytes: BigInt.from(2048),
-                  purgeDate: 'Dec 15',
+                  purgeAt: DateTime(2026, 12, 15),
                   onConfirm: () => sentKey = 'docs/a.txt',
                 );
               },

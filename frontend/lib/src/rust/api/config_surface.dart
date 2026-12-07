@@ -18,6 +18,17 @@ Future<DownloadCollisionDto> getDownloadCollision() =>
 Future<void> setDownloadCollision({required DownloadCollisionDto mode}) =>
     RustLib.instance.api.crateApiConfigSurfaceSetDownloadCollision(mode: mode);
 
+/// Generic preferences seam for the settings family (T029 s2 remembers the
+/// last download destination as `download.last_destination`). Typed enums
+/// like the collision gate keep their own pair above — this carries the
+/// plain strings only and never substitutes for validated config.
+Future<String?> getConfig({required String key}) =>
+    RustLib.instance.api.crateApiConfigSurfaceGetConfig(key: key);
+
+/// Persist one plain-string preference (`None` clears it).
+Future<void> setConfig({required String key, String? value}) =>
+    RustLib.instance.api.crateApiConfigSurfaceSetConfig(key: key, value: value);
+
 /// The gate mode as Dart sees it. Missing/unknown stored value = Ask —
 /// mirrored from app-core (`config::DownloadCollision::parse_pref`) so the
 /// gate never silently skips or overwrites.

@@ -12,7 +12,15 @@ import 'package:flutter/material.dart';
 /// are file-row-only (T017 UI slice): history opens the shared version-
 /// history dialog; permanent delete rides the exact same two-step confirm
 /// component the history dialog uses.
-enum RowVerb { copy, move, rename, versionHistory, moveToTrash, deletePermanently }
+enum RowVerb {
+  download,
+  copy,
+  move,
+  rename,
+  versionHistory,
+  moveToTrash,
+  deletePermanently,
+}
 
 /// Opens the verb menu anchored near [position] (global coordinates — the
 /// caller maps its kebab's RenderBox). Returns the picked verb, or null
@@ -50,6 +58,10 @@ Future<RowVerb?> showRowVerbMenu(
       ? const <PopupMenuEntry<RowVerb>>[]
       : <PopupMenuEntry<RowVerb>>[
           const PopupMenuDivider(),
+          const PopupMenuItem<RowVerb>(
+            value: RowVerb.download,
+            child: Text('Download…'),
+          ),
           const PopupMenuItem<RowVerb>(
             value: RowVerb.versionHistory,
             child: Text('Version history…'),

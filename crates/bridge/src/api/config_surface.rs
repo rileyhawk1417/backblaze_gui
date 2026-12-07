@@ -60,3 +60,20 @@ pub fn set_download_collision(mode: DownloadCollisionDto) -> Result<(), BridgeEr
         .with_sql(|db| db.set_download_collision(mode.into()))
         .map_err(map_db_err)
 }
+
+/// Generic preferences seam for the settings family (T029 s2 remembers the
+/// last download destination as `download.last_destination`). Typed enums
+/// like the collision gate keep their own pair above — this carries the
+/// plain strings only and never substitutes for validated config.
+pub fn get_config(key: String) -> Result<Option<String>, BridgeError> {
+    shared_db()
+        .with_sql(|db| db.get_preference(&key))
+        .map_err(map_db_err)
+}
+
+/// Persist one plain-string preference (`None` clears it).
+pub fn set_config(key: String, value: Option<String>) -> Result<(), BridgeError> {
+    shared_db()
+        .with_sql(|db| db.set_preference(&key, value.as_deref()))
+        .map_err(map_db_err)
+}
