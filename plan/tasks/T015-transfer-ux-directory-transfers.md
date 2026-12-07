@@ -1,6 +1,6 @@
 # T015 — Transfer UX + directory up/down + error presentation
 
-- **Status:** `in-progress` — slice 1 (**engine data layer: directory fan-out + error sentences**) landed; the queue screen, drag-and-drop, and presentation polish await the user design pass
+- **Status:** `in-progress` — slice 1 (**engine data layer: directory fan-out + error sentences**) landed; the queue screen, drag-and-drop, and presentation polish await the user design pass. **Completion slice landed** 2026-12-05 (`af43018`/`ab792f3`): Active/History chips + durable history read + drop-to-enqueue. **Remaining (the only tail): the Tier-B multi-GB live e2e** — big file COMPLETED (56/56 parts, byte-exact verify pending); the leg then died on the zero-byte child `empty-marker.bin` with `411 length_required` — empty-body upload must send an explicit `Content-Length: 0` (a real contract-doc finding; fix in b2-client + rerun the leg's resume closes the e2e and this task)
 - **Milestone:** M3 ([index.md](../index.md))
 - **Depends on:** [T014](T014-browse-ui-cache-rules.md), [T011](T011-durable-checkpoints-resume.md)
 
