@@ -796,6 +796,34 @@ impl Database {
         Ok(rows.next()?.is_some())
     }
 
+    /// The settled row for `job_id` (Leg W boot repair: the registry's
+    /// settled child is adopted as a settled view record built from this
+    /// row's outcome — the ledger no longer holds settled jobs).
+    pub fn history_record(&self, job_id: u64) -> rusqlite::Result<Option<HistoryRecord>> {
+        let conn = self.conn_ref();
+        let mut stmt = conn.prepare(
+            "SELECT job_id, kind, bucket_id, remote_key, local_path, total_bytes, outcome, error
+             FROM transfer_history WHERE job_id = ?1",
+        )?;
+        stmt.query_row([job_id], |r| {
+            Ok(HistoryRecord {
+                job_id: r.get(0)?,
+                kind: r.get(1)?,
+                bucket_id: r.get(2)?,
+                remote_key: r.get(3)?,
+                local_path: r.get(4)?,
+                total_bytes: r.get(5)?,
+                outcome: r.get(6)?,
+                error: r.get(7)?,
+            })
+        })
+        .map(Some)
+        .or_else(|e| match e {
+            rusqlite::Error::QueryReturnedNoRows => Ok(None),
+            other => Err(other),
+        })
+    }
+
     /// Highest settled job id (the recovery id-ceiling lift reads this —
     /// fresh ids must never collide with settled history rows).
     pub fn max_history_job_id(&self) -> rusqlite::Result<Option<u64>> {

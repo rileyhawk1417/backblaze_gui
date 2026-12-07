@@ -119,6 +119,10 @@ pub(super) struct JobRecord {
     /// ever settle them (slice-3 law). The flag is also the claim marker:
     /// one claim, one cleanup.
     pub(super) owned: bool,
+    /// Leg W boot repair only: the settled history row's `total_bytes`, set
+    /// when adopting a settled child whose spec carries no expected bytes
+    /// (0 = derive from the spec). The snapshot render reads it first.
+    pub(super) bytes_total_override: u64,
 }
 
 /// Multipart progress for one `UploadLarge` job.
@@ -306,6 +310,7 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
                     bytes_done: 0,
                     attempts: 0,
                     owned: false,
+                    bytes_total_override: 0,
                 },
             );
         }
@@ -476,6 +481,59 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
         jobs.get(&job_id).map(|r| snapshot(r, job_id))
     }
 
+    /// Adopt a SETTLED child as an in-memory settled record (Leg W boot
+    /// repair): the ledger holds no settled jobs, but the batch registry
+    /// persists each child's originating spec and the history row holds
+    /// the outcome. Boot must rebuild the settled view from that truth —
+    /// otherwise `batch_child_snapshots` silently shrinks to just the
+    /// rehydrated in-flight children (the registry row intact, the view a
+    /// lie). A live record is never stomped (`or_insert_with`).
+    /// `bytes_hint` is the history row's `total_bytes` — a spec without
+    /// expected bytes totals zero, and history is the settled truth.
+    pub(crate) fn adopt_settled(
+        &self,
+        job_id: JobId,
+        spec: JobSpec,
+        outcome: JobOutcome,
+        bytes_hint: u64,
+    ) {
+        let state = match &outcome {
+            JobOutcome::Completed | JobOutcome::Cancelled => JobState::Done,
+            JobOutcome::Failed(_) => JobState::Failed,
+        };
+        let spec_bytes = spec.bytes_total().max(bytes_hint);
+        let bytes_done = match &outcome {
+            JobOutcome::Completed | JobOutcome::Cancelled => spec_bytes,
+            JobOutcome::Failed(_) => 0,
+        };
+        let mut jobs = self.inner.jobs.lock().expect("engine: jobs lock");
+        jobs.entry(job_id).or_insert_with(|| JobRecord {
+            // Same per-kind record inits as enqueue — inert on settled jobs.
+            large: matches!(
+                spec,
+                JobSpec::UploadLarge { .. } | JobSpec::CopyLarge { .. }
+            )
+            .then(LargeJobProgress::default),
+            copy_move: matches!(
+                spec,
+                JobSpec::CopyMove { .. } | JobSpec::CopyLarge { .. } | JobSpec::TrashMove { .. }
+            )
+            .then(CopyMoveProgress::default),
+            delete_versions: matches!(
+                spec,
+                JobSpec::DeleteVersions { .. } | JobSpec::TrashMove { .. }
+            )
+            .then(DeleteVersionsProgress::default),
+            spec,
+            state,
+            outcome: Some(outcome),
+            bytes_done,
+            attempts: 1,
+            owned: false,
+            bytes_total_override: spec_bytes,
+        });
+    }
+
     pub fn snapshots(&self) -> Vec<JobSnapshot> {
         let jobs = self.inner.jobs.lock().expect("engine: jobs lock");
         let mut all: Vec<_> = jobs.iter().map(|(&id, r)| (id, snapshot(r, id))).collect();
@@ -518,6 +576,11 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
 }
 
 fn snapshot(record: &JobRecord, id: JobId) -> JobSnapshot {
+    let bytes_total = if record.bytes_total_override > 0 {
+        record.bytes_total_override
+    } else {
+        record.spec.bytes_total()
+    };
     JobSnapshot {
         id,
         kind: record.spec.kind(),
@@ -525,7 +588,7 @@ fn snapshot(record: &JobRecord, id: JobId) -> JobSnapshot {
         name: record.spec.name().to_owned(),
         state: record.state,
         outcome: record.outcome.clone(),
-        bytes_total: record.spec.bytes_total(),
+        bytes_total,
         bytes_done: record.bytes_done,
         attempts: record.attempts,
     }

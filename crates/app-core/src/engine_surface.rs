@@ -39,8 +39,8 @@ use crate::connection::{ConnectionError, runtime};
 use crate::db::{ObjectCacheRow, shared_db};
 use crate::engine::{
     Batch, BatchId, BatchKind, BatchSnapshot, BudgetConfig, Budgets, ConnectionId, DeleteTarget,
-    EngineHandle, JobId, JobSnapshot, JobSpec, JobState, PartSlice, PayloadSource, PersistedSpec,
-    RetryPolicy, TransferEvent, spec_from_persisted, walk_directory,
+    EngineHandle, JobId, JobOutcome, JobSnapshot, JobSpec, JobState, PartSlice, PayloadSource,
+    PersistedSpec, RetryPolicy, TransferEvent, spec_from_persisted, walk_directory,
 };
 use crate::transport::{Connections, TransportExecutor};
 use crate::trash;
@@ -160,7 +160,10 @@ pub struct TransferEngine {
 /// nor settled (history row). Without it a killed folder move would silently
 /// shrink — AND the derived batch snapshot would count the missing children
 /// as done, a lying end state.
-fn boot_batch_registry(inner: &EngineHandle<TransportExecutor>) -> (HashMap<BatchId, Batch>, u64) {
+fn boot_batch_registry(
+    inner: &EngineHandle<TransportExecutor>,
+    recovery: bool,
+) -> (HashMap<BatchId, Batch>, u64) {
     let rows = match shared_db().with_sql(|db| db.list_transfer_batches()) {
         Ok(rows) => rows,
         Err(e) => {
@@ -185,9 +188,56 @@ fn boot_batch_registry(inner: &EngineHandle<TransportExecutor>) -> (HashMap<Batc
         let mut repaired: Vec<(u64, String)> = Vec::with_capacity(row.children.len());
         let mut changed = false;
         for (job_id, spec_json) in row.children {
-            let settled = matches!(shared_db().with(|db| db.has_history(job_id)), Ok(true));
+            // The settled truth lives in the history row, not the ledger
+            // (ledger holds no settled jobs). Read it BEFORE deciding the
+            // branch — recovery repairs the row verbatim when it exists,
+            // never re-enqueues a settled child.
+            let settled = matches!(
+                shared_db().with_sql(|db| db.history_record(job_id)),
+                Ok(Some(_))
+            );
             if inner.snapshot(job_id).is_some() || settled {
-                repaired.push((job_id, spec_json));
+                // Leg W gap fix (recovery boots only): a fresh process
+                // rehydrates ledger shells only — settled children had no
+                // in-memory record, so the batch VIEW silently shrank
+                // (registry intact, view a lie). Adopt the settled child
+                // from the persisted spec + the history outcome so the
+                // view obeys the slice-3 law (nothing silently shrinks).
+                // Hostless engines (recover=false) stay db-free — their
+                // history sink is not the shared db, so its rows are none
+                // of their view's business.
+                if settled && recovery && inner.snapshot(job_id).is_none() {
+                    const DROP_LOUD: &str = "spec unreadable — child dropped loud";
+                    let adopted = serde_json::from_str::<PersistedSpec>(&spec_json)
+                        .ok()
+                        .and_then(|persisted| spec_from_persisted(&persisted).ok());
+                    match adopted {
+                        Some(spec) => match shared_db().with_sql(|db| db.history_record(job_id)) {
+                            Ok(Some(rec)) => {
+                                let outcome = match rec.outcome.as_str() {
+                                    "completed" => JobOutcome::Completed,
+                                    "cancelled" => JobOutcome::Cancelled,
+                                    other => JobOutcome::Failed(
+                                        rec.error
+                                            .clone()
+                                            .unwrap_or_else(|| format!("settled as {other}")),
+                                    ),
+                                };
+                                inner.adopt_settled(job_id, spec, outcome, rec.total_bytes);
+                            }
+                            Ok(None) => unreachable!("settled checked above"),
+                            Err(e) => eprintln!(
+                                "batch registry: batch {} child {job_id} history read failed loud: {e} — child dropped loud",
+                                row.batch_id
+                            ),
+                        },
+                        None => eprintln!(
+                            "batch registry: batch {} child {job_id} {DROP_LOUD}",
+                            row.batch_id
+                        ),
+                    }
+                }
+                repaired.push((job_id, spec_json.clone()));
                 continue;
             }
             // Never claimed, never settled, never durable: re-enqueue from
@@ -327,7 +377,7 @@ impl TransferEngine {
             // The batch registry is in-memory ONLY in the engine — the
             // facade rehydrates + repairs it from the persisted rows (T016
             // slice 3) before the handle is handed out.
-            let (batches, next_batch_id) = boot_batch_registry(&ret);
+            let (batches, next_batch_id) = boot_batch_registry(&ret, recover);
             let _ = tx.send((ret, batches, next_batch_id));
         });
         let (inner, batches, next_batch_id) =
@@ -2437,6 +2487,18 @@ mod tests {
             .expect("the ledger shell rehydrates as a live job");
         assert_eq!(live42.state, crate::engine::JobState::Paused);
 
+        // Leg W view law (2026-12-08): the settled child 50041 must appear
+        // in the per-child VIEW too. A fresh process rehydrates ledger
+        // shells only, so with no adoption the view silently shrank to 1
+        // while the registry held 4 — exactly the live leg's failure.
+        let done41 = engine
+            .snapshot(50041)
+            .expect("the settled child is ADOPTED from the history row");
+        assert_eq!(done41.state, crate::engine::JobState::Done);
+        assert_eq!(done41.kind, crate::engine::JobKind::Move);
+        assert_eq!(done41.bytes_total, 8);
+        assert!(done41.bytes_done == 8, "adopted done child is fully done");
+
         let batches_db = list_batches();
         let row = batches_db
             .iter()
@@ -2489,6 +2551,19 @@ mod tests {
         // The map holds the full grouping; derive counts live children.
         let snap = engine.batch_snapshot(9201).expect("batch rehydrated");
         assert_eq!(snap.children_total, 3);
+        // ...and the per-child views are NO LONGER SHRUNK: live + adopted.
+        let views = engine.batch_child_snapshots(9201).expect("child views");
+        assert_eq!(
+            views.len(),
+            3,
+            "live shell + adopted settled + fresh re-enqueue all visible"
+        );
+        assert!(
+            views
+                .iter()
+                .any(|v| v.id == 50041 && v.state == crate::engine::JobState::Done),
+            "the settled child's adopted Done row rides the view"
+        );
         // Registry id minting continues above the max ROW id.
         drop(engine);
         let engine2 = registry_engine(false);

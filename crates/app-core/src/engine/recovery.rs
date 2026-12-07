@@ -280,6 +280,7 @@ fn recover_one<E: super::executor::TransferOpExecutor>(
                 copy_move,
                 delete_versions: delete_progress,
                 owned: false,
+                bytes_total_override: 0,
             },
         );
     }
