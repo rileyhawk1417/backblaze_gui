@@ -12,7 +12,7 @@ import 'trash_surface.dart';
 import 'versions_surface.dart';
 part 'app_surface.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// The process' capability preset (D6 plumbing) — now crossing the REAL type.
 /// Capabilities are config, not state: `#[frb(sync)]`.
@@ -87,6 +87,15 @@ abstract class ConnectionHandle implements RustOpaqueInterface {
 
   /// Display/decision snapshot of the succeeded authorize.
   Future<ConnectionProfileDto> profile();
+
+  /// T028 slice 4: flip the trash rule ON/OFF and answer the observed
+  /// new state. Without `writeBuckets` this refuses loud — the UI law
+  /// is the read-only fallback ("managed in the web console"), never a
+  /// silent pretend-write.
+  Future<RecycleRuleDto> setRecycle({
+    required String bucketId,
+    required bool enabled,
+  });
 
   /// Small-file upload (whole body in memory; the streaming engine is
   /// T010/T011, not this).
@@ -168,15 +177,31 @@ class BucketDto {
   final String bucketName;
   final String bucketType;
 
+  /// T028 slice 4: the OBSERVED trash rule — `Some(purge days after
+  /// hiding)` when the recycle bin is on for this bucket, `None` when
+  /// off. Always observed truth, never remembered state.
+  final int? recycleDays;
+
+  /// Whether THIS connection's key holds `writeBuckets` — the recycle
+  /// toggle is writable only when true; otherwise the UI disables loud
+  /// ("managed in the web console"), never silently.
+  final bool canWriteBuckets;
+
   const BucketDto({
     required this.bucketId,
     required this.bucketName,
     required this.bucketType,
+    this.recycleDays,
+    required this.canWriteBuckets,
   });
 
   @override
   int get hashCode =>
-      bucketId.hashCode ^ bucketName.hashCode ^ bucketType.hashCode;
+      bucketId.hashCode ^
+      bucketName.hashCode ^
+      bucketType.hashCode ^
+      recycleDays.hashCode ^
+      canWriteBuckets.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -185,7 +210,9 @@ class BucketDto {
           runtimeType == other.runtimeType &&
           bucketId == other.bucketId &&
           bucketName == other.bucketName &&
-          bucketType == other.bucketType;
+          bucketType == other.bucketType &&
+          recycleDays == other.recycleDays &&
+          canWriteBuckets == other.canWriteBuckets;
 }
 
 class ConnectionProfileDto {
@@ -322,6 +349,24 @@ class FileSummaryDto {
           contentType == other.contentType &&
           contentSha1 == other.contentSha1 &&
           uploadTimestampMs == other.uploadTimestampMs;
+}
+
+/// T028 slice 4: answer of a recycle flip — the OBSERVED new state.
+class RecycleRuleDto {
+  /// `Some(N)` = rule present with N purge-days; `None` = off.
+  final int? recycleDays;
+
+  const RecycleRuleDto({this.recycleDays});
+
+  @override
+  int get hashCode => recycleDays.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is RecycleRuleDto &&
+          runtimeType == other.runtimeType &&
+          recycleDays == other.recycleDays;
 }
 
 class UploadReceiptDto {

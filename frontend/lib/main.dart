@@ -6,6 +6,7 @@ import 'boundary_lab.dart';
 import 'pages/connection_page.dart';
 import 'pages/diagnostics_page.dart';
 import 'pages/storage_page.dart';
+import 'pages/trash_page.dart';
 import 'pages/transfers_page.dart';
 import 'state/app_state.dart';
 import 'src/rust/frb_generated.dart';
@@ -63,9 +64,10 @@ class BackblazeGuiApp extends StatelessWidget {
   }
 }
 
-/// Desktop-first shell: rail navigation, four destinations — connect, browse,
-/// transfers (the T012 slice-2 engine view), and diagnostics (the T002
-/// boundary lab kept as engine plumbing).
+/// Desktop-first shell: rail navigation, five destinations — connect,
+/// browse, transfers (the T012 slice-2 engine view), trash (the T028
+/// slice-4 recycle bin), and diagnostics (the T002 boundary lab kept as
+/// engine plumbing).
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
 
@@ -97,19 +99,28 @@ class _AppShellState extends State<AppShell> {
     ConnectionPage(),
     StoragePage(),
     TransfersPage(),
+    TrashPage(),
     DiagnosticsPage(),
   ];
-  static const _labels = ['Connection', 'Storage', 'Transfers', 'Diagnostics'];
+  static const _labels = [
+    'Connection',
+    'Storage',
+    'Transfers',
+    'Trash',
+    'Diagnostics',
+  ];
   static const _icons = [
     Icons.link_outlined,
     Icons.folder_outlined,
     Icons.swap_vert_outlined,
+    Icons.delete_outline,
     Icons.science_outlined,
   ];
   static const _selectedIcons = [
     Icons.link,
     Icons.folder,
     Icons.swap_vert,
+    Icons.delete,
     Icons.science,
   ];
 

@@ -320,6 +320,8 @@ void main() {
             bucketId: 'bid-1',
             bucketName: 'dev-bucket',
             bucketType: 'allPrivate',
+            recycleDays: null,
+            canWriteBuckets: true,
           ),
         ],
         testProfile: ConnectionProfileDto(

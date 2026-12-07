@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../src/rust/api/browse_surface.dart' as browse;
 import '../state/app_state.dart';
+import 'trash_page.dart' show trashPurgeDate;
 import '../util/format.dart';
 import '../widgets/verb_dialogs.dart';
 import '../widgets/verb_menu.dart';
@@ -152,6 +153,9 @@ class FilesPaneState extends State<FilesPane> {
       context,
       rowGlobalOffset,
       isFolder: file == null,
+      // T028 s4 delete-verb swap: the observed trash rule on THIS bucket
+      // decides whether "Move to trash…" is the default delete verb.
+      recycleOn: state.recycleDaysOf(bucket.bucketId) != null,
     );
     if (verb == null || !context.mounted) return;
     if (verb == RowVerb.versionHistory && file != null) {
@@ -195,6 +199,27 @@ class FilesPaneState extends State<FilesPane> {
         markers: listing.rows.where((r) => r.deleteMarker).length,
         bytes: bytes,
         onConfirm: () => state.deleteKeyPermanently(
+          bucketId: bucket.bucketId,
+          key: file.key,
+        ),
+      );
+      return;
+    }
+    if (verb == RowVerb.moveToTrash && file != null) {
+      // T028 s4 — recycle delete: the head's bytes back first, the purge
+      // date as ≈ (trashed now + the 8-day window), then the two-step
+      // (typed key) confirm. The engine verb is the ONE TrashMove job.
+      final listing = await state.listFileVersions(bucket.bucketId, file.key);
+      if (!context.mounted || listing == null) return;
+      final headBytes = listing.rows
+          .where((r) => !r.deleteMarker)
+          .fold<BigInt>(BigInt.zero, (acc, r) => acc + r.contentLength);
+      await showMoveToTrashConfirm(
+        context,
+        key: file.key,
+        bytes: headBytes,
+        purgeDate: trashPurgeDate(BigInt.from(DateTime.now().millisecondsSinceEpoch)),
+        onConfirm: () => state.deleteKeyToTrash(
           bucketId: bucket.bucketId,
           key: file.key,
         ),

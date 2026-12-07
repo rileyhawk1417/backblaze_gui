@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../src/rust/api/browse_surface.dart' as browse;
+import '../util/format.dart';
 
 /// T016 4b — the copy/move/rename dialog family.
 ///
@@ -648,4 +649,261 @@ class _VerbDialogState extends State<VerbDialog> {
       ],
     );
   }
+}
+
+// ===== T028 slice 4 — the recycle-bin dialog family =====
+//
+// Recycle verbs reuse the locked T016/T017 dialog laws:
+// - destructive tier (move-to-trash, empty-trash) → two-step confirm, and
+//   the T013 tier (typed word) where the thing dying is a whole
+//   bucket's trash or the original's history;
+// - copy tier (restore-from-trash) → single informative confirm, amber
+//   cards for honest trade-offs, never a silent gate either way.
+
+/// The typed confirmation word — the T013 step-2 law generalized. The
+/// button stays disabled until the typed text matches exactly; only then
+/// does [onConfirm] fire through the single state verb.
+Future<void> showTypedWordConfirm(
+  BuildContext context, {
+  required String title,
+  required String requiredWord,
+  required String wordKind,
+  required List<String> sentences,
+  required VoidCallback onConfirm,
+  bool danger = true,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) {
+      final controller = TextEditingController();
+      return StatefulBuilder(
+        builder: (context, setState) {
+          final matches = controller.text == requiredWord;
+          final theme = Theme.of(context);
+          return AlertDialog(
+            title: Text(title),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [
+                for (final sentence in sentences) Text(sentence),
+                TextField(
+                  controller: controller,
+                  autofocus: true,
+                  onChanged: (_) => setState(() {}),
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                style: danger
+                    ? FilledButton.styleFrom(
+                        backgroundColor: theme.colorScheme.error,
+                      )
+                    : null,
+                onPressed: matches
+                    ? () {
+                        Navigator.pop(dialogContext);
+                        onConfirm();
+                      }
+                    : null,
+                child: const Text('Confirm'),
+              ),
+            ],
+          );
+        },
+      );
+    },
+  );
+}
+
+/// Move-to-trash confirm — the delete-verb swap (T028 s4). Two steps:
+/// step 1 carries the honest trade-offs (the original's version history
+/// ends at entry — the recycle bin IS version management; a full copy
+/// parks until ≈ the purge date; storage doubles while parked), step 2 is
+/// the typed word (the key) — the copy parks a RESTORABLE file but the
+/// original stack itself is destroyed.
+Future<void> showMoveToTrashConfirm(
+  BuildContext context, {
+  required String key,
+  required BigInt bytes,
+  required String purgeDate,
+  required VoidCallback onConfirm,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (step1Context) => AlertDialog(
+      title: const Text('Move to trash…'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('"$key"', style: const TextStyle(fontWeight: FontWeight.bold)),
+          const SizedBox(height: 8),
+          Text(
+            'Moves to the bucket\u2019s trash: a full copy '
+            '(${bytes.prettyBytes()} — copies park whole) goes under '
+            '"trash/$key" until it '
+            'purges \u2248 $purgeDate (server-side timing, \u2248 not '
+            'guaranteed). Storage doubles while the copy is parked.',
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'The original (with its whole version history) is removed when '
+            'the job runs.',
+          ),
+          const SizedBox(height: 8),
+          const Text('Trash restores are free until the purge lands.'),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(step1Context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            Navigator.pop(step1Context); // step 1 down…
+            showTypedWordConfirm(
+              context,
+              title: 'Trash "$key"',
+              requiredWord: key,
+              wordKind: 'the key',
+              sentences: [
+                'This deletes the original "$key" and its whole version '
+                    'history from B2. The parked trash copy keeps restoring '
+                    'possible until \u2248 $purgeDate.',
+                'There is no undo for the original. Type the key to confirm.',
+              ],
+              onConfirm: onConfirm,
+            );
+          },
+          child: const Text('Continue'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Restore-from-trash confirm — copy tier, single step: a pure B2-side
+/// copy comes back under the original name; versions accumulate (the T017
+/// never-overrides law); the trash copy stays for its timer.
+Future<void> showRestoreTrashConfirm(
+  BuildContext context, {
+  required String originalKey,
+  required VoidCallback onConfirm,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('Restore from trash…'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '"$originalKey"',
+            style: const TextStyle(fontWeight: FontWeight.bold),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'An \u2248instant copy (never moved) of the parked trash version '
+            'comes back as "$originalKey" \u2014 if something is already '
+            'there, the restored copy lands as the newest version and '
+            'nothing older is ever dropped.',
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'The trash copy stays exactly where it is until its own purge '
+            'timer (restoring never deletes).',
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () {
+            Navigator.pop(dialogContext);
+            onConfirm();
+          },
+          child: const Text('Restore'),
+        ),
+      ],
+    ),
+  );
+}
+
+/// Empty-trash confirm — two steps; step 2 is the typed bucket name (the
+/// T013 tier: every parked copy the listing knows dies at once). The
+/// honest count + bytes come from the live walk; the truncated case never
+/// reaches here (the button disables with the truncation caption).
+Future<void> showEmptyTrashConfirm(
+  BuildContext context, {
+  required String bucketName,
+  required String bucketId,
+  required int count,
+  required BigInt bytes,
+  required VoidCallback onConfirm,
+}) {
+  return showDialog<void>(
+    context: context,
+    builder: (step1Context) => AlertDialog(
+      title: const Text('Empty trash…'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Destroys every parked copy in $bucketName\u2019s trash \u2014 '
+            '$count item${count == 1 ? '' : 's'}, freeing about '
+            '${bytes.prettyBytes()}.',
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'There is no undo. Restore anything first if you still want it.',
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(step1Context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton.icon(
+          style: FilledButton.styleFrom(
+            backgroundColor: Theme.of(step1Context).colorScheme.error,
+          ),
+          icon: const Icon(Icons.delete_forever_outlined),
+          label: const Text('Continue'),
+          onPressed: () {
+            Navigator.pop(step1Context); // step 1 down…
+            showTypedWordConfirm(
+              context,
+              title: 'Empty the trash of "$bucketName"',
+              requiredWord: bucketName,
+              wordKind: 'the bucket name',
+              sentences: [
+                'Destroys $count parked item${count == 1 ? '' : 's'} '
+                    '(${bytes.prettyBytes()}) from '
+                    '$bucketName\u2019s trash.',
+                'Type the bucket name to confirm.',
+              ],
+              onConfirm: onConfirm,
+            );
+          },
+        ),
+      ],
+    ),
+  );
 }

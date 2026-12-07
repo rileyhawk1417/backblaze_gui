@@ -25,6 +25,7 @@ use std::sync::OnceLock;
 use b2_client::error::B2Error;
 use b2_client::session::B2Session;
 use b2_client::types::buckets::BucketInfo;
+use b2_client::types::buckets::LifecycleRule;
 use b2_client::types::files::{
     FileInfo, ListFileNamesResponse, ListFileVersionsResponse, ListFilesParams,
 };
@@ -185,6 +186,44 @@ impl Connection {
     pub fn list_buckets(&self) -> Result<Vec<BucketInfo>, ConnectionError> {
         let res = runtime().block_on(self.session.list_buckets(None))?;
         Ok(res.buckets)
+    }
+
+    /// One bucket's full shape via the retired-`b2_get_bucket` wire law
+    /// (T028 slice 1: list with the `bucketId` filter, unwrap, synth 404).
+    pub fn get_bucket(&self, bucket_id: &str) -> Result<BucketInfo, ConnectionError> {
+        Ok(runtime().block_on(self.session.get_bucket(bucket_id))?)
+    }
+
+    /// `b2_update_bucket` — lifecycle rules only. The caller passes a
+    /// COMPLETE list: the wire treats a present array as replacement, not
+    /// a patch ([`crate::trash::next_lifecycle_rules`] builds it).
+    pub fn update_bucket_lifecycle(
+        &self,
+        bucket_id: &str,
+        rules: Vec<LifecycleRule>,
+    ) -> Result<BucketInfo, ConnectionError> {
+        Ok(runtime().block_on(self.session.update_bucket_lifecycle(bucket_id, rules))?)
+    }
+
+    /// T028 slice 4 — flip the trash rule and report the OBSERVED purge
+    /// days (`None` = off). The capability gate lives at the bridge seam
+    /// (read-only fallback law: the UI never silently pretends to write);
+    /// this composition assumes an authorized caller (the frontend's only
+    /// path routes through the bridge).
+    pub fn set_recycle(
+        &self,
+        bucket_id: &str,
+        enabled: bool,
+    ) -> Result<Option<u32>, ConnectionError> {
+        let bucket = self.get_bucket(bucket_id)?;
+        let rules = crate::trash::next_lifecycle_rules(
+            bucket.lifecycle_rules.as_deref().unwrap_or(&[]),
+            enabled,
+        );
+        let updated = self.update_bucket_lifecycle(bucket_id, rules)?;
+        Ok(crate::trash::observed_recycle_days(
+            updated.lifecycle_rules.as_deref().unwrap_or(&[]),
+        ))
     }
 
     /// `b2_list_file_names` — one page. The caller drives pagination by

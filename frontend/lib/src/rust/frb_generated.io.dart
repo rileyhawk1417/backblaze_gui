@@ -285,6 +285,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (String, String) dco_decode_record_string_string(dynamic raw);
 
   @protected
+  RecycleRuleDto dco_decode_recycle_rule_dto(dynamic raw);
+
+  @protected
   SaveOutcomeDto dco_decode_save_outcome_dto(dynamic raw);
 
   @protected
@@ -606,6 +609,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   (String, String) sse_decode_record_string_string(
     SseDeserializer deserializer,
   );
+
+  @protected
+  RecycleRuleDto sse_decode_recycle_rule_dto(SseDeserializer deserializer);
 
   @protected
   SaveOutcomeDto sse_decode_save_outcome_dto(SseDeserializer deserializer);
@@ -999,6 +1005,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_record_string_string(
     (String, String) self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_recycle_rule_dto(
+    RecycleRuleDto self,
     SseSerializer serializer,
   );
 

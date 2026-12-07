@@ -12,30 +12,49 @@ import 'package:flutter/material.dart';
 /// are file-row-only (T017 UI slice): history opens the shared version-
 /// history dialog; permanent delete rides the exact same two-step confirm
 /// component the history dialog uses.
-enum RowVerb { copy, move, rename, versionHistory, deletePermanently }
+enum RowVerb { copy, move, rename, versionHistory, moveToTrash, deletePermanently }
 
 /// Opens the verb menu anchored near [position] (global coordinates — the
 /// caller maps its kebab's RenderBox). Returns the picked verb, or null
 /// when dismissed outside. File rows also get the T017 verbs (version
 /// history + permanent delete) while folder rows stay on the fan-out set.
+/// [recycleOn] is the observed trash rule on the current bucket (T028 s4
+/// delete-verb swap law): when true, "Move to trash…" is the default
+/// delete verb and permanent delete stays as the second, danger option;
+/// when false the verb set is exactly the T017 set.
 Future<RowVerb?> showRowVerbMenu(
   BuildContext context,
   Offset position, {
   bool isFolder = false,
+  bool recycleOn = false,
 }) {
   final overlay = Overlay.of(context).context.findRenderObject()! as RenderBox;
-  final fileItems = isFolder
-      ? const <PopupMenuEntry<RowVerb>>[]
-      : const <PopupMenuEntry<RowVerb>>[
-          PopupMenuDivider(),
-          PopupMenuItem<RowVerb>(
-            value: RowVerb.versionHistory,
-            child: Text('Version history…'),
+  final trashItems = recycleOn
+      ? <PopupMenuEntry<RowVerb>>[
+          const PopupMenuItem<RowVerb>(
+            value: RowVerb.moveToTrash,
+            child: Text('Move to trash…'),
           ),
+          const PopupMenuItem<RowVerb>(
+            value: RowVerb.deletePermanently,
+            child: Text('Permanently delete…'),
+          ),
+        ]
+      : const <PopupMenuEntry<RowVerb>>[
           PopupMenuItem<RowVerb>(
             value: RowVerb.deletePermanently,
             child: Text('Permanently delete…'),
           ),
+        ];
+  final fileItems = isFolder
+      ? const <PopupMenuEntry<RowVerb>>[]
+      : <PopupMenuEntry<RowVerb>>[
+          const PopupMenuDivider(),
+          const PopupMenuItem<RowVerb>(
+            value: RowVerb.versionHistory,
+            child: Text('Version history…'),
+          ),
+          ...trashItems,
         ];
   return showMenu<RowVerb>(
     context: context,

@@ -14,7 +14,13 @@ import 'package:flutter_test/flutter_test.dart';
 /// truncation honesty, and the popover law (row keeps its size; menu
 /// floats; verbs sit disabled until 4b) are the things under test.
 BucketDto _bucket(String id, String name) =>
-    BucketDto(bucketId: id, bucketName: name, bucketType: 'allPrivate');
+    BucketDto(
+      bucketId: id,
+      bucketName: name,
+      bucketType: 'allPrivate',
+      recycleDays: null,
+      canWriteBuckets: true,
+    );
 
 browse.FileEntryDto _file(
   String key, {

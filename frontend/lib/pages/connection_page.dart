@@ -34,6 +34,10 @@ class _ConnectionPageState extends State<ConnectionPage> {
   bool showKey = false;
   bool saveConnection = false;
 
+  /// Defensive one-shot bucket refresh for the recycle card — buckets
+  /// normally load in the connect/restore paths; boot-glitch safety only.
+  bool _bucketsTried = false;
+
   /// S2 edit mode: the connection id being edited (null = add mode). The
   /// key id is the row's identity (locked); the friendly name is shown
   /// locked; a typed app key re-validates + re-stashes, an empty one just
@@ -129,6 +133,15 @@ class _ConnectionPageState extends State<ConnectionPage> {
     final state = AppStateScope.of(context, listen: true);
     final profile = state.profile;
     final status = state.vaultStatus;
+    // T028 s4: the recycle card needs the bucket list; one defensive
+    // refresh when a live connection exists but no walk has landed yet.
+    if (!_bucketsTried && profile != null && state.buckets.isEmpty) {
+      _bucketsTried = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        AppStateScope.of(context, listen: false).refreshBuckets();
+      });
+    }
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 640),
@@ -351,6 +364,62 @@ class _ConnectionPageState extends State<ConnectionPage> {
             if (profile != null) ...[
               const SizedBox(height: 24),
               Text(
+                'Recycle bin',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              // T028 slice 4 — bucket settings bind on a connection basis
+              // (user law 2026-12-08). Per-bucket recycle toggle: ON = the
+              // trash-prefix lifecycle rule (park copies, purge ≈ 8 days
+              // server-side); OFF = deletes remove permanently. Observed
+              // truth always (list refresh after every flip), and without
+              // writeBuckets the toggle disables loud — the read-only
+              // fallback names the web console, never silently pretends.
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    spacing: 4,
+                    children: [
+                      Text(
+                        state.buckets.isEmpty
+                            ? 'The bucket list has not loaded yet.'
+                            : 'Deletes move to trash: a full copy parks in "trash/" and '
+                                  'B2 purges it server-side ~8 days later.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      if (state.recycleError != null)
+                        Text(
+                          state.recycleError!,
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                        ),
+                      for (final bucket in state.buckets)
+                      // ignore: avoid_redundant_argument_values
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: bucket.recycleDays != null,
+                        onChanged: state.recycleBusy || !bucket.canWriteBuckets
+                            ? null
+                            : (on) => state.setRecycle(
+                                bucketId: bucket.bucketId,
+                                enabled: on,
+                              ),
+                        title: Text(bucket.bucketName),
+                        subtitle: Text(
+                          _recycleRowSubtitle(state, bucket),
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: 24),
+              Text(
                 'Connected account',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
@@ -450,6 +519,18 @@ class _ConnectionPageState extends State<ConnectionPage> {
         ),
       ),
     );
+  }
+
+  /// T028 s4 — the recycle row's honest per-state sentence.
+  String _recycleRowSubtitle(AppState state, BucketDto bucket) {
+    if (!bucket.canWriteBuckets) {
+      return 'managed in the web console — this key can read the rule '
+          'but not change it';
+    }
+    return bucket.recycleDays != null
+        ? 'ON — trash copies park, then purge ≈ ${bucket.recycleDays} '
+            'days after hiding (server-side)'
+        : 'OFF — deletes remove permanently, no trash copy';
   }
 
   /// The S2 "This key works with" line. Scope lives on the profile

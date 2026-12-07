@@ -117,6 +117,10 @@ impl ConnectionHandle {
     }
 
     pub fn list_buckets(&self) -> Result<Vec<BucketDto>, BridgeError> {
+        // One profile snapshot carries the whole list's write-gate truth —
+        // it is connection-scoped, not bucket-scoped. Profiles are lock
+        // snapshots (cheap); failure errors loud via `?`.
+        let can_write = self.inner.profile()?.can_write_buckets();
         let buckets = self.inner.list_buckets()?;
         Ok(buckets
             .into_iter()
@@ -124,8 +128,33 @@ impl ConnectionHandle {
                 bucket_id: b.bucket_id,
                 bucket_name: b.bucket_name,
                 bucket_type: b.bucket_type,
+                recycle_days: b
+                    .lifecycle_rules
+                    .as_deref()
+                    .and_then(app_core::trash::observed_recycle_days),
+                can_write_buckets: can_write,
             })
             .collect())
+    }
+
+    /// T028 slice 4: flip the trash rule ON/OFF and answer the observed
+    /// new state. Without `writeBuckets` this refuses loud — the UI law
+    /// is the read-only fallback ("managed in the web console"), never a
+    /// silent pretend-write.
+    pub fn set_recycle(
+        &self,
+        bucket_id: String,
+        enabled: bool,
+    ) -> Result<RecycleRuleDto, BridgeError> {
+        if !self.inner.profile()?.can_write_buckets() {
+            return Err(BridgeError::Local {
+                message: "this key can't change bucket settings — the recycle rule is \
+                          managed in the web console"
+                    .to_owned(),
+            });
+        }
+        let recycle_days = self.inner.set_recycle(&bucket_id, enabled)?;
+        Ok(RecycleRuleDto { recycle_days })
     }
 
     /// One names-page. `bucket_id` required; pass start_file_name back from
@@ -215,6 +244,22 @@ pub struct BucketDto {
     pub bucket_id: String,
     pub bucket_name: String,
     pub bucket_type: String,
+    /// T028 slice 4: the OBSERVED trash rule — `Some(purge days after
+    /// hiding)` when the recycle bin is on for this bucket, `None` when
+    /// off. Always observed truth, never remembered state.
+    pub recycle_days: Option<u32>,
+    /// Whether THIS connection's key holds `writeBuckets` — the recycle
+    /// toggle is writable only when true; otherwise the UI disables loud
+    /// ("managed in the web console"), never silently.
+    pub can_write_buckets: bool,
+}
+
+/// T028 slice 4: answer of a recycle flip — the OBSERVED new state.
+#[derive(Debug, Clone)]
+#[flutter_rust_bridge::frb]
+pub struct RecycleRuleDto {
+    /// `Some(N)` = rule present with N purge-days; `None` = off.
+    pub recycle_days: Option<u32>,
 }
 
 /// File listing entry + the single cursor this page shape has.

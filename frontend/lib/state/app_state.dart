@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../src/rust/api/app_surface.dart';
 import '../src/rust/api/browse_surface.dart' as browse;
 import '../src/rust/api/transfer_surface.dart' as transfer;
+import '../src/rust/api/trash_surface.dart' as trash;
 import '../src/rust/api/vault_surface.dart' as vault;
 import '../src/rust/api/versions_surface.dart' as versions;
 
@@ -78,6 +79,22 @@ class AppState extends ChangeNotifier {
   /// lazy one-shot so switching chips never re-reads without cause.
   final List<transfer.TransferHistoryRowDto> historyRows = [];
   bool historyLoaded = false;
+
+  /// T028 s4 — the observed recycle truth rides [BucketDto.recycleDays];
+  /// a toggle flip errors here, loud, never silently. [recycleBusy] keeps
+  /// the toggle inert while a rule update round-trips.
+  String? recycleError;
+  bool recycleBusy = false;
+
+  /// T028 s4 — the trash page's live walk (no cache law: re-walked on
+  /// every load; refresh re-walks). [trashTruncated] carries the honest
+  /// prefix flag — the page disables Empty on it, and the bridge refuses
+  /// truncated empty walks loud underneath anyway.
+  final List<trash.TrashItemDto> trashItems = [];
+  bool trashLoading = false;
+  bool trashTruncated = false;
+  int trashPagesWalked = 0;
+  String? trashError;
   bool historyLoading = false;
   bool watching = false;
   StreamSubscription<transfer.TransferEventDto>? _eventSub;
@@ -954,6 +971,152 @@ class AppState extends ChangeNotifier {
     } finally {
       notifyListeners();
     }
+  }
+
+  /// T028 s4 — the delete-verb swap's engine route: park the head under
+  /// `trash/<key>`, delete the original's stack — ONE TrashMove job.
+  Future<bool> deleteKeyToTrash({
+    required String bucketId,
+    required String key,
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return false;
+    }
+    try {
+      await engineHandle.enqueueDeleteToTrash(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        key: key,
+      );
+      engineError = null;
+      return true;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      return false;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// T028 s4 — restore the pinned trash version: a pure B2-side copy back
+  /// under the original name; the trash copy stays for its timer.
+  Future<bool> restoreFromTrash({
+    required String bucketId,
+    required String trashKey,
+    required String trashFileId,
+  }) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return false;
+    }
+    try {
+      await engineHandle.enqueueRestoreFromTrash(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+        trashKey: trashKey,
+        trashFileId: trashFileId,
+      );
+      engineError = null;
+      return true;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      return false;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// T028 s4 — empty the trash: one perm-delete job per listed key. The
+  /// bridge refuses truncated walks loud; this wrapper surfaces it in the
+  /// ordinary engine-error sentence path.
+  Future<bool> emptyTrash({required String bucketId}) async {
+    final engineHandle = engine;
+    final engineId = engineConnectionId;
+    if (engineHandle == null || engineId == null) {
+      engineError = 'engine is not attached';
+      notifyListeners();
+      return false;
+    }
+    try {
+      await engineHandle.enqueueEmptyTrash(
+        engineConnectionId: engineId,
+        bucketId: bucketId,
+      );
+      engineError = null;
+      return true;
+    } on BridgeError catch (e) {
+      engineError = describeError(e);
+      return false;
+    } finally {
+      notifyListeners();
+    }
+  }
+
+  /// T028 s4 — the connection-page recycle toggle. Fires, then re-walks
+  /// the bucket list so the switch reflects OBSERVED truth (never a
+  /// remembered flip); [recycleError] carries any refusal loud.
+  Future<bool> setRecycle({
+    required String bucketId,
+    required bool enabled,
+  }) async {
+    final handle = connection;
+    if (handle == null) return false;
+    recycleBusy = true;
+    recycleError = null;
+    notifyListeners();
+    try {
+      await handle.setRecycle(bucketId: bucketId, enabled: enabled);
+      refreshBuckets();
+      return true;
+    } on BridgeError catch (e) {
+      recycleError = describeError(e);
+      return false;
+    } finally {
+      recycleBusy = false;
+      notifyListeners();
+    }
+  }
+
+  /// T028 s4 — the live trash walk for the Trash page. Fresh every call
+  /// (contents change with every delete/restore/purge); honest prefix
+  /// flag on [trashTruncated].
+  Future<void> loadTrash({required String bucketId}) async {
+    final handle = connection;
+    if (handle == null) return;
+    trashLoading = true;
+    trashError = null;
+    notifyListeners();
+    try {
+      final listing = await handle.listTrash(bucketId: bucketId);
+      trashItems
+        ..clear()
+        ..addAll(listing.items);
+      trashTruncated = listing.truncated;
+      trashPagesWalked = listing.pagesWalked;
+    } on BridgeError catch (e) {
+      trashError = describeError(e);
+    } finally {
+      trashLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// The observed recycle state for a bucket — `Some(purge days)` on,
+  /// null off. Drives the verb swap + the connection-page switches.
+  int? recycleDaysOf(String bucketId) {
+    final handle = connection;
+    if (handle == null) return null;
+    for (final b in buckets) {
+      if (b.bucketId == bucketId) return b.recycleDays;
+    }
+    return null;
   }
 
   Future<void> pauseJob(BigInt jobId) async {

@@ -20,9 +20,20 @@
 
 use crate::browse::{BrowseError, MAX_WALK_PAGES};
 use crate::versions::VersionsPage;
+use b2_client::types::buckets::LifecycleRule;
 
 /// The trash prefix — one const, no drift (verbs + walker + UI share it).
 pub const TRASH_PREFIX: &str = "trash/";
+
+/// The trash rule's hide leg — trash copies self-hide ~1 day after they
+/// arrive (wire law slice 1: the parked copy must stop being the visible
+/// key or it shadows every restore).
+pub const TRASH_HIDE_DAYS: u32 = 1;
+
+/// The trash rule's purge leg — hidden trash copies delete this many days
+/// after hiding. The T028 fixture value (live roundtrip + design law;
+/// the UI wording is "purged ≈" never exact — B2 evaluates periodically).
+pub const TRASH_PURGE_DAYS_AFTER_HIDE: u32 = 7;
 
 /// `<orig>` → `trash/<orig>`.
 pub fn trash_key_for(original: &str) -> String {
@@ -32,6 +43,38 @@ pub fn trash_key_for(original: &str) -> String {
 /// `trash/<orig>` → Some(`<orig>`); anything outside the prefix → None.
 pub fn original_key_of(trash_key: &str) -> Option<&str> {
     trash_key.strip_prefix(TRASH_PREFIX)
+}
+
+/// Full trash-copy lifetime ≈ hide leg + purge leg (UI deadline math:
+/// trashed ts + window days ≈ the purge date, never guaranteed).
+pub fn recycle_window_days() -> u32 {
+    TRASH_HIDE_DAYS + TRASH_PURGE_DAYS_AFTER_HIDE
+}
+
+/// The observed trash rule on a bucket's rule list: `Some(purge days)`
+/// when exactly our trash-prefix rule is present, None when off.
+/// Other-rule prefixes are someone else's settings — never touched.
+pub fn observed_recycle_days(rules: &[LifecycleRule]) -> Option<u32> {
+    rules
+        .iter()
+        .find(|r| r.file_name_prefix == TRASH_PREFIX)
+        .map(|r| r.days_from_hiding_to_deleting)
+}
+
+/// The NEXT rule list when the user flips the recycle toggle: keep every
+/// non-trash rule exactly as-is, and add/replace/remove ONLY our
+/// trash-prefix rule. (The wire law slice 1: the update always sends a
+/// present array — ABSENT would leave the rules unchanged.)
+pub fn next_lifecycle_rules(existing: &[LifecycleRule], enabled: bool) -> Vec<LifecycleRule> {
+    let mut next: Vec<LifecycleRule> = existing
+        .iter()
+        .filter(|r| r.file_name_prefix != TRASH_PREFIX)
+        .cloned()
+        .collect();
+    if enabled {
+        next.push(LifecycleRule::trash(TRASH_PURGE_DAYS_AFTER_HIDE));
+    }
+    next
 }
 
 /// The head of ONE trashed key (its newest wire row) + stack honesty.
@@ -236,5 +279,69 @@ mod tests {
         .expect("walk runs");
         assert!(result.truncated, "page cap → truncated:true");
         assert_eq!(calls as u32, MAX_WALK_PAGES);
+    }
+    /// T028 slice 4: rule derivation — flip-off removes ONLY the trash
+    /// rule; flip-on adds it; never touches other prefixes' rules.
+    #[test]
+    fn next_rules_keeps_others_and_swaps_only_trash() {
+        let other = LifecycleRule {
+            file_name_prefix: "logs/".into(),
+            days_from_uploading_to_hiding: 3,
+            days_from_hiding_to_deleting: 30,
+        };
+        let trash_rule = LifecycleRule::trash(TRASH_PURGE_DAYS_AFTER_HIDE);
+
+        // On over a rule set that already carries a (stale) trash rule:
+        // the trash rule is REPLACED (count stays), the other stays.
+        let on = next_lifecycle_rules(&[other.clone(), trash_rule.clone()], true);
+        assert_eq!(on.len(), 2);
+        assert_eq!(
+            observed_recycle_days(&on),
+            Some(TRASH_PURGE_DAYS_AFTER_HIDE)
+        );
+        assert_eq!(
+            on.iter().find(|r| r.file_name_prefix == "logs/"),
+            Some(&other)
+        );
+
+        // Off over the same set: the trash rule is REMOVED, the other stays.
+        let off = next_lifecycle_rules(&[other.clone(), trash_rule], false);
+        assert_eq!(off.len(), 1);
+        assert_eq!(observed_recycle_days(&off), None);
+        assert_eq!(off[0], other);
+
+        // On over an empty set: exactly one rule — our trash rule.
+        let fresh = next_lifecycle_rules(&[], true);
+        assert_eq!(
+            fresh,
+            vec![LifecycleRule::trash(TRASH_PURGE_DAYS_AFTER_HIDE)]
+        );
+    }
+
+    /// T028 slice 4: observation — our prefix's purge leg is the answer;
+    /// a bucket with rules but no trash rule is OFF, not None-as-error.
+    #[test]
+    fn observed_days_reads_the_trash_prefix_rule() {
+        assert_eq!(observed_recycle_days(&[LifecycleRule::trash(7)]), Some(7));
+        assert_eq!(observed_recycle_days(&[]), None);
+        let other = LifecycleRule {
+            file_name_prefix: "archives/".into(),
+            days_from_uploading_to_hiding: 0,
+            days_from_hiding_to_deleting: 90,
+        };
+        assert_eq!(observed_recycle_days(&[other]), None);
+    }
+
+    /// The window law the UI deadline math rides: hide + purge legs, and
+    /// the fixture const matches LifecycleRule::trash's own shape.
+    #[test]
+    fn window_is_hide_plus_purge() {
+        assert_eq!(
+            recycle_window_days(),
+            TRASH_HIDE_DAYS + TRASH_PURGE_DAYS_AFTER_HIDE
+        );
+        let rule = LifecycleRule::trash(TRASH_PURGE_DAYS_AFTER_HIDE);
+        assert_eq!(rule.days_from_uploading_to_hiding, TRASH_HIDE_DAYS);
+        assert_eq!(rule.file_name_prefix, TRASH_PREFIX);
     }
 }
