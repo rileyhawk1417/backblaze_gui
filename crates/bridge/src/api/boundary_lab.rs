@@ -145,6 +145,67 @@ pub fn lab_resource_drop_count() -> u64 {
     RESOURCE_DROPS.load(Ordering::Relaxed)
 }
 
+/// Crossing 7 — headless C ABI seam (T022 prep rider): a plain `#[no_mangle]`
+/// `extern "C"` echo that needs NO dart isolate and NO flutter engine, so an
+/// android process (app_process/JNI shim, C binary, later a foreground service)
+/// can load `libbridge.so` and make one call without FRB's wire ABI.
+/// JSON contract: `{"ok":true,"echo":<input>}` in; never panics (returns
+/// `{"ok":false,"error":"<msg>"}`); caller frees the returned buffer via
+/// `boundary_lab_headless_json_free`.
+///
+/// # Safety
+///
+/// `input` must be a valid, nul-terminated C string pointer that stays
+/// valid for the duration of the call (the function does not retain it).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn boundary_lab_headless_json(
+    input: *const libc::c_char,
+) -> *mut libc::c_char {
+    let result = (|| -> Result<serde_json::Value, Box<dyn std::error::Error>> {
+        let cstr = unsafe { std::ffi::CStr::from_ptr(input).to_str()? };
+        let value: serde_json::Value = serde_json::from_str(cstr)?;
+        Ok(serde_json::json!({ "ok": true, "echo": value }))
+    })()
+    .unwrap_or_else(|e| serde_json::json!({ "ok": false, "error": e.to_string() }));
+    match serde_json::to_string(&result) {
+        Ok(s) => duplicate_c_string(&s),
+        Err(e) => duplicate_c_string(&format!(
+            "{{\"ok\":false,\"error\":\"serialize failed: {e}\"}}"
+        )),
+    }
+}
+
+/// Caller frees the buffer boundary_lab_headless_json returned.
+///
+/// # Safety
+///
+/// `ptr` must be a pointer previously returned by
+/// `boundary_lab_headless_json` (freed exactly once); null is a no-op.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn boundary_lab_headless_json_free(ptr: *mut libc::c_char) {
+    if !ptr.is_null() {
+        unsafe { drop(std::ffi::CString::from_raw(ptr)) };
+    }
+}
+
+fn duplicate_c_string(s: &str) -> *mut libc::c_char {
+    match std::ffi::CString::new(s) {
+        Ok(c) => c.into_raw(),
+        Err(_) => {
+            const FALLBACK: &[u8] = b"{\"ok\":false,\"error\":\"internal nul\"}\0";
+            unsafe {
+                let buf = libc::malloc(FALLBACK.len()) as *mut libc::c_char;
+                std::ptr::copy_nonoverlapping(
+                    FALLBACK.as_ptr() as *const libc::c_char,
+                    buf,
+                    FALLBACK.len(),
+                );
+                buf
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,5 +255,35 @@ mod tests {
         assert_eq!(lab_resource_drop_count(), 0);
         drop(create_lab_resource());
         assert_eq!(lab_resource_drop_count(), 1);
+    }
+
+    #[test]
+    fn headless_json_echoes_and_never_panics() {
+        let input = std::ffi::CString::new("{\"k\":\"v\",\"n\":3}")
+            .expect("c-string literal has no interior nul");
+        // SAFETY: test passes a valid nul-terminated c-string pointer
+        let out = unsafe { boundary_lab_headless_json(input.as_ptr()) };
+        assert!(!out.is_null(), "headless echo must return a buffer");
+        let echoed = unsafe { std::ffi::CStr::from_ptr(out) }
+            .to_str()
+            .expect("returned buffer must be valid utf8")
+            .to_string();
+        unsafe { boundary_lab_headless_json_free(out) };
+        let value: serde_json::Value = serde_json::from_str(&echoed).expect("echo must be json");
+        assert_eq!(value["ok"], serde_json::json!(true));
+        assert_eq!(value["echo"]["k"], serde_json::json!("v"));
+        assert_eq!(value["echo"]["n"], serde_json::json!(3));
+        // garbage input answers a json error object, not a panic
+        let bad = std::ffi::CString::new("not json").unwrap();
+        let out = unsafe { boundary_lab_headless_json(bad.as_ptr()) };
+        let bad_out = unsafe { std::ffi::CStr::from_ptr(out) }
+            .to_str()
+            .expect("error buffer valid utf8")
+            .to_string();
+        unsafe { boundary_lab_headless_json_free(out) };
+        assert!(
+            bad_out.contains("\"ok\":false"),
+            "garbage in -> ok:false out"
+        );
     }
 }

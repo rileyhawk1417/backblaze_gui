@@ -218,6 +218,9 @@ dependencies = [
  "anyhow",
  "app-core",
  "flutter_rust_bridge",
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
