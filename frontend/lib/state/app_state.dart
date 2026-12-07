@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../src/rust/api/app_surface.dart';
 import '../src/rust/api/browse_surface.dart' as browse;
+import '../src/rust/api/config_surface.dart' as config;
 import '../src/rust/api/transfer_surface.dart' as transfer;
 import '../src/rust/api/trash_surface.dart' as trash;
 import '../src/rust/api/vault_surface.dart' as vault;
@@ -95,6 +96,12 @@ class AppState extends ChangeNotifier {
   bool trashTruncated = false;
   int trashPagesWalked = 0;
   String? trashError;
+
+  /// T029 s1 — the download collision gate (Ask / Skip-identical /
+  /// Save-as-new), persisted and read back from the db — never a
+  /// remembered write. [configError] carries read/write failures loud.
+  config.DownloadCollisionDto? downloadCollision;
+  String? configError;
   bool historyLoading = false;
   bool watching = false;
   StreamSubscription<transfer.TransferEventDto>? _eventSub;
@@ -1117,6 +1124,41 @@ class AppState extends ChangeNotifier {
       if (b.bucketId == bucketId) return b.recycleDays;
     }
     return null;
+  }
+
+  /// T029 s1 — read the persisted gate mode (db-backed; the card calls
+  /// this on first build). Never a remembered write: the answer is the
+  /// read-back truth every time. Any failure surfaces loud in
+  /// [configError] — a config read never throws into the shell.
+  Future<void> loadDownloadCollision() async {
+    try {
+      downloadCollision = await config.getDownloadCollision();
+      configError = null;
+    } on BridgeError catch (e) {
+      configError = describeError(e);
+    } catch (e) {
+      configError = 'could not read the settings database: $e';
+    }
+    notifyListeners();
+  }
+
+  /// T029 s1 — persist the chosen default, then re-read (observed truth
+  /// law, same as the recycle toggle): success is claimed only when the
+  /// read-back equals what was sent.
+  Future<bool> setDownloadCollision(config.DownloadCollisionDto mode) async {
+    try {
+      await config.setDownloadCollision(mode: mode);
+      await loadDownloadCollision();
+      return configError == null && downloadCollision == mode;
+    } on BridgeError catch (e) {
+      configError = describeError(e);
+      notifyListeners();
+      return false;
+    } catch (e) {
+      configError = 'could not write the setting: $e';
+      notifyListeners();
+      return false;
+    }
   }
 
   Future<void> pauseJob(BigInt jobId) async {

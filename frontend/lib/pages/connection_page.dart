@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../src/rust/api/app_surface.dart';
+import '../src/rust/api/config_surface.dart' as config;
 import '../src/rust/api/vault_surface.dart' as vault;
 import '../state/app_state.dart';
 
@@ -419,6 +420,15 @@ class _ConnectionPageState extends State<ConnectionPage> {
                 ),
               ),
               const SizedBox(height: 24),
+              // T029 slice 1 — the gate setting (global, per user law: bucket
+              // settings bind per-connection; app settings live here too).
+              Text(
+                'Downloads',
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              const SizedBox(height: 8),
+              _DownloadGateCard(state: state),
+              const SizedBox(height: 24),
               Text(
                 'Connected account',
                 style: Theme.of(context).textTheme.titleMedium,
@@ -624,6 +634,115 @@ class _ConnectionPageState extends State<ConnectionPage> {
     );
     if (stepTwo != true) return;
     await state.forgetSaved(saved.connectionId);
+  }
+}
+
+/// T029 slice 1 — the download collision gate (Ask / Skip-identical /
+/// Save-as-new), global default with an honest sentence per mode. The
+/// per-download override (slice 2) defaults to this; the dialog work is
+/// later slices. Reads are db-backed observed truth (loadDownloadCollision
+/// on first build + after every write).
+class _DownloadGateCard extends StatefulWidget {
+  const _DownloadGateCard({required this.state});
+  final AppState state;
+
+  @override
+  State<_DownloadGateCard> createState() => _DownloadGateCardState();
+}
+
+class _DownloadGateCardState extends State<_DownloadGateCard> {
+  bool _loaded = false;
+
+  @override
+  void initState() {
+    super.initState();
+    // Read the persisted mode once the card first shows; retries stay
+    // user-driven (the Refresh button re-reads).
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      await widget.state.loadDownloadCollision();
+      if (mounted) setState(() => _loaded = true);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.state;
+    final theme = Theme.of(context);
+    final mode = state.downloadCollision;
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 6,
+          children: [
+            Text(
+              'When a file with the same name already exists where you\'re '
+              'downloading:',
+              style: theme.textTheme.bodySmall,
+            ),
+            SegmentedButton<config.DownloadCollisionDto>(
+              segments: const [
+                ButtonSegment(
+                  value: config.DownloadCollisionDto.ask,
+                  label: Text('Ask'),
+                ),
+                ButtonSegment(
+                  value: config.DownloadCollisionDto.skipIdentical,
+                  label: Text('Skip identical'),
+                ),
+                ButtonSegment(
+                  value: config.DownloadCollisionDto.saveAsNew,
+                  label: Text('Save as new'),
+                ),
+              ],
+              selected: {
+                ?mode,
+                if (mode == null && _loaded)
+                  // Read failed/absent — the gate stands at Ask until a
+                  // choice lands; saying that honestly beats a blank.
+                  config.DownloadCollisionDto.ask,
+              },
+              emptySelectionAllowed: !_loaded,
+              onSelectionChanged: mode == null
+                  ? null
+                  : (selection) {
+                      if (selection.isEmpty) return;
+                      state.setDownloadCollision(selection.first);
+                    },
+            ),
+            Text(
+              switch (mode) {
+                config.DownloadCollisionDto.ask =>
+                  'Every collision opens a decision dialog when you '
+                  'enqueue — nothing writes before you answer.',
+                config.DownloadCollisionDto.skipIdentical =>
+                  'A file you already have (same size AND content hash) is '
+                  'left alone; a same-name different file still asks.',
+                config.DownloadCollisionDto.saveAsNew =>
+                  'Colliding names get the next free "name (N).ext" — never '
+                  'overwrites anything.',
+                null => 'Reading the saved setting…',
+              },
+              style: theme.textTheme.bodySmall,
+            ),
+            if (state.configError != null)
+              Text(
+                state.configError!,
+                style: theme.textTheme.bodySmall
+                    ?.copyWith(color: theme.colorScheme.error),
+              ),
+            // Nothing read back = the retry control, whether the failure
+            // carried an error or came up empty.
+            if (mode == null && _loaded)
+              TextButton(
+                onPressed: () => state.loadDownloadCollision(),
+                child: const Text('Retry reading the setting'),
+              ),
+          ],
+        ),
+      ),
+    );
   }
 }
 

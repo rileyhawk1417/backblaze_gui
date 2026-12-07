@@ -9,6 +9,7 @@
 import 'api/app_surface.dart';
 import 'api/boundary_lab.dart';
 import 'api/browse_surface.dart';
+import 'api/config_surface.dart';
 import 'api/simple.dart';
 import 'api/transfer_surface.dart';
 import 'api/trash_surface.dart';
@@ -169,6 +170,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConnectionProfileDto dco_decode_connection_profile_dto(dynamic raw);
+
+  @protected
+  DownloadCollisionDto dco_decode_download_collision_dto(dynamic raw);
 
   @protected
   DownloadDto dco_decode_download_dto(dynamic raw);
@@ -471,6 +475,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConnectionProfileDto sse_decode_connection_profile_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DownloadCollisionDto sse_decode_download_collision_dto(
     SseDeserializer deserializer,
   );
 
@@ -830,6 +839,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_connection_profile_dto(
     ConnectionProfileDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_download_collision_dto(
+    DownloadCollisionDto self,
     SseSerializer serializer,
   );
 

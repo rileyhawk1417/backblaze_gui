@@ -43,7 +43,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -957462672;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -365821931;
 
 // Section: executor
 
@@ -2593,6 +2593,39 @@ fn wire__crate__api__app_surface__get_app_capabilities_impl(
         },
     )
 }
+fn wire__crate__api__config_surface__get_download_collision_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "get_download_collision",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::app_surface::BridgeError>((move || {
+                    let output_ok = crate::api::config_surface::get_download_collision()?;
+                    std::result::Result::Ok(output_ok)
+                })(
+                ))
+            }
+        },
+    )
+}
 fn wire__crate__api__transfer_surface__get_transfer_engine_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -2894,6 +2927,41 @@ fn wire__crate__api__boundary_lab__progress_stream_impl(
                         std::result::Result::Ok(output_ok)
                     })(),
                 )
+            }
+        },
+    )
+}
+fn wire__crate__api__config_surface__set_download_collision_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_download_collision",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_mode =
+                <crate::api::config_surface::DownloadCollisionDto>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::app_surface::BridgeError>((move || {
+                    let output_ok = crate::api::config_surface::set_download_collision(api_mode)?;
+                    std::result::Result::Ok(output_ok)
+                })(
+                ))
             }
         },
     )
@@ -3251,6 +3319,19 @@ impl SseDecode for crate::api::app_surface::ConnectionProfileDto {
             allowed_bucket_id: var_allowedBucketId,
             allowed_bucket_name: var_allowedBucketName,
             allowed_bucket_ids: var_allowedBucketIds,
+        };
+    }
+}
+
+impl SseDecode for crate::api::config_surface::DownloadCollisionDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::config_surface::DownloadCollisionDto::Ask,
+            1 => crate::api::config_surface::DownloadCollisionDto::SkipIdentical,
+            2 => crate::api::config_surface::DownloadCollisionDto::SaveAsNew,
+            _ => unreachable!("Invalid variant for DownloadCollisionDto: {}", inner),
         };
     }
 }
@@ -4142,13 +4223,15 @@ fn pde_ffi_dispatcher_primary_impl(
 46 => wire__crate__api__boundary_lab__create_lab_resource_impl(port, ptr, rust_vec_len, data_len),
 48 => wire__crate__api__transfer_surface__error_sentence_impl(port, ptr, rust_vec_len, data_len),
 49 => wire__crate__api__boundary_lab__fallible_step_impl(port, ptr, rust_vec_len, data_len),
-51 => wire__crate__api__transfer_surface__get_transfer_engine_impl(port, ptr, rust_vec_len, data_len),
-52 => wire__crate__api__vault_surface__get_vault_impl(port, ptr, rust_vec_len, data_len),
-54 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
-55 => wire__crate__api__boundary_lab__lab_resource_drop_count_impl(port, ptr, rust_vec_len, data_len),
-56 => wire__crate__api__transfer_surface__list_transfer_history_impl(port, ptr, rust_vec_len, data_len),
-58 => wire__crate__api__boundary_lab__panic_step_impl(port, ptr, rust_vec_len, data_len),
-59 => wire__crate__api__boundary_lab__progress_stream_impl(port, ptr, rust_vec_len, data_len),
+51 => wire__crate__api__config_surface__get_download_collision_impl(port, ptr, rust_vec_len, data_len),
+52 => wire__crate__api__transfer_surface__get_transfer_engine_impl(port, ptr, rust_vec_len, data_len),
+53 => wire__crate__api__vault_surface__get_vault_impl(port, ptr, rust_vec_len, data_len),
+55 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
+56 => wire__crate__api__boundary_lab__lab_resource_drop_count_impl(port, ptr, rust_vec_len, data_len),
+57 => wire__crate__api__transfer_surface__list_transfer_history_impl(port, ptr, rust_vec_len, data_len),
+59 => wire__crate__api__boundary_lab__panic_step_impl(port, ptr, rust_vec_len, data_len),
+60 => wire__crate__api__boundary_lab__progress_stream_impl(port, ptr, rust_vec_len, data_len),
+61 => wire__crate__api__config_surface__set_download_collision_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -4163,9 +4246,9 @@ fn pde_ffi_dispatcher_sync_impl(
     match func_id {
         47 => wire__crate__api__boundary_lab__echo_caps_impl(ptr, rust_vec_len, data_len),
         50 => wire__crate__api__app_surface__get_app_capabilities_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
-        57 => wire__crate__api__boundary_lab__next_page_after_impl(ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__boundary_lab__next_page_after_impl(ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4449,6 +4532,28 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::app_surface::ConnectionProfil
     for crate::api::app_surface::ConnectionProfileDto
 {
     fn into_into_dart(self) -> crate::api::app_surface::ConnectionProfileDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::config_surface::DownloadCollisionDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Ask => 0.into_dart(),
+            Self::SkipIdentical => 1.into_dart(),
+            Self::SaveAsNew => 2.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::config_surface::DownloadCollisionDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::config_surface::DownloadCollisionDto>
+    for crate::api::config_surface::DownloadCollisionDto
+{
+    fn into_into_dart(self) -> crate::api::config_surface::DownloadCollisionDto {
         self
     }
 }
@@ -5366,6 +5471,23 @@ impl SseEncode for crate::api::app_surface::ConnectionProfileDto {
         <Option<String>>::sse_encode(self.allowed_bucket_id, serializer);
         <Option<String>>::sse_encode(self.allowed_bucket_name, serializer);
         <Vec<String>>::sse_encode(self.allowed_bucket_ids, serializer);
+    }
+}
+
+impl SseEncode for crate::api::config_surface::DownloadCollisionDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::config_surface::DownloadCollisionDto::Ask => 0,
+                crate::api::config_surface::DownloadCollisionDto::SkipIdentical => 1,
+                crate::api::config_surface::DownloadCollisionDto::SaveAsNew => 2,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 

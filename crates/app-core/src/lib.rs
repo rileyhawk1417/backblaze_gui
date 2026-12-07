@@ -8,6 +8,7 @@
 pub mod app_dirs;
 pub mod browse;
 pub mod capabilities;
+pub mod config;
 pub mod connection;
 pub mod db;
 pub mod engine;

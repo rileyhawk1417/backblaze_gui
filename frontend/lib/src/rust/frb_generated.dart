@@ -6,6 +6,7 @@
 import 'api/app_surface.dart';
 import 'api/boundary_lab.dart';
 import 'api/browse_surface.dart';
+import 'api/config_surface.dart';
 import 'api/simple.dart';
 import 'api/transfer_surface.dart';
 import 'api/trash_surface.dart';
@@ -73,7 +74,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => -957462672;
+  int get rustContentHash => -365821931;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -393,6 +394,8 @@ abstract class RustLibApi extends BaseApi {
 
   AppCapabilitiesDto crateApiAppSurfaceGetAppCapabilities();
 
+  Future<DownloadCollisionDto> crateApiConfigSurfaceGetDownloadCollision();
+
   Future<TransferEngineHandle> crateApiTransferSurfaceGetTransferEngine();
 
   Future<VaultHandle> crateApiVaultSurfaceGetVault();
@@ -413,6 +416,10 @@ abstract class RustLibApi extends BaseApi {
   Stream<ProgressEvent> crateApiBoundaryLabProgressStream({
     required int totalTicks,
     required BigInt tickMs,
+  });
+
+  Future<void> crateApiConfigSurfaceSetDownloadCollision({
+    required DownloadCollisionDto mode,
   });
 
   VaultStatusDto crateApiVaultSurfaceVaultStatus();
@@ -2658,7 +2665,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       const TaskConstMeta(debugName: "get_app_capabilities", argNames: []);
 
   @override
-  Future<TransferEngineHandle> crateApiTransferSurfaceGetTransferEngine() {
+  Future<DownloadCollisionDto> crateApiConfigSurfaceGetDownloadCollision() {
     return handler.executeNormal(
       NormalTask(
         callFfi: (port_) {
@@ -2667,6 +2674,33 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             generalizedFrbRustBinding,
             serializer,
             funcId: 51,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_download_collision_dto,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiConfigSurfaceGetDownloadCollisionConstMeta,
+        argValues: [],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiConfigSurfaceGetDownloadCollisionConstMeta =>
+      const TaskConstMeta(debugName: "get_download_collision", argNames: []);
+
+  @override
+  Future<TransferEngineHandle> crateApiTransferSurfaceGetTransferEngine() {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 52,
             port: port_,
           );
         },
@@ -2694,7 +2728,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 52,
+            funcId: 53,
             port: port_,
           );
         },
@@ -2720,7 +2754,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_String(name, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 53)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 54)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_String,
@@ -2745,7 +2779,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 54,
+            funcId: 55,
             port: port_,
           );
         },
@@ -2772,7 +2806,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 55,
+            funcId: 56,
             port: port_,
           );
         },
@@ -2801,7 +2835,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 56,
+            funcId: 57,
             port: port_,
           );
         },
@@ -2829,7 +2863,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
           sse_encode_opt_box_autoadd_i_64(cursor, serializer);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 57)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 58)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_list_page,
@@ -2854,7 +2888,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
           pdeCallFfi(
             generalizedFrbRustBinding,
             serializer,
-            funcId: 58,
+            funcId: 59,
             port: port_,
           );
         },
@@ -2889,7 +2923,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
             pdeCallFfi(
               generalizedFrbRustBinding,
               serializer,
-              funcId: 59,
+              funcId: 60,
               port: port_,
             );
           },
@@ -2913,12 +2947,45 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<void> crateApiConfigSurfaceSetDownloadCollision({
+    required DownloadCollisionDto mode,
+  }) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_download_collision_dto(mode, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 61,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_unit,
+          decodeErrorData: sse_decode_bridge_error,
+        ),
+        constMeta: kCrateApiConfigSurfaceSetDownloadCollisionConstMeta,
+        argValues: [mode],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiConfigSurfaceSetDownloadCollisionConstMeta =>
+      const TaskConstMeta(
+        debugName: "set_download_collision",
+        argNames: ["mode"],
+      );
+
+  @override
   VaultStatusDto crateApiVaultSurfaceVaultStatus() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 60)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 62)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_vault_status_dto,
@@ -3253,6 +3320,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       allowedBucketName: dco_decode_opt_String(arr[6]),
       allowedBucketIds: dco_decode_list_String(arr[7]),
     );
+  }
+
+  @protected
+  DownloadCollisionDto dco_decode_download_collision_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return DownloadCollisionDto.values[raw as int];
   }
 
   @protected
@@ -4179,6 +4252,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       allowedBucketName: var_allowedBucketName,
       allowedBucketIds: var_allowedBucketIds,
     );
+  }
+
+  @protected
+  DownloadCollisionDto sse_decode_download_collision_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var inner = sse_decode_i_32(deserializer);
+    return DownloadCollisionDto.values[inner];
   }
 
   @protected
@@ -5281,6 +5363,15 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_String(self.allowedBucketId, serializer);
     sse_encode_opt_String(self.allowedBucketName, serializer);
     sse_encode_list_String(self.allowedBucketIds, serializer);
+  }
+
+  @protected
+  void sse_encode_download_collision_dto(
+    DownloadCollisionDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.index, serializer);
   }
 
   @protected
