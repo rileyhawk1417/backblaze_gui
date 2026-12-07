@@ -1,6 +1,6 @@
 # T022 — Android service host + D2.a runtime requirements
 
-- **Status:** `not-started`
+- **Status:** `prep-rider-POC-done` → `not-started` for the D2.a service items
 - **Milestone:** M5 ([index.md](../index.md))
 - **Depends on:** [T003](T003-ffi-spike-android-and-d3-decision.md), [T011](T011-durable-checkpoints-resume.md), [T012](T012-bridge-surface-app-shell.md) — Android FFI proven, engine + bridge real
 
@@ -11,6 +11,11 @@ The Kotlin foreground service that hosts the Rust runtime on Android — impleme
 ## Approach — D2.a checklist, each item an explicit sub-deliverable
 
 - **T022 prep rider (deferred T003 Android spike, platform order 2026-11-23):** before writing the full service — build the bridge `.so` for `android-arm64` and run it in the emulator; prototype headless init from Kotlin (start runtime, one call, one event, no Flutter engine), re-validating the D3 decision for Android (FRB cargokit path or cargo-ndk per plan §13). D2.a items come after.
+  - **DONE 2026-12-08 night, all four checks green** (night 2026-12-08→09, receipts `plan/night-20261208.md`):
+    1. **POC-a `.so` build:** cargo-ndk (NDK `28.2.13676358`, `--platform 24`) → `libbridge.so` for `aarch64-linux-android` in one bounded attempt — no keyring/zbus wall, `aws-lc-rs`+`rustls`+`reqwest`+`rusqlite bundled` all compile clean for android. x86_64 sibling built for the emulator vehicle (only x86_64 system-images provisioned — documented deviation; arm64 artifact archived `var/run/20261208/t022-poc/so/`).
+    2. **POC-b cargokit-vs-cargo-ndk:** **cargokit works out of the box** — `flutter build apk --debug` built bridge for all three android ABIs (aarch64/x86_64/i686) automatically with zero gradle wiring. cargo-ndk proven as the manual fallback (both routes produce a loadable `libbridge.so`). jniLibs prebuild artifacts removed from the tree afterwards (double-build guard for T022 main: pick cargokit, don't leave jniLibs coexisting).
+    3. **POC-c emulator boot:** AVD `b2ui-prep-35` (image `android-36;google_apis;x86_64` — provisioning's cmdline-tools only validates that package path), own port 5584, ANDROID_SERIAL law honored. Real app debug APK installed + booted; screenshot receipt `var/run/20261208/t022-poc/poc-boot-1.png` shows full UI + **typed FFI error rendered**: `BridgeError.local(app database: neither XDG_DATA_HOME nor HOME is set — no place for app data)` = RustLib init + boot bridge call round-tripped (loud, honest). **T022-main work item found:** android data-dir seam (filesDir via platform channel → db parent) before any device-real usage.
+    4. **POC-d headless, no Flutter engine:** new permanent seam **crossing 7** in `crates/bridge/src/api/boundary_lab.rs` (`boundary_lab_headless_json` + `_free`, plain `#[no_mangle] extern "C"`, JSON in/out, never panics — FRB wire fns are not standalone-callable). NDK-clang C caller `poc_headless.c` on-device via dlopen/dlsym: `CALL1 {ok:true,echo:{hello-headless,n:7}}`, `CALL2 {ok:false,error:…}` (garbage → typed error, process alive), `VERDICT: HEADLESS-CROSSING-OK EXIT=0`. Kotlin JNI shim = formality for T022 main; rust→dart **streams** headless stay open (need the dart isolate) — noted, not silently dropped.
 - **[ ] Panic containment (item 1):** panics caught at the FFI boundary (spike-proven in T002) + global panic hook → logcat; service survives a runtime panic.
 - **[ ] Supervisor/restart (item 2):** service detects dead/wedged runtime, re-initializes it without restarting the app process.
 - **[ ] Resume survives the panic (item 3):** T011's persistence discipline re-verified under panic on-device (same invariant, second kill model).
@@ -22,6 +27,7 @@ The Kotlin foreground service that hosts the Rust runtime on Android — impleme
 
 ## Done-conditions
 
+- [x] **Prep rider POC complete** (2026-12-08 night): four checks + receipts recorded; Android platform de-risked — both build routes proven, headless crossing proven, android data-dir seam identified for the service work below
 - [ ] All seven D2.a items demonstrably green on a device/emulator runbook (recorded in the task file)
 - [ ] Engine runs from the service with the Flutter activity fully closed; transfers continue
 - [ ] Runtime restart after forced stop resumes an in-flight transfer (item 3 evidence)

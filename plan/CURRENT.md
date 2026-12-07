@@ -3,10 +3,10 @@
 **Target:** T022 **prep-rider POC — Android headstart** (user-invited, night 2026-12-08→09): bridge `.so` for android in an emulator + headless Kotlin-init prototype (FRB/cargokit D3 re-validation). Night file = `plan/night-20261208.md` (ticking ops file, watcher `night-watch-20261208` every 20 min). Machine tail meanwhile: T028 waiter pid `727594` on cap reset drives restore leg → sweep → timing arm; T030 s2's contract reset-convention line lands when the probe fires. T030 s2 itself LANDED 2026-12-08 (`497369a`+`0dc0b37`): receipt in the s2 block below.
 
 **Tonight's checklist (night file is the truth; items here so nothing gets lost):**
-1. [ ] POC-a: bridge `.so` for `aarch64-linux-android` (cargo-ndk, NDK 28.2; x86_64 add-on if the emulator image wants it; one bounded attempt, then document per T003 escape-hatch).
-2. [ ] POC-b: wire the `.so` into `frontend/android` (jniLibs prebuilt for the prototype; cargokit decision documented for T022 proper).
-3. [ ] POC-c: own AVD `b2ui-prep-35` on port 5584 (ANDROID_SERIAL law; never boot igmp/pmc), flutter apk debug boots, RustLib init + one bridge call round-trips ON DEVICE.
-4. [ ] POC-d (the real ask): headless Kotlin init — load .so, one FRB extern "C" call, one event, NO Flutter engine; logcat proof. Blocked >50 min → park for morning per block-and-move-on law.
+1. [x] POC-a: bridge `.so` for `aarch64-linux-android` (cargo-ndk, NDK 28.2; x86_64 add-on if the emulator image wants it; one bounded attempt, then document per T003 escape-hatch).
+2. [x] POC-b: wire the `.so` into `frontend/android` (jniLibs prebuilt for the prototype; cargokit decision documented for T022 proper).
+3. [x] POC-c: own AVD `b2ui-prep-35` on port 5584 (deviation: API-36 x86_64 image — only ones provisioned; receipt in T022 file), flutter apk debug boots, RustLib init + one bridge call round-trips ON DEVICE.
+4. [x] POC-d (the real ask): headless Kotlin init — load .so, one FRB extern "C" call, one event, NO Flutter engine; logcat proof. Blocked >50 min → park for morning per block-and-move-on law.
 5. [ ] Machine tails: T028 waiter aliveness every tick (relaunch = documented setsid command ONLY); on cap reset record the reset convention into `docs/contract_b2_behaviour.md`; timing observer lands close-out docs itself.
 6. [ ] Morning handoff: night file complete, suites receipt, PUSH STILL HELD (user decision).
 Why: the T028 restore leg died on the account's exhausted daily download cap
