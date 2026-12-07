@@ -14,7 +14,7 @@
 //!   decode of `x-bz-file-name` mirrors this, so B2 provably round-trips it).
 
 use percent_encoding::NON_ALPHANUMERIC;
-use reqwest::header::AUTHORIZATION;
+use reqwest::header::{AUTHORIZATION, CONTENT_LENGTH};
 use sha1::{Digest, Sha1};
 
 use crate::error::B2Error;
@@ -62,6 +62,12 @@ impl B2Session {
             .header("X-Bz-File-Name", encoded_name.to_string())
             .header("X-Bz-Content-Sha1", sha1_hex)
             .header(reqwest::header::CONTENT_TYPE, content_type)
+            // B2 demands Content-Length on EVERY upload — even a zero-byte
+            // body gets `411 length_required` without it (Tier-B leg finding,
+            // 2026-12-08). reqwest derives the header from a non-empty body
+            // but OMITS it for an empty one; set it explicitly (same law as
+            // the part upload in large_files.rs).
+            .header(CONTENT_LENGTH, data.len())
             .body(data)
             .send()
             .await?;

@@ -496,6 +496,49 @@ async fn upload_success_through_mock_matches_raw_capture() {
     );
 }
 
+/// Tier-B leg finding (2026-12-08): a ZERO-BYTE upload came back
+/// `411 length_required` — B2 demands Content-Length on every upload, and
+/// reqwest derives it from a non-empty body but OMITS it for an empty one.
+/// The client must send `Content-Length: 0` explicitly.
+#[tokio::test]
+async fn upload_empty_body_sends_explicit_content_length_zero() {
+    let server = MockServer::start(|log| {
+        let cur = log.last().expect("log has current request");
+        match cur.path.as_str() {
+            "/mock-upload-target" => Reply::json(
+                200,
+                fixture_response_with_wire_retention("upload_file_success"),
+            ),
+            _ => Reply::json(
+                200,
+                format!(
+                    r#"{{"bucketId":"bucket-mock","uploadUrl":"{}/mock-upload-target","authorizationToken":"mock-upload-token"}}"#,
+                    cur.origin()
+                ),
+            ),
+        }
+    });
+
+    let session = session_for(&server.base_url);
+    let up = session.get_upload_url("bucket-mock").await.expect("url");
+    session
+        .upload_file(
+            &up,
+            "empty-marker.bin",
+            "application/octet-stream",
+            Vec::new(),
+        )
+        .await
+        .expect("zero-byte upload posts clean");
+
+    let req = &server.requests_with("/mock-upload-target")[0];
+    assert_eq!(
+        req.header("content-length"),
+        Some("0"),
+        "an empty upload rides an EXPLICIT Content-Length: 0 — B2 411s without it"
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Download decode laws against the RAW header capture
 // ---------------------------------------------------------------------------

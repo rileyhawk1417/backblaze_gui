@@ -53,6 +53,8 @@ Client-side contract: error parsing has NO lookahead — `b2_or_err` grabs the b
 - Error-policy note (b2-client): upload-auth-token failures are NOT the session-expired path — no re-auth replay on the third host; the retry answer is re-acquiring the upload URL (slice-3 policy).
 - Fixture: `upload_file_success` ✔ 2026-11-29. SHA1 gate: computed == receipt == get_file_info == re-downloaded bytes (verified live 2026-11-29, all four lanes).
 
+- **✔ live (2026-12-08, Tier-B leg):** **Content-Length is MANDATORY on every upload — even a zero-byte file.** An empty-body POST without the header gets `411 length_required` on the wire; reqwest derives the header from a non-empty body but silently OMITS it for an empty one, so the client sets `Content-Length: <len>` explicitly (part uploads in `large_files.rs` already did). Zero-byte files are legal uploads with `Content-Length: 0`.
+
 ### b2_get_file_info
 - Response = same `FileInfo` shape as the upload receipt → one DTO for both (consolidation law).
 - Fixture: `get_file_info_success` ✔ 2026-11-29.

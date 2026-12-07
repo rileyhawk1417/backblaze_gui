@@ -433,10 +433,10 @@ fn main() {
                 .batch_child_snapshots(batch)
                 .expect("children restored from registry");
             assert_eq!(kids.len(), DIR_TREE_FILES, "repaired child count");
-            let requeued = engine.resume_batch(batch);
+            let requeued = engine.resume_batch(batch) + engine.retry_batch_failed(batch);
             assert!(
                 requeued > 0,
-                "resume_batch requeued the non-settled children"
+                "resume_batch requeues Paused children; retry_batch_failed requeues Failed ones (a leg interrupted by a FAILED child needs the retry law — completed parts are never re-sent)"
             );
             println!("DIR-RESUMED batch={batch} requeued={requeued}");
 
