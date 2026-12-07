@@ -674,9 +674,14 @@ impl TransferEngine {
                 &storage,
                 connection_id,
                 &bucket_id,
-                // The remote key IS the relative path (folders are key
-                // prefixes, T014 law); stored verbatim.
-                file.rel_key.clone(),
+                // The remote key = key_prefix + the relative path (folders
+                // are key prefixes, T014 law). The prefix rides EVERY child
+                // — leaving it off sent a whole directory to the bucket root
+                // (Tier-B leg finding 2026-12-08: `t016-copy-live/` came back
+                // empty; five bare keys sat at the root). Same join shape as
+                // the copy/move fan-out: the caller's prefix carries its own
+                // trailing slash; "" stays the bucket root.
+                format!("{key_prefix}{}", file.rel_key),
                 crate::engine::AUTO_CONTENT_TYPE.to_owned(),
                 &file.abs,
                 None,
@@ -1938,6 +1943,58 @@ mod tests {
         let path = dir.join(tag);
         std::fs::write(&path, vec![0xAB; size]).expect("tmp file");
         path
+    }
+
+    /// Tier-B leg finding (2026-12-08): the root-less directory keys. A
+    /// directory upload MUST land under the caller's key prefix — the
+    /// engine used to drop it on the wire (children landed at the bucket
+    /// root while the batch NAME advertised the prefix). The join law is
+    /// the fan-out's: `{key_prefix}{rel}`, prefix carries its trailing
+    /// slash, "" = bucket root.
+    #[test]
+    fn upload_directory_children_carry_the_key_prefix() {
+        let engine = small_engine();
+        let conn = engine.attach_session(fake_session(100));
+        let dir = std::env::temp_dir().join(format!("t015-diru-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).expect("tree dir");
+        std::fs::write(dir.join("top.bin"), vec![0xAB; 10]).expect("root file");
+        std::fs::write(dir.join("sub/leaf.bin"), vec![0xCD; 12]).expect("nested file");
+
+        let batch = engine
+            .enqueue_upload_directory(conn, "4_zbucket".into(), &dir, "p/live/")
+            .expect("directory batch enqueued");
+        let names: Vec<String> = engine
+            .batch_child_snapshots(batch)
+            .expect("children")
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert!(
+            names.iter().any(|n| n == "p/live/top.bin"),
+            "root child carries the prefix: {names:?}"
+        );
+        assert!(
+            names.iter().any(|n| n == "p/live/sub/leaf.bin"),
+            "nested child prefixes then mirrors the rel path: {names:?}"
+        );
+        std::fs::remove_dir_all(&dir).ok();
+
+        // "" stays the bucket root (the copy/move fan-out's empty-prefix
+        // law) — a root-level dump is only ever EXPLICIT.
+        let dir2 = std::env::temp_dir().join(format!("t015-diru2-{}", std::process::id()));
+        std::fs::create_dir_all(&dir2).expect("tree dir 2");
+        std::fs::write(dir2.join("only.bin"), vec![0xEF; 8]).expect("file");
+        let batch2 = engine
+            .enqueue_upload_directory(conn, "4_zbucket".into(), &dir2, "")
+            .expect("rootless batch enqueued");
+        let names2: Vec<String> = engine
+            .batch_child_snapshots(batch2)
+            .expect("children 2")
+            .into_iter()
+            .map(|s| s.name)
+            .collect();
+        assert_eq!(names2, vec!["only.bin".to_owned()], "empty prefix = root");
+        std::fs::remove_dir_all(&dir2).ok();
     }
 
     #[test]
