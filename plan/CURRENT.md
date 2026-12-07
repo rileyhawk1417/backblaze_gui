@@ -5,15 +5,12 @@ Board swept `33474ee`. T015 e2e CLOSED 2026-12-08 with byte-exact proof: 411 fix
 
 **The tails (in close-off order):**
 1. ~~T015 e2e~~ — **CLOSED 2026-12-08, byte-exact** (see T015 task file for the full receipt).
-2. **T028 restore-trust legs (machine-owned):** copy-of-a-HIDDEN-version restore
-   capture + auto-hide-after-1-day/purge-lag confirmation on a scratch bucket
-   (lifecycle roundtrip leg already live-proven `29282fb`).
+2. **T028 restore-trust legs (machine-owned, ARMED):** the restore leg 403'd mid-copy on the exhausted daily download cap (T015's 5.5 GB verify ate it — cap-interaction contract line landed). Waiter loop probes the cap every 30 min (pid `536107`, `var/run/20261208/trash-legs/loop.log`): on first 200 → rerun leg (copy-of-HIDDEN-version proof) → sweep leftovers → arm the timing fixture. An 8 h read-only scheduled observer then captures auto-hide + purge-lag flips and lands close-out docs itself (self-cancels on capture or 96 h).
 3. **T013 keyring-unlocked live gate rerun (user owns the unlock).**
 4. **T007 user-owned decode suite · T012 Windows runtime smoke (user's VM)** —
    parked until the user drives them.
 
-**Running:** nothing (big-verify download leg completed `a9df38e7…` = byte-exact PASS;
-PID 510555 ended).
+**Running:** T028 leg machinery — cap-probe waiter pid `536107` (every 30 min; on cap reset: restore leg → sweep → timing arm; log `var/run/20261208/trash-legs/loop.log`) and the 8-h read-only scheduled observer `t028-timing-observer` (captures hide→purge stages, lands close-out docs, deletes itself on capture or 96 h).
 
 **Next (pending user calls):** push (origin `2fa8af8`, now ~54 ahead) · next task
 pick (T028 restore-trust legs are machine-driven; T018 search / T019 sharing /

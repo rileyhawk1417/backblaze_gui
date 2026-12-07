@@ -1,6 +1,6 @@
 # T028 — Recycle bin: trash mode, timed server-side purge, restore
 
-- **Status:** `in-progress — s1–s4 LANDED (2026-12-08)` — s1 typed lifecycle rules on update/get + **wire law LIVE** (`29282fb`: b2_get_bucket retired server-side — one-bucket read rides list_buckets+bucketId; lifecycle roundtrip proven live, contract doc updated), s2 trash walker + data layer + writeBuckets capability helper, s3 composite `JobSpec::TrashMove` engine job + delete/restore/empty verbs (engine `35abcb5`, bridge `48ec786`), s4 trash page + connection toggle + verb swap (`2de4185`, locks `d729ca2`). Remaining: restore-trust live legs — copy-of-a-HIDDEN-version restore capture + auto-hide-after-1-day/purge-lag confirmation (the lifecycle-roundtrip leg is done live)
+- **Status:** `in-progress — s1–s4 LANDED (2026-12-08)` — s1 typed lifecycle rules on update/get + **wire law LIVE** (`29282fb`: b2_get_bucket retired server-side — one-bucket read rides list_buckets+bucketId; lifecycle roundtrip proven live, contract doc updated), s2 trash walker + data layer + writeBuckets capability helper, s3 composite `JobSpec::TrashMove` engine job + delete/restore/empty verbs (engine `35abcb5`, bridge `48ec786`), s4 trash page + connection toggle + verb swap (`2de4185`, locks `d729ca2`). Remaining: restore-trust + timing live legs — both ARMED 2026-12-07 UTC: restore leg auto-reruns when the daily download cap resets (it 403'd mid-copy after the T015 verify drained the cap — cap-interaction contract line landed); the timing fixture arms right after it and an 8 h scheduled observer captures hide→purge flips (≈-timing law), landing close-out docs itself.
 - **Milestone:** M4 ([index.md](../index.md))
 - **Depends on:** [T014](T014-browse-ui-cache-rules.md) (walk/cache machinery), [T016](T016-copy-move-rename.md) (CopyMove = the delete AND restore verb), [T017](T017-version-history-restore.md) (capability gate law + versions-walk pattern), [T007](T007-client-auth-session-core-calls.md). Settings surface rides app-level config now; [T025](T025-editions-capabilities-config.md) (editions) may later own the default per edition — cross-link, not a blocker.
 
@@ -33,9 +33,9 @@ Delete = `b2_hide_file`; restore = delete the marker (instant, free, zero extra 
 
 ## Live-verification debt (BEFORE restore is trusted)
 
-- [ ] `b2_copy_file` of a HIDDEN version (the auto-hidden trash copy) — must restore late windows; pin a capture in the contract doc.
+- [ ] `b2_copy_file` of a HIDDEN version (the auto-hidden trash copy) — must restore late windows; pin a capture in the contract doc. **Leg written (`examples/trash_restore_live.rs`) and ARMED 2026-12-07 UTC: first run hit `403 download_cap_exceeded` mid-copy (the 5.5 GB T015 byte-verify exhausted the account's daily download cap — a REAL cap-interaction finding, contract line landed); the waiter loop (`crates/harness/trash_leg_loop.sh`, pid in `var/run/20261208/trash-legs/loop.pid`) probes the cap every 30 min and reruns the leg on the first 200.**
 - [ ] Lifecycle rule roundtrip: set `lifecycleRules` on a scratch bucket via `b2_update_bucket`, read back via `b2_get_bucket`, clear it — capture-once fixtures.
-- [ ] Confirm the auto-hide-after-1-day behavior on the trash prefix and the actual purge lag, and that restore-before-purge needs no un-hide.
+- [ ] Confirm the auto-hide-after-1-day behavior on the trash prefix and the actual purge lag, and that restore-before-purge needs no un-hide. **Timing fixture armed once the cap resets (`examples/trash_timing_live.rs arm` — tries hide@0 FIRST so B2's minimum verdict is captured; then a 256 B probe under `t028-timing/`); the read-only `check` reports fresh `[upload]` / hidden `[hide,upload]` / purged `[]` with UTC ages. A scheduled observer wakes every 8 h, logs stages to `var/run/20261208/trash-legs/timing-observations.log`, and lands the close-out docs + deletes itself when PURGED is captured (self-cancels after 96 h either way).**
 
 ## Done-conditions
 
