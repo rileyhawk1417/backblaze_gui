@@ -243,13 +243,16 @@ fn engine(recover: bool) -> Arc<TransferEngine> {
 
 fn wait_settled(engine: &TransferEngine, job_id: u64) -> app_core::engine::JobSnapshot {
     let start = std::time::Instant::now();
+    // 6h: at the wire-throttle rate (~min per 100 MB slice), finishing the
+    // tail of the 56-slice big copy legitimately outlives the old 2h assert,
+    // which killed the engine mid-upload and orphaned the leg.
     loop {
         let snap = engine.snapshot(job_id).expect("child visible");
         if matches!(snap.state, JobState::Done | JobState::Failed) {
             return snap;
         }
         assert!(
-            start.elapsed() < Duration::from_secs(7200),
+            start.elapsed() < Duration::from_secs(6 * 3600),
             "child {job_id} never settled: {:?}",
             snap.state
         );
