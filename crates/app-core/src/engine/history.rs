@@ -64,6 +64,13 @@ impl TransferHistory for NoopHistory {
 /// History sink over the shared app database ([`crate::db::shared_db`]) —
 /// the singleton engine's sink. Best-effort by law: a failed write logs to
 /// stderr and is dropped, it never re-litigates a settled transfer.
+///
+/// T030 (usage ledger) rides THIS sink on purpose: `record` reaches every
+/// settled job with the db in hand, so the daily-usage upsert happens
+/// inside the settle transaction (gated on `outcome == "completed"`, lane
+/// mapped from `kind`) — no engine change, no new sink trait, no extra
+/// call site to forget. The engine stays usage-blind; the db layer owns
+/// the day math.
 pub struct DbHistory;
 
 impl TransferHistory for DbHistory {

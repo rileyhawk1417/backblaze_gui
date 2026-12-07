@@ -81,6 +81,14 @@ class AppState extends ChangeNotifier {
   final List<transfer.TransferHistoryRowDto> historyRows = [];
   bool historyLoaded = false;
 
+  /// T030 s1 — app-counted wire usage ([UsageDayDto], newest day first) for
+  /// the Connection page card. Durable db rows; an empty list means no wire
+  /// traffic has landed yet (the card's honest zero state, never a fake
+  /// zero-filled week).
+  List<UsageDayDto> usageLedger = [];
+  bool usageLoaded = false;
+  bool usageLoading = false;
+
   /// T028 s4 — the observed recycle truth rides [BucketDto.recycleDays];
   /// a toggle flip errors here, loud, never silently. [recycleBusy] keeps
   /// the toggle inert while a rule update round-trips.
@@ -581,6 +589,11 @@ class AppState extends ChangeNotifier {
           transfer.JobOutcomeDto_Failed() => transfer.JobStateDto.failed,
         };
         _patchJob(jobId, state: state, outcome: outcome);
+        // T030 s1 — a completed settle just moved wire bytes; the usage
+        // card's ledger should say so. Cancelled/failed lands nothing.
+        if (outcome is transfer.JobOutcomeDto_Completed) {
+          unawaited(refreshUsage());
+        }
       case transfer.TransferEventDto_Failed(:final jobId, :final error):
         _patchJob(
           jobId,
@@ -685,7 +698,7 @@ class AppState extends ChangeNotifier {
   /// child (the enqueue-time gate); a decision key the walk no longer sees
   /// fails loud rust-side and the dialog must be reopened.
   Future<transfer.EnqueuedDirectoryDownloadDto?>
-      enqueueDownloadDirectoryPlanned({
+  enqueueDownloadDirectoryPlanned({
     required String bucketId,
     required String keyPrefix,
     required String destinationDir,
@@ -1203,9 +1216,7 @@ class AppState extends ChangeNotifier {
   /// by the download confirm before its dialog shows.
   Future<void> loadDownloadDir() async {
     try {
-      downloadDir = await config.getConfig(
-        key: 'download.last_destination',
-      );
+      downloadDir = await config.getConfig(key: 'download.last_destination');
       configError = null;
     } catch (e) {
       configError = 'could not read the settings database: $e';
@@ -1367,6 +1378,23 @@ class AppState extends ChangeNotifier {
       historyLoaded = true;
     } finally {
       historyLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// T030 s1 — usage ledger read for the Connection page card. Unlike the
+  /// history one-shot this re-reads on demand (completed transfers must
+  /// add up); concurrent calls collapse on the same guard pattern.
+  Future<void> refreshUsage() async {
+    if (usageLoading) return;
+    usageLoading = true;
+    notifyListeners();
+    try {
+      final rows = await usageDays(days: 7);
+      usageLedger = rows;
+      usageLoaded = true;
+    } finally {
+      usageLoading = false;
       notifyListeners();
     }
   }

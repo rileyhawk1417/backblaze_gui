@@ -216,6 +216,20 @@ pub struct HistoryRecord {
     pub error: Option<String>,
 }
 
+/// One UTC day of the app-counted wire-usage ledger (T030 s1). B2 exposes
+/// no usage/caps API for normal accounts — this is what THAT app sent,
+/// additive per completed settle. Day keys are SQLite `date('now')` UTC
+/// strings (`YYYY-MM-DD`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsageDayRecord {
+    pub day: String,
+    pub upload_bytes: u64,
+    pub download_bytes: u64,
+    pub copy_bytes: u64,
+    pub deleted_objects: u64,
+    pub updated_at_utc: String,
+}
+
 /// One persisted batch grouping (T015) with each child's originating spec.
 /// `children` pairs the child job id with the engine spec serialized as
 /// `PersistedSpec` JSON — written by the facade at register time and read
@@ -580,7 +594,69 @@ impl Database {
             "DELETE FROM transfer_checkpoints WHERE job_id = ?1",
             params![row.job_id],
         )?;
+        // T030 s1 — usage ledger rides the same settle transaction. Only a
+        // COMPLETED settle counts: failed/cancelled rows carry partial or
+        // no bytes, and a retry later counts ONCE by its completing pass.
+        // Lane map: upload/upload-large → upload_bytes; download →
+        // download_bytes; copy_move/copy_large/trash_delete → copy_bytes
+        // (server-side); perm_delete → +1 deleted object (one emptied
+        // key). Day key = SQLite's UTC `date('now')`.
+        if row.outcome == "completed" {
+            let (up, down, copy, del) = match row.kind.as_str() {
+                "upload" => (row.total_bytes, 0, 0, 0),
+                "download" => (0, row.total_bytes, 0, 0),
+                "copy_move" | "copy_large" | "trash_delete" => (0, 0, row.total_bytes, 0),
+                "perm_delete" => (0, 0, 0, 1),
+                // Unknown kinds count nothing (honest absence beats a guess).
+                _ => (0, 0, 0, 0),
+            };
+            // Zero-delta settles (unknown kind, zero-byte bookkeeping rows)
+            // never create a day row — absent day = no wire traffic (card law).
+            if up != 0 || down != 0 || copy != 0 || del != 0 {
+                tx.execute(
+                    "INSERT INTO daily_usage
+                    (day, upload_bytes, download_bytes, copy_bytes, deleted_objects,
+                     updated_at_utc)
+                 VALUES (date('now'), ?1, ?2, ?3, ?4,
+                         strftime('%Y-%m-%dT%H:%M:%SZ', 'now'))
+                 ON CONFLICT(day) DO UPDATE SET
+                    upload_bytes    = upload_bytes    + excluded.upload_bytes,
+                    download_bytes  = download_bytes  + excluded.download_bytes,
+                    copy_bytes      = copy_bytes      + excluded.copy_bytes,
+                    deleted_objects = deleted_objects + excluded.deleted_objects,
+                    updated_at_utc  = excluded.updated_at_utc",
+                    params![up, down, copy, del],
+                )?;
+            }
+        }
         tx.commit()
+    }
+
+    /// Usage-ladder read: the most recent `days` LEDGER days, newest first
+    /// (T030 s1). Days with zero recorded usage are absent (the card's
+    /// "no wire traffic" state), never zero-filled.
+    pub fn usage_days(&self, days: u32) -> rusqlite::Result<Vec<UsageDayRecord>> {
+        let conn = self.conn_ref();
+        let mut stmt = conn.prepare(
+            "SELECT day, upload_bytes, download_bytes, copy_bytes,
+                    deleted_objects, updated_at_utc
+             FROM daily_usage
+             ORDER BY day DESC
+             LIMIT ?1",
+        )?;
+        let rows = stmt
+            .query_map([days], |r| {
+                Ok(UsageDayRecord {
+                    day: r.get(0)?,
+                    upload_bytes: r.get(1)?,
+                    download_bytes: r.get(2)?,
+                    copy_bytes: r.get(3)?,
+                    deleted_objects: r.get(4)?,
+                    updated_at_utc: r.get(5)?,
+                })
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
     }
 
     /// Settled rows, newest first, capped by `limit` (T015 completion: the

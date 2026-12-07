@@ -116,7 +116,7 @@ fn no_connection_row_persists_a_maybe_secret() {
 }
 
 /// Up-migrations: a fresh database walks to [`MIGRATION_VERSION`] and exposes
-/// exactly the minimal schema — the eight tables, no more, no less.
+/// exactly the minimal schema — the nine tables, no more, no less.
 #[test]
 fn up_migration_builds_the_minimal_schema() {
     let conn = Connection::open_in_memory().unwrap();
@@ -130,6 +130,7 @@ fn up_migration_builds_the_minimal_schema() {
         vec![
             "bucket_cache".to_owned(),
             "connections".to_owned(),
+            "daily_usage".to_owned(),
             "object_cache".to_owned(),
             "preferences".to_owned(),
             "transfer_batches".to_owned(),
@@ -137,7 +138,7 @@ fn up_migration_builds_the_minimal_schema() {
             "transfer_history".to_owned(),
             "transfer_jobs".to_owned(),
         ],
-        "minimal schema = exactly these 8 tables",
+        "minimal schema = exactly these 9 tables",
     );
 }
 
@@ -169,7 +170,7 @@ fn down_migration_to_zero_leaves_no_application_tables() {
              VALUES ('c', 'd', 'k', 'a', 'd', 'b', 'n');",
     )
     .unwrap();
-    assert_eq!(app_table_names(&conn).len(), 8);
+    assert_eq!(app_table_names(&conn).len(), 9);
 
     schema::migrate(&conn, MIGRATIONS, DOWN_MIGRATIONS, 0).unwrap();
     assert_eq!(user_version_of(&conn).unwrap(), 0);
@@ -323,6 +324,96 @@ fn history_error_column_round_trips_only_for_failed_rows() {
         .unwrap()
     };
     assert_eq!(failed_err.as_deref(), Some("sha1 drift"));
+}
+
+// ---------------------------------------------------- T030 usage ledger
+
+fn usage_row(
+    mut row: crate::db::HistoryRecord,
+    kind: &str,
+    bytes: u64,
+) -> crate::db::HistoryRecord {
+    row.kind = kind.to_string();
+    row.total_bytes = bytes;
+    row
+}
+
+#[test]
+fn usage_ledger_counts_completed_settles_by_lane() {
+    let db = Database::open_in_memory().unwrap();
+    db.record_history(&usage_row(history_row(1, "completed", None), "upload", 10))
+        .unwrap();
+    db.record_history(&usage_row(history_row(2, "completed", None), "upload", 400))
+        .unwrap();
+    db.record_history(&usage_row(
+        history_row(3, "completed", None),
+        "download",
+        700,
+    ))
+    .unwrap();
+    db.record_history(&usage_row(
+        history_row(4, "completed", None),
+        "copy_large",
+        50,
+    ))
+    .unwrap();
+    db.record_history(&usage_row(
+        history_row(5, "completed", None),
+        "trash_delete",
+        5,
+    ))
+    .unwrap();
+    db.record_history(&usage_row(
+        history_row(6, "completed", None),
+        "perm_delete",
+        999,
+    ))
+    .unwrap();
+    // Failed/cancelled settles carry partial bytes — they never count.
+    db.record_history(&usage_row(
+        history_row(7, "failed", Some("x")),
+        "download",
+        600,
+    ))
+    .unwrap();
+    db.record_history(&usage_row(history_row(8, "cancelled", None), "upload", 3))
+        .unwrap();
+    // Unknown completed kinds count nothing — and never mint a zero row.
+    db.record_history(&usage_row(history_row(9, "completed", None), "mystery", 42))
+        .unwrap();
+
+    let days = db.usage_days(7).unwrap();
+    assert_eq!(days.len(), 1, "all settles land on one UTC day");
+    let d = &days[0];
+    assert_eq!(d.upload_bytes, 410, "upload lanes add additively");
+    assert_eq!(d.download_bytes, 700, "only completed downloads count");
+    assert_eq!(d.copy_bytes, 55, "server-side copy lanes fold together");
+    assert_eq!(d.deleted_objects, 1, "one emptied key = one deleted object");
+    assert!(d.updated_at_utc.ends_with('Z'));
+    assert_eq!(d.day.len(), 10, "day key is a YYYY-MM-DD UTC string");
+}
+
+#[test]
+fn usage_days_orders_newest_first_and_honors_limit() {
+    let db = Database::open_in_memory().unwrap();
+    {
+        let conn = db.conn().expect("unpoisoned in tests");
+        conn.execute(
+            "INSERT INTO daily_usage (day, upload_bytes, download_bytes, copy_bytes,
+                                      deleted_objects, updated_at_utc)
+             VALUES ('2026-12-05', 5, 0, 0, 0, 'z'), ('2026-12-06', 7, 8, 9, 1, 'z'),
+                    ('2026-12-07', 1, 1, 1, 0, 'z')",
+            [],
+        )
+        .unwrap();
+    }
+    let days = db.usage_days(2).unwrap();
+    assert_eq!(
+        days.iter().map(|d| d.day.as_str()).collect::<Vec<_>>(),
+        vec!["2026-12-07", "2026-12-06"],
+        "newest day first, limit honored"
+    );
+    assert_eq!(days[1].download_bytes, 8, "backdated rows read back intact");
 }
 
 #[test]

@@ -21,6 +21,27 @@ vault.SavedConnectionDto _saved(String id, {String bucket = '', String? name}) {
   );
 }
 
+/// T030 s1 — a ledger row the usage card "reads" offline.
+UsageDayDto _usageDay(String day, int up, int down) => UsageDayDto(
+  day: day,
+  uploadBytes: BigInt.from(up),
+  downloadBytes: BigInt.from(down),
+  copyBytes: BigInt.zero,
+  deletedObjects: BigInt.zero,
+  updatedAtUtc: '2026-12-08T00:00:00Z',
+);
+
+/// The usage card lives in the connected block — these tests need a live
+/// profile without touching vault/auth state.
+ConnectionProfileDto _profile() => ConnectionProfileDto(
+  accountId: 'acc-1',
+  apiUrl: 'https://api.example.test',
+  s3ApiUrl: 'https://s3.example.test',
+  downloadUrl: 'https://dl.example.test',
+  allowedCapabilities: const ['listBuckets', 'listFiles'],
+  allowedBucketIds: const [],
+);
+
 /// Fakes for the surface state: no rust call survives, but every row verb
 /// routes through AppState so the real flow is the thing under test.
 class FakeAppState extends AppState {
@@ -30,6 +51,7 @@ class FakeAppState extends AppState {
     this.authErrorMessage,
     this.testProfile,
     this.testBuckets = const [],
+    this.testUsage = const [],
   }) {
     savedConnections = rows;
     vaultStatus = vault.VaultStatusDto(
@@ -58,6 +80,19 @@ class FakeAppState extends AppState {
 
   /// Seed for the bucket list the result card resolves names against.
   final List<BucketDto> testBuckets;
+
+  /// Seed for the T030 usage card — the ledger rows the fake "reads".
+  final List<UsageDayDto> testUsage;
+
+  @override
+  Future<void> refreshUsage() async {
+    // The test's ledger is fixed at construction; postFrame refreshes
+    // "land" without an FFI round-trip.
+    usageLedger
+      ..clear()
+      ..addAll(testUsage);
+    usageLoaded = true;
+  }
 
   @override
   Future<bool> restoreSaved(String connectionId, {String? notice}) async {
@@ -334,6 +369,10 @@ void main() {
         ),
       ),
     );
+    // The usage card sits between Downloads and this card — scroll like a
+    // real user instead of growing the viewport forever.
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+    await tester.pump();
     expect(
       find.text('This key works with: dev-bucket'),
       findsOneWidget,
@@ -365,6 +404,10 @@ void main() {
         ),
       ),
     );
+    // The usage card sits between Downloads and this card — scroll like a
+    // real user instead of growing the viewport forever.
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+    await tester.pump();
     expect(
       find.text('This key works with: every bucket on this Backblaze account'),
       findsOneWidget,
@@ -439,5 +482,34 @@ void main() {
     await tester.tap(find.text('Connect'));
     await tester.pumpAndSettle();
     expect(state.connects.single, ('net-key', 'net-secret', false));
+  });
+
+  // ---- T030 s1 — the wire-usage card
+
+  testWidgets('usage card speaks the ledger and its honest explainer', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      FakeAppState(
+        [_saved('a')],
+        testProfile: _profile(),
+        testUsage: [_usageDay('2026-12-08', 10, 2560)],
+      ),
+    );
+    expect(find.text('Wire usage (this app)'), findsOneWidget);
+    expect(find.textContaining('2026-12-08'), findsOneWidget);
+    expect(find.textContaining('↑ 10 B'), findsOneWidget);
+    expect(find.textContaining('↓ 2.5 KiB'), findsOneWidget);
+    expect(
+      find.textContaining("apps can't read that"),
+      findsOneWidget,
+      reason: 'the card says plainly that the console owns the true totals',
+    );
+  });
+
+  testWidgets('usage card is honest when the ledger is empty', (tester) async {
+    await _pump(tester, FakeAppState([_saved('a')], testProfile: _profile()));
+    expect(find.text('No wire traffic recorded yet.'), findsOneWidget);
   });
 }

@@ -303,6 +303,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<TrashItemDto> dco_decode_list_trash_item_dto(dynamic raw);
 
   @protected
+  List<UsageDayDto> dco_decode_list_usage_day_dto(dynamic raw);
+
+  @protected
   List<VersionRowDto> dco_decode_list_version_row_dto(dynamic raw);
 
   @protected
@@ -367,6 +370,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UploadReceiptDto dco_decode_upload_receipt_dto(dynamic raw);
+
+  @protected
+  UsageDayDto dco_decode_usage_day_dto(dynamic raw);
 
   @protected
   BigInt dco_decode_usize(dynamic raw);
@@ -671,6 +677,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<UsageDayDto> sse_decode_list_usage_day_dto(SseDeserializer deserializer);
+
+  @protected
   List<VersionRowDto> sse_decode_list_version_row_dto(
     SseDeserializer deserializer,
   );
@@ -747,6 +756,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   UploadReceiptDto sse_decode_upload_receipt_dto(SseDeserializer deserializer);
+
+  @protected
+  UsageDayDto sse_decode_usage_day_dto(SseDeserializer deserializer);
 
   @protected
   BigInt sse_decode_usize(SseDeserializer deserializer);
@@ -1122,6 +1134,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_usage_day_dto(
+    List<UsageDayDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_version_row_dto(
     List<VersionRowDto> self,
     SseSerializer serializer,
@@ -1222,6 +1240,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     UploadReceiptDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_usage_day_dto(UsageDayDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_usize(BigInt self, SseSerializer serializer);

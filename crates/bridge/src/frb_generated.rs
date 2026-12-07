@@ -43,7 +43,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1225416567;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 728220416;
 
 // Section: executor
 
@@ -3125,6 +3125,39 @@ fn wire__crate__api__config_surface__set_download_collision_impl(
         },
     )
 }
+fn wire__crate__api__app_surface__usage_days_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "usage_days",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_days = <u32>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(crate::api::app_surface::usage_days(api_days))?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__vault_surface__vault_status_impl(
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
     rust_vec_len_: i32,
@@ -4055,6 +4088,20 @@ impl SseDecode for Vec<crate::api::trash_surface::TrashItemDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::app_surface::UsageDayDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::app_surface::UsageDayDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::versions_surface::VersionRowDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4392,6 +4439,26 @@ impl SseDecode for crate::api::app_surface::UploadReceiptDto {
     }
 }
 
+impl SseDecode for crate::api::app_surface::UsageDayDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_day = <String>::sse_decode(deserializer);
+        let mut var_uploadBytes = <u64>::sse_decode(deserializer);
+        let mut var_downloadBytes = <u64>::sse_decode(deserializer);
+        let mut var_copyBytes = <u64>::sse_decode(deserializer);
+        let mut var_deletedObjects = <u64>::sse_decode(deserializer);
+        let mut var_updatedAtUtc = <String>::sse_decode(deserializer);
+        return crate::api::app_surface::UsageDayDto {
+            day: var_day,
+            upload_bytes: var_uploadBytes,
+            download_bytes: var_downloadBytes,
+            copy_bytes: var_copyBytes,
+            deleted_objects: var_deletedObjects,
+            updated_at_utc: var_updatedAtUtc,
+        };
+    }
+}
+
 impl SseDecode for usize {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4527,6 +4594,7 @@ fn pde_ffi_dispatcher_primary_impl(
 64 => wire__crate__api__boundary_lab__progress_stream_impl(port, ptr, rust_vec_len, data_len),
 65 => wire__crate__api__config_surface__set_config_impl(port, ptr, rust_vec_len, data_len),
 66 => wire__crate__api__config_surface__set_download_collision_impl(port, ptr, rust_vec_len, data_len),
+67 => wire__crate__api__app_surface__usage_days_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -4543,7 +4611,7 @@ fn pde_ffi_dispatcher_sync_impl(
         53 => wire__crate__api__app_surface__get_app_capabilities_impl(ptr, rust_vec_len, data_len),
         58 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
         62 => wire__crate__api__boundary_lab__next_page_after_impl(ptr, rust_vec_len, data_len),
-        67 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
+        68 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5566,6 +5634,31 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::app_surface::UploadReceiptDto
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::app_surface::UsageDayDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.day.into_into_dart().into_dart(),
+            self.upload_bytes.into_into_dart().into_dart(),
+            self.download_bytes.into_into_dart().into_dart(),
+            self.copy_bytes.into_into_dart().into_dart(),
+            self.deleted_objects.into_into_dart().into_dart(),
+            self.updated_at_utc.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::app_surface::UsageDayDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::app_surface::UsageDayDto>
+    for crate::api::app_surface::UsageDayDto
+{
+    fn into_into_dart(self) -> crate::api::app_surface::UsageDayDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::vault_surface::VaultStatusDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -6347,6 +6440,16 @@ impl SseEncode for Vec<crate::api::trash_surface::TrashItemDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::app_surface::UsageDayDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::app_surface::UsageDayDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::versions_surface::VersionRowDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6599,6 +6702,18 @@ impl SseEncode for crate::api::app_surface::UploadReceiptDto {
         <String>::sse_encode(self.file_name, serializer);
         <u64>::sse_encode(self.content_length, serializer);
         <String>::sse_encode(self.content_sha1, serializer);
+    }
+}
+
+impl SseEncode for crate::api::app_surface::UsageDayDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.day, serializer);
+        <u64>::sse_encode(self.upload_bytes, serializer);
+        <u64>::sse_encode(self.download_bytes, serializer);
+        <u64>::sse_encode(self.copy_bytes, serializer);
+        <u64>::sse_encode(self.deleted_objects, serializer);
+        <String>::sse_encode(self.updated_at_utc, serializer);
     }
 }
 

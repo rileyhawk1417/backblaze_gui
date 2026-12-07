@@ -21,6 +21,47 @@ pub fn get_app_capabilities() -> AppCapabilitiesDto {
     AppCapabilitiesDto::from(AppCapabilities::default())
 }
 
+/// One UTC day of app-counted wire usage (T030 s1). B2 exposes no usage or
+/// caps API for normal accounts — this is what THE APP sent, additive per
+/// completed settle (the db layer's ledger law; absent day = no traffic).
+/// Bytes ride `u64` → Dart `BigInt` (law 2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageDayDto {
+    /// `YYYY-MM-DD` (UTC). The card renders it verbatim when needed.
+    pub day: String,
+    pub upload_bytes: u64,
+    pub download_bytes: u64,
+    /// Server-side copies (copy/move + trash parking) — no download
+    /// bandwidth, still wire traffic worth showing.
+    pub copy_bytes: u64,
+    /// Keys permanently deleted that day (one emptied key = one object).
+    pub deleted_objects: u64,
+    pub updated_at_utc: String,
+}
+
+/// Recent usage days, newest first. Reads the app database directly —
+/// durable like history; never needs a live connection.
+pub fn usage_days(days: u32) -> Vec<UsageDayDto> {
+    let rows = app_core::db::shared_db()
+        .with_sql(|db| db.usage_days(days))
+        .unwrap_or_else(|e| {
+            // Best-effort by law (mirrors list_transfer_history): a broken
+            // db yields an empty card, never a wedged UI.
+            eprintln!("usage_days read failed: {e}");
+            Vec::new()
+        });
+    rows.into_iter()
+        .map(|r| UsageDayDto {
+            day: r.day,
+            upload_bytes: r.upload_bytes,
+            download_bytes: r.download_bytes,
+            copy_bytes: r.copy_bytes,
+            deleted_objects: r.deleted_objects,
+            updated_at_utc: r.updated_at_utc,
+        })
+        .collect()
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppCapabilitiesDto {
     pub multi_connection: bool,

@@ -7,6 +7,7 @@ import '../src/rust/api/app_surface.dart';
 import '../src/rust/api/config_surface.dart' as config;
 import '../src/rust/api/vault_surface.dart' as vault;
 import '../state/app_state.dart';
+import '../util/format.dart';
 
 /// Dev-credential prefill (`--dart-define=B2_KEY_ID=... B2_APP_KEY=...`).
 /// The user opts into persistence via the "save for next launch" switch;
@@ -399,22 +400,23 @@ class _ConnectionPageState extends State<ConnectionPage> {
                               ),
                         ),
                       for (final bucket in state.buckets)
-                      // ignore: avoid_redundant_argument_values
-                      SwitchListTile(
-                        contentPadding: EdgeInsets.zero,
-                        value: bucket.recycleDays != null,
-                        onChanged: state.recycleBusy || !bucket.canWriteBuckets
-                            ? null
-                            : (on) => state.setRecycle(
-                                bucketId: bucket.bucketId,
-                                enabled: on,
-                              ),
-                        title: Text(bucket.bucketName),
-                        subtitle: Text(
-                          _recycleRowSubtitle(state, bucket),
-                          style: Theme.of(context).textTheme.bodySmall,
+                        // ignore: avoid_redundant_argument_values
+                        SwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: bucket.recycleDays != null,
+                          onChanged:
+                              state.recycleBusy || !bucket.canWriteBuckets
+                              ? null
+                              : (on) => state.setRecycle(
+                                  bucketId: bucket.bucketId,
+                                  enabled: on,
+                                ),
+                          title: Text(bucket.bucketName),
+                          subtitle: Text(
+                            _recycleRowSubtitle(state, bucket),
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
@@ -422,12 +424,10 @@ class _ConnectionPageState extends State<ConnectionPage> {
               const SizedBox(height: 24),
               // T029 slice 1 — the gate setting (global, per user law: bucket
               // settings bind per-connection; app settings live here too).
-              Text(
-                'Downloads',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
+              Text('Downloads', style: Theme.of(context).textTheme.titleMedium),
               const SizedBox(height: 8),
               _DownloadGateCard(state: state),
+              _UsageSection(state: state),
               const SizedBox(height: 24),
               Text(
                 'Connected account',
@@ -539,7 +539,7 @@ class _ConnectionPageState extends State<ConnectionPage> {
     }
     return bucket.recycleDays != null
         ? 'ON — trash copies park, then purge ≈ ${bucket.recycleDays} '
-            'days after hiding (server-side)'
+              'days after hiding (server-side)'
         : 'OFF — deletes remove permanently, no trash copy';
   }
 
@@ -637,6 +637,86 @@ class _ConnectionPageState extends State<ConnectionPage> {
   }
 }
 
+/// T030 s1 — app-counted wire usage. The ledger only knows what THIS app
+/// sent (Backblaze offers apps no usage/caps API — that sentence lives right
+/// in the card); the newest day leads the list, absent days stay absent.
+/// Loads like the gate card: first build, once (completed transfers refresh
+/// it from the event hook in AppState). Only exists inside the connected
+/// block, so an offline shell never touches the db bridge.
+class _UsageSection extends StatefulWidget {
+  const _UsageSection({required this.state});
+  final AppState state;
+
+  @override
+  State<_UsageSection> createState() => _UsageSectionState();
+}
+
+class _UsageSectionState extends State<_UsageSection> {
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.state.usageLoaded && !widget.state.usageLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) widget.state.refreshUsage();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final days = widget.state.usageLedger;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const SizedBox(height: 24),
+        Text(
+          'Wire usage (this app)',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (days.isEmpty) const Text('No wire traffic recorded yet.'),
+                for (final d in days)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Text(
+                      '${_dayLabel(d)}: ↑ ${d.uploadBytes.prettyBytes()}'
+                      '  ↓ ${d.downloadBytes.prettyBytes()}'
+                      '${d.copyBytes > BigInt.zero ? '  (+${d.copyBytes.prettyBytes()} server-side)' : ''}'
+                      '${d.deletedObjects > BigInt.zero ? ', ${d.deletedObjects} deleted for good' : ''}',
+                    ),
+                  ),
+                const SizedBox(height: 6),
+                Text(
+                  "Counts what this app sends per day. Backblaze shows the account's "
+                  "true usage in your web console — apps can't read that.",
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  /// The ledger's newest day gets "Today" when it is today (UTC, matching
+  /// the db's day keys); older days render as their YYYY-MM-DD string.
+  String _dayLabel(UsageDayDto d) {
+    final now = DateTime.now().toUtc();
+    final today =
+        '${now.year.toString().padLeft(4, '0')}-'
+        '${now.month.toString().padLeft(2, '0')}-'
+        '${now.day.toString().padLeft(2, '0')}';
+    return d.day == today ? 'Today' : d.day;
+  }
+}
+
 /// T029 slice 1 — the download collision gate (Ask / Skip-identical /
 /// Save-as-new), global default with an honest sentence per mode. The
 /// per-download override (slice 2) defaults to this; the dialog work is
@@ -711,26 +791,24 @@ class _DownloadGateCardState extends State<_DownloadGateCard> {
                       state.setDownloadCollision(selection.first);
                     },
             ),
-            Text(
-              switch (mode) {
-                config.DownloadCollisionDto.ask =>
-                  'Every collision opens a decision dialog when you '
-                  'enqueue — nothing writes before you answer.',
-                config.DownloadCollisionDto.skipIdentical =>
-                  'A file you already have (same size AND content hash) is '
-                  'left alone; a same-name different file still asks.',
-                config.DownloadCollisionDto.saveAsNew =>
-                  'Colliding names get the next free "name (N).ext" — never '
-                  'overwrites anything.',
-                null => 'Reading the saved setting…',
-              },
-              style: theme.textTheme.bodySmall,
-            ),
+            Text(switch (mode) {
+              config.DownloadCollisionDto.ask =>
+                'Every collision opens a decision dialog when you '
+                    'enqueue — nothing writes before you answer.',
+              config.DownloadCollisionDto.skipIdentical =>
+                'A file you already have (same size AND content hash) is '
+                    'left alone; a same-name different file still asks.',
+              config.DownloadCollisionDto.saveAsNew =>
+                'Colliding names get the next free "name (N).ext" — never '
+                    'overwrites anything.',
+              null => 'Reading the saved setting…',
+            }, style: theme.textTheme.bodySmall),
             if (state.configError != null)
               Text(
                 state.configError!,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.error),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
               ),
             // Nothing read back = the retry control, whether the failure
             // carried an error or came up empty.

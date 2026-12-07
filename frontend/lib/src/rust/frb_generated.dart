@@ -74,7 +74,7 @@ class RustLib extends BaseEntrypoint<RustLibApi, RustLibApiImpl, RustLibWire> {
   String get codegenVersion => '2.13.0';
 
   @override
-  int get rustContentHash => 1225416567;
+  int get rustContentHash => 728220416;
 
   static const kDefaultExternalLibraryLoaderConfig =
       ExternalLibraryLoaderConfig(
@@ -449,6 +449,8 @@ abstract class RustLibApi extends BaseApi {
   Future<void> crateApiConfigSurfaceSetDownloadCollision({
     required DownloadCollisionDto mode,
   });
+
+  Future<List<UsageDayDto>> crateApiAppSurfaceUsageDays({required int days});
 
   VaultStatusDto crateApiVaultSurfaceVaultStatus();
 
@@ -3209,12 +3211,40 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       );
 
   @override
+  Future<List<UsageDayDto>> crateApiAppSurfaceUsageDays({required int days}) {
+    return handler.executeNormal(
+      NormalTask(
+        callFfi: (port_) {
+          final serializer = SseSerializer(generalizedFrbRustBinding);
+          sse_encode_u_32(days, serializer);
+          pdeCallFfi(
+            generalizedFrbRustBinding,
+            serializer,
+            funcId: 67,
+            port: port_,
+          );
+        },
+        codec: SseCodec(
+          decodeSuccessData: sse_decode_list_usage_day_dto,
+          decodeErrorData: null,
+        ),
+        constMeta: kCrateApiAppSurfaceUsageDaysConstMeta,
+        argValues: [days],
+        apiImpl: this,
+      ),
+    );
+  }
+
+  TaskConstMeta get kCrateApiAppSurfaceUsageDaysConstMeta =>
+      const TaskConstMeta(debugName: "usage_days", argNames: ["days"]);
+
+  @override
   VaultStatusDto crateApiVaultSurfaceVaultStatus() {
     return handler.executeSync(
       SyncTask(
         callFfi: () {
           final serializer = SseSerializer(generalizedFrbRustBinding);
-          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 67)!;
+          return pdeCallFfi(generalizedFrbRustBinding, serializer, funcId: 68)!;
         },
         codec: SseCodec(
           decodeSuccessData: sse_decode_vault_status_dto,
@@ -3939,6 +3969,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<UsageDayDto> dco_decode_list_usage_day_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>).map(dco_decode_usage_day_dto).toList();
+  }
+
+  @protected
   List<VersionRowDto> dco_decode_list_version_row_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_version_row_dto).toList();
@@ -4175,6 +4211,22 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fileName: dco_decode_String(arr[1]),
       contentLength: dco_decode_u_64(arr[2]),
       contentSha1: dco_decode_String(arr[3]),
+    );
+  }
+
+  @protected
+  UsageDayDto dco_decode_usage_day_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 6)
+      throw Exception('unexpected arr length: expect 6 but see ${arr.length}');
+    return UsageDayDto(
+      day: dco_decode_String(arr[0]),
+      uploadBytes: dco_decode_u_64(arr[1]),
+      downloadBytes: dco_decode_u_64(arr[2]),
+      copyBytes: dco_decode_u_64(arr[3]),
+      deletedObjects: dco_decode_u_64(arr[4]),
+      updatedAtUtc: dco_decode_String(arr[5]),
     );
   }
 
@@ -5096,6 +5148,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  List<UsageDayDto> sse_decode_list_usage_day_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <UsageDayDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_usage_day_dto(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
   List<VersionRowDto> sse_decode_list_version_row_dto(
     SseDeserializer deserializer,
   ) {
@@ -5402,6 +5468,25 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       fileName: var_fileName,
       contentLength: var_contentLength,
       contentSha1: var_contentSha1,
+    );
+  }
+
+  @protected
+  UsageDayDto sse_decode_usage_day_dto(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_day = sse_decode_String(deserializer);
+    var var_uploadBytes = sse_decode_u_64(deserializer);
+    var var_downloadBytes = sse_decode_u_64(deserializer);
+    var var_copyBytes = sse_decode_u_64(deserializer);
+    var var_deletedObjects = sse_decode_u_64(deserializer);
+    var var_updatedAtUtc = sse_decode_String(deserializer);
+    return UsageDayDto(
+      day: var_day,
+      uploadBytes: var_uploadBytes,
+      downloadBytes: var_downloadBytes,
+      copyBytes: var_copyBytes,
+      deletedObjects: var_deletedObjects,
+      updatedAtUtc: var_updatedAtUtc,
     );
   }
 
@@ -6255,6 +6340,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_list_usage_day_dto(
+    List<UsageDayDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_usage_day_dto(item, serializer);
+    }
+  }
+
+  @protected
   void sse_encode_list_version_row_dto(
     List<VersionRowDto> self,
     SseSerializer serializer,
@@ -6526,6 +6623,17 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_String(self.fileName, serializer);
     sse_encode_u_64(self.contentLength, serializer);
     sse_encode_String(self.contentSha1, serializer);
+  }
+
+  @protected
+  void sse_encode_usage_day_dto(UsageDayDto self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.day, serializer);
+    sse_encode_u_64(self.uploadBytes, serializer);
+    sse_encode_u_64(self.downloadBytes, serializer);
+    sse_encode_u_64(self.copyBytes, serializer);
+    sse_encode_u_64(self.deletedObjects, serializer);
+    sse_encode_String(self.updatedAtUtc, serializer);
   }
 
   @protected

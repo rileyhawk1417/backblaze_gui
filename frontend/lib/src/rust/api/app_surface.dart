@@ -12,12 +12,17 @@ import 'trash_surface.dart';
 import 'versions_surface.dart';
 part 'app_surface.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`
 
 /// The process' capability preset (D6 plumbing) — now crossing the REAL type.
 /// Capabilities are config, not state: `#[frb(sync)]`.
 AppCapabilitiesDto getAppCapabilities() =>
     RustLib.instance.api.crateApiAppSurfaceGetAppCapabilities();
+
+/// Recent usage days, newest first. Reads the app database directly —
+/// durable like history; never needs a live connection.
+Future<List<UsageDayDto>> usageDays({required int days}) =>
+    RustLib.instance.api.crateApiAppSurfaceUsageDays(days: days);
 
 // Rust type: RustOpaqueMoi<flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ConnectionHandle>>
 abstract class ConnectionHandle implements RustOpaqueInterface {
@@ -398,4 +403,53 @@ class UploadReceiptDto {
           fileName == other.fileName &&
           contentLength == other.contentLength &&
           contentSha1 == other.contentSha1;
+}
+
+/// One UTC day of app-counted wire usage (T030 s1). B2 exposes no usage or
+/// caps API for normal accounts — this is what THE APP sent, additive per
+/// completed settle (the db layer's ledger law; absent day = no traffic).
+/// Bytes ride `u64` → Dart `BigInt` (law 2).
+class UsageDayDto {
+  /// `YYYY-MM-DD` (UTC). The card renders it verbatim when needed.
+  final String day;
+  final BigInt uploadBytes;
+  final BigInt downloadBytes;
+
+  /// Server-side copies (copy/move + trash parking) — no download
+  /// bandwidth, still wire traffic worth showing.
+  final BigInt copyBytes;
+
+  /// Keys permanently deleted that day (one emptied key = one object).
+  final BigInt deletedObjects;
+  final String updatedAtUtc;
+
+  const UsageDayDto({
+    required this.day,
+    required this.uploadBytes,
+    required this.downloadBytes,
+    required this.copyBytes,
+    required this.deletedObjects,
+    required this.updatedAtUtc,
+  });
+
+  @override
+  int get hashCode =>
+      day.hashCode ^
+      uploadBytes.hashCode ^
+      downloadBytes.hashCode ^
+      copyBytes.hashCode ^
+      deletedObjects.hashCode ^
+      updatedAtUtc.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is UsageDayDto &&
+          runtimeType == other.runtimeType &&
+          day == other.day &&
+          uploadBytes == other.uploadBytes &&
+          downloadBytes == other.downloadBytes &&
+          copyBytes == other.copyBytes &&
+          deletedObjects == other.deletedObjects &&
+          updatedAtUtc == other.updatedAtUtc;
 }

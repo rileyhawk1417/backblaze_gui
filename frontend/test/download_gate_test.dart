@@ -43,6 +43,13 @@ class FakeAppState extends AppState {
   config.DownloadCollisionDto? lastWritten;
   int writes = 0;
 
+  // The page mounts a post-frame usage refresh; tests answer with an
+  // empty ledger instead of touching the real db bridge.
+  @override
+  Future<void> refreshUsage() async {
+    usageLoaded = true;
+  }
+
   @override
   Future<void> loadDownloadCollision() async {
     if (failRead) {
@@ -87,8 +94,9 @@ Future<void> _pump(WidgetTester tester, FakeAppState state) async {
 
 void main() {
   group('downloads gate card (T029 s1)', () {
-    testWidgets('read-back truth drives the shown mode + sentences',
-        (tester) async {
+    testWidgets('read-back truth drives the shown mode + sentences', (
+      tester,
+    ) async {
       final state = FakeAppState();
       await _pump(tester, state);
       expect(state.downloadCollision, config.DownloadCollisionDto.ask);
@@ -105,24 +113,33 @@ void main() {
       await tester.pumpAndSettle();
       expect(state.lastWritten, config.DownloadCollisionDto.skipIdentical);
       expect(state.writes, 1);
-      expect(state.downloadCollision, config.DownloadCollisionDto.skipIdentical);
+      expect(
+        state.downloadCollision,
+        config.DownloadCollisionDto.skipIdentical,
+      );
       expect(find.textContaining('same size AND content hash'), findsOneWidget);
       expect(find.textContaining('still asks'), findsOneWidget);
-      expect(find.textContaining('decision dialog when you enqueue'), findsNothing,
-          reason: 'the sentence always describes the CURRENT mode');
+      expect(
+        find.textContaining('decision dialog when you enqueue'),
+        findsNothing,
+        reason: 'the sentence always describes the CURRENT mode',
+      );
     });
 
-    testWidgets('save-as-new sentence: collision gets name (N).ext, never overwrite',
-        (tester) async {
-      final state = FakeAppState()
-        ..stored = config.DownloadCollisionDto.saveAsNew;
-      await _pump(tester, state);
-      expect(find.textContaining('name (N).ext'), findsOneWidget);
-      expect(find.textContaining('never'), findsOneWidget);
-    });
+    testWidgets(
+      'save-as-new sentence: collision gets name (N).ext, never overwrite',
+      (tester) async {
+        final state = FakeAppState()
+          ..stored = config.DownloadCollisionDto.saveAsNew;
+        await _pump(tester, state);
+        expect(find.textContaining('name (N).ext'), findsOneWidget);
+        expect(find.textContaining('never'), findsOneWidget);
+      },
+    );
 
-    testWidgets('failed read stays honest: error + retry, no fake selection',
-        (tester) async {
+    testWidgets('failed read stays honest: error + retry, no fake selection', (
+      tester,
+    ) async {
       final state = FakeAppState()..failRead = true;
       await _pump(tester, state);
 
@@ -138,12 +155,16 @@ void main() {
       state.stored = config.DownloadCollisionDto.skipIdentical;
       await tester.tap(find.text('Retry reading the setting'));
       await tester.pumpAndSettle();
-      expect(state.downloadCollision, config.DownloadCollisionDto.skipIdentical);
+      expect(
+        state.downloadCollision,
+        config.DownloadCollisionDto.skipIdentical,
+      );
       expect(find.text('Retry reading the setting'), findsNothing);
     });
 
-    testWidgets('failed write: false + loud error; observed ask still stands',
-        (tester) async {
+    testWidgets('failed write: false + loud error; observed ask still stands', (
+      tester,
+    ) async {
       final state = FakeAppState();
       await _pump(tester, state);
 

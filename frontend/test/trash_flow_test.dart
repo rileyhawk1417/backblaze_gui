@@ -65,6 +65,13 @@ class FakeTrashState extends AppState {
   final List<String> emptied = [];
   final List<(String, bool)> recycleFlips = [];
 
+  // The page mounts a post-frame usage refresh; tests answer with an
+  // empty ledger instead of touching the real db bridge.
+  @override
+  Future<void> refreshUsage() async {
+    usageLoaded = true;
+  }
+
   @override
   bool get trashTruncated => seedTruncated;
 
@@ -267,10 +274,7 @@ void main() {
     );
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
-    expect(
-      _dialogText(tester),
-      contains('3 items, freeing about 5 MiB'),
-    );
+    expect(_dialogText(tester), contains('3 items, freeing about 5 MiB'));
     await tester.tap(find.text('Continue'));
     await tester.pumpAndSettle();
     final confirm = find.widgetWithText(FilledButton, 'Confirm');
@@ -349,8 +353,10 @@ void main() {
 
   testWidgets('trash page truncation: Empty disables with the honest '
       'caption (a half-seen trash never empties)', (tester) async {
-    final state = FakeTrashState(seedTruncated: true,
-        seedItems: [_item('docs/a.txt')]);
+    final state = FakeTrashState(
+      seedTruncated: true,
+      seedItems: [_item('docs/a.txt')],
+    );
     await _pumpPage(tester, state);
     // FilledButton.icon's runtime type is the private WithIcon subclass —
     // match by predicate, not byType.
@@ -363,8 +369,9 @@ void main() {
     expect(find.textContaining('the walk hit its page cap'), findsOneWidget);
   });
 
-  testWidgets('empty trash routes the typed confirm into the enqueue verb',
-      (tester) async {
+  testWidgets('empty trash routes the typed confirm into the enqueue verb', (
+    tester,
+  ) async {
     final state = FakeTrashState(
       seedItems: [_item('a'), _item('b')],
       testBuckets: const [
@@ -390,11 +397,8 @@ void main() {
     expect(state.emptied, ['bid-1']);
   });
 
-  test('purge date: the ≈ window rides the trashed timestamp (+8 days)',
-      () {
-    final ts = BigInt.from(
-      DateTime(2026, 12, 8).millisecondsSinceEpoch,
-    );
+  test('purge date: the ≈ window rides the trashed timestamp (+8 days)', () {
+    final ts = BigInt.from(DateTime(2026, 12, 8).millisecondsSinceEpoch);
     expect(trashPurgeDate(ts), 'Dec 16');
   });
 
@@ -452,10 +456,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(
-      find.textContaining('managed in the web console'),
-      findsOneWidget,
-    );
+    expect(find.textContaining('managed in the web console'), findsOneWidget);
     expect(
       tester
           .widget<SwitchListTile>(

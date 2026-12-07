@@ -121,6 +121,20 @@ pub const MIGRATIONS: &[&str] = &[
     // (a registry table rebuild would orphan nothing here, but there is no
     // reason to churn the ledger for one column).
     "ALTER TABLE transfer_batches ADD COLUMN skipped TEXT NOT NULL DEFAULT '[]'",
+    // Step 6 (T030 s1) — app-counted wire-usage ledger (T030). B2 exposes no
+    // usage/caps API for normal accounts, so the app counts what IT sends:
+    // additive counters keyed by UTC day, upserted once per job's terminal
+    // Completed transition. `copy_bytes` = server-side copies (no download
+    // bandwidth, still wire traffic worth showing). deleted_objects counts
+    // permanently deleted objects incl. purge/empty-trash lanes.
+    "CREATE TABLE daily_usage (
+        day             TEXT PRIMARY KEY,
+        upload_bytes    INTEGER NOT NULL DEFAULT 0,
+        download_bytes  INTEGER NOT NULL DEFAULT 0,
+        copy_bytes      INTEGER NOT NULL DEFAULT 0,
+        deleted_objects INTEGER NOT NULL DEFAULT 0,
+        updated_at_utc  TEXT NOT NULL DEFAULT ''
+    )",
 ];
 
 /// Down migrations: `DOWN_MIGRATIONS[k]` undoes `MIGRATIONS[k]`, aligned with
@@ -143,6 +157,8 @@ pub const DOWN_MIGRATIONS: &[&str] = &[
     "DROP TABLE IF EXISTS transfer_batches",
     // Undoes step 5 (skipped-children column).
     "ALTER TABLE transfer_batches DROP COLUMN skipped",
+    // Undoes step 6 (usage ledger).
+    "DROP TABLE IF EXISTS daily_usage",
 ];
 
 /// Highest `user_version` this build understands; opening through
