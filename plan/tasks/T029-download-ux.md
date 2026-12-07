@@ -1,6 +1,6 @@
 # T029 — Download UX skeleton: destination + dedupe gate
 
-- **Status:** `designed — CONFIRMED 2026-12-08 (user answered all three open questions; #5 refined: skip-identical = size + sha1 always, every size)`. Not started.
+- **Status:** slice 1 LANDED (`4a76765`, 2026-12-08). Slices 2–4 not started. Design CONFIRMED 2026-12-08 (user answered all three open questions; #5 refined: skip-identical = size + sha1 always, every size).
 - **Milestone:** M4 ([index.md](../index.md))
 - **Depends on:** [T010](T010-transfer-engine-core.md) (Download spec + sha1 integrity, landed), [T012](T012-bridge-surface-app-shell.md) (bridge enqueue_download, landed), [T015](T015-transfer-ux-directory-transfers.md) (drop-enqueue rides picker seams, landed), [T025](T025-editions-capabilities-config.md) (settings/config surface), [T014](T014-browse-ui-cache-rules.md) (browse rows carry size/sha1 for the dedupe check).
 
@@ -81,3 +81,26 @@ per-download override selector. **NEVER a silent baked-in default.**
 - [ ] Save-as-new names are collision-free and shown before enqueue (frozen plan).
 - [ ] Directory Ask = one dialog (not N), apply-to-all works, per-name overrides stick.
 - [ ] Cancel at the gate leaves zero engine jobs, zero local writes.
+
+## Slice 1 — LANDED (2026-12-08, `4a76765`)
+
+The settings gate plumbing, per the confirmed design:
+
+- `app-core/config.rs`: `DownloadCollision` (Ask / SkipIdentical / SaveAsNew) + db-backed
+  read/write in the `preferences` table (`download.collision_mode`). Unknown or missing
+  stored values resolve to ASK — the one default that never skips or overwrites silently.
+- `bridge/config_surface.rs`: `get/set_download_collision` over the shared db (D1-clean:
+  bridge never names rusqlite; open failures cross as `BridgeError::Local`).
+- Flutter: a **Downloads** card on the Connection page (global app setting next to the
+  per-connection recycle card) — SegmentedButton Ask / Skip identical / Save as new, the
+  current mode's sentence ("decision dialog when you enqueue" / "same size AND content
+  hash… a same-name different file still asks" / "name (N).ext — never overwrites"),
+  loud errors and a Retry control when the read came up empty (no fake selection ever).
+  Writes take the observed-truth path: persist → re-read → the read-back decides what shows.
+- `AppState.loadDownloadCollision/setDownloadCollision`: config reads never throw into the
+  shell — any failure lands loud in `configError`.
+
+Tests: app-core config 4 (default-as-ask, roundtrip, unknown→ask, parse table); widget
+`download_gate_test.dart` 4 (read-back truth, save-as-new sentence, honest failed read with
+retry, failed write leaves observed truth + loud error). Baselines: flutter 88/88 ·
+app-core 191 · bridge 18 · b2-client 50 · clippy 0 · fmt clean.
