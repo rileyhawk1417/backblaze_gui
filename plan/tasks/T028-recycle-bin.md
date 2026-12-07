@@ -136,6 +136,12 @@ Rust additions in the same commit: `recycle_window_days/observed_recycle_days/ne
 Tests: `trash_flow_test.dart` 12 (verb swap, typed confirms, truncation law, connection card,
 purge date). Suites: flutter 84/84 · app-core 187 · bridge 18 · b2-client 50 · clippy 0 · fmt clean.
 
-Deferred polish (not slice gates): relative-then-absolute purge format ("in 3 days — Dec 12")
-currently renders absolute-only ("purges ≈ Dec 15"); near-deadline acknowledge-once restore risk
-line not wired (restore stays free-form). Both are wording-only follow-ups.
+Polish items from the deferred paragraph — **LANDED `0035c0a` (2026-12-08):**
+- **Relative purge window** (`util/format.dart: relativePurgeWindow/purgeDaysAway/trashPurgeDateTime`):
+  trash rows and dialogs now read "≈ in 3 days — Dec 12" / "≈ today — Dec 9" / "≈ any moment
+  now — Dec 14" (overdue); the absolute date lives on only inside the typed-confirm step-2
+  sentence. The ≈ stays: the purge clock is server-side timing.
+- **Near-deadline restore acknowledge**: when the copy's purge lands within 2 days (overdue
+  counts), Restore's FilledButton stays dead until the "I know this copy purges soon"
+  checkbox is ticked; the urgency line renders in the error color. Acknowledge is per-dialog,
+  no typed gate.

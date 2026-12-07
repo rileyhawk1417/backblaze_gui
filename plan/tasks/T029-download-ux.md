@@ -1,6 +1,8 @@
 # T029 — Download UX skeleton: destination + dedupe gate
 
-- **Status:** slice 1 LANDED (`4a76765`, 2026-12-08). Slices 2–4 not started. Design CONFIRMED 2026-12-08 (user answered all three open questions; #5 refined: skip-identical = size + sha1 always, every size).
+- **Status:** slice 1 LANDED (`4a76765`, 2026-12-08); slice 2 LANDED (`0035c0a`, 2026-12-08).
+  Slices 3–4 not started. Design CONFIRMED 2026-12-08 (user answered all three open questions;
+  #5 refined: skip-identical = size + sha1 always, every size).
 - **Milestone:** M4 ([index.md](../index.md))
 - **Depends on:** [T010](T010-transfer-engine-core.md) (Download spec + sha1 integrity, landed), [T012](T012-bridge-surface-app-shell.md) (bridge enqueue_download, landed), [T015](T015-transfer-ux-directory-transfers.md) (drop-enqueue rides picker seams, landed), [T025](T025-editions-capabilities-config.md) (settings/config surface), [T014](T014-browse-ui-cache-rules.md) (browse rows carry size/sha1 for the dedupe check).
 
@@ -104,3 +106,35 @@ Tests: app-core config 4 (default-as-ask, roundtrip, unknown→ask, parse table)
 `download_gate_test.dart` 4 (read-back truth, save-as-new sentence, honest failed read with
 retry, failed write leaves observed truth + loud error). Baselines: flutter 88/88 ·
 app-core 191 · bridge 18 · b2-client 50 · clippy 0 · fmt clean.
+
+## Slice 2 — LANDED (2026-12-08, `0035c0a`)
+
+The single-file download dialog + enqueue-time collision gate, per the confirmed design:
+
+- `frontend/lib/widgets/download_dialogs.dart`: `showDownloadConfirm` (opened from the
+  storage row popover's new **Download…** verb) — destination TextField + folder picker,
+  per-download override SegmentedButton defaulting to the global gate, and the
+  "Lands as …" mint preview when the name will be renumbered.
+- **Gate at enqueue time** (never mid-flight; cancel = zero engine jobs, zero local
+  writes): skip-identical compares size AND sha1 at every size — files below 4 MiB are
+  hashed synchronously (a read faster than the dialog could matter; widget tests stay
+  honest too), larger files stream under the "Comparing local copy…" overlay. A same-name
+  DIFFERENT file opens the question naming the exact file + sha1 prefixes; save-as-new
+  mints `name (N).ext` (visible before enqueue, frozen) as the job display name;
+  overwrite names the exact file it replaces.
+- Destination remembers-last (`download.last_destination`, generic `get/set_config` on
+  the bridge over the `preferences` table) persists ONLY after a successful enqueue;
+  failed enqueues stay open with the loud error inline. The override never writes the
+  global card.
+- `AppState.downloadDir/setDownloadDir/loadDownloadDir` (failures land loud in
+  `configError`, never block).
+
+Tests: `download_confirm_test.dart` 10 (plain enqueue + remember-after-success, prefill,
+skip-identical identical → zero enqueues, differing content → question, ask → overwrite
+names the exact file, save-as-new direct mint without hashing, cancel → zero writes,
+override never writes the global card, failed enqueue stays open, `nextFreeName`/`joinPath`).
+Baselines: flutter +98 · app-core 191 (timing-flaky under background-copy load; clean on
+settled rerun) · bridge 18 · b2-client 50 · clippy 0 · fmt clean.
+
+Deferred to slice 3/4: directory planning (per-child resolution, apply-to-all) and the
+Transfers-view skipped-children decision.
