@@ -40,6 +40,7 @@ void main() {
     transfer.BatchStateDto state = transfer.BatchStateDto.running,
     int bytesDone = 50,
     int bytesTotal = 100,
+    List<transfer.BatchSkippedChildDto> skipped = const [],
   }) => transfer.BatchSnapshotDto(
     batchId: id,
     kind: transfer.BatchKindDto.directoryCopy,
@@ -50,6 +51,7 @@ void main() {
     childrenFailed: BigInt.from(1),
     bytesTotal: BigInt.from(bytesTotal),
     bytesDone: BigInt.from(bytesDone),
+    skipped: skipped,
   );
 
   /// Seeds one running batch of 5 children + one standalone job.
@@ -355,6 +357,7 @@ void main() {
       childrenFailed: BigInt.zero,
       bytesTotal: BigInt.from(10),
       bytesDone: BigInt.from(3),
+      skipped: const [],
     );
     state.batches[nb.batchId] = nb;
     state.batchChildren[nb.batchId] = [
@@ -384,6 +387,55 @@ void main() {
     expect(find.text('standalone.bin'), findsOneWidget);
     // The old batch survived the round trip unharmed.
     expect(find.text('docs/ → docs2/'), findsOneWidget);
+  });
+
+  /// T029 s4 — planned-download skipped children: no job row exists for
+  /// them (s3 law), so the expanded batch names them per-child. Collapsed,
+  /// the count rides the batch name alone.
+  testWidgets('planned download names its skipped children when expanded', (
+    tester,
+  ) async {
+    // 9 skipped children: 8 render + an honest tail count.
+    final skipped = [
+      for (var i = 1; i <= 9; i++)
+        transfer.BatchSkippedChildDto(
+          relPath: 'docs/file$i.txt',
+          contentLength: BigInt.from(i * 100),
+        ),
+    ];
+    final batch = transfer.BatchSnapshotDto(
+      batchId: BigInt.from(77),
+      kind: transfer.BatchKindDto.directoryDownload,
+      name: 'b:docs/ → /dest · 9 skipped (already had them)',
+      state: transfer.BatchStateDto.done,
+      childrenTotal: BigInt.from(1),
+      childrenDone: BigInt.one,
+      childrenFailed: BigInt.zero,
+      bytesTotal: BigInt.from(34),
+      bytesDone: BigInt.from(34),
+      skipped: skipped,
+    );
+    await pump(tester, batch: batch);
+
+    // Collapsed: no skipped section — the batch name carries the count.
+    expect(
+      find.textContaining('nothing was downloaded for these'),
+      findsNothing,
+    );
+
+    await tester.tap(find.text('View more'));
+    await tester.pumpAndSettle();
+
+    // The honesty header + the per-child rel paths (the same rels the
+    // dialog showed) + would-have-landed sizes + capped tail.
+    expect(
+      find.textContaining('nothing was downloaded for these'),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('batch-skipped:docs/file1.txt')), findsOneWidget);
+    expect(find.byKey(const ValueKey('batch-skipped:docs/file8.txt')), findsOneWidget);
+    expect(find.byKey(const ValueKey('batch-skipped:docs/file9.txt')), findsNothing);
+    expect(find.text('… and 1 more skipped'), findsOneWidget);
   });
 }
 /// Seeds state directly; bridge handles stay null so no wire call can

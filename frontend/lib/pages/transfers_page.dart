@@ -801,6 +801,8 @@ class _BatchCardState extends State<_BatchCard> {
                 showDone: _showDone,
                 onToggleDone: () => setState(() => _showDone = !_showDone),
               ),
+            if (_expanded && batch.skipped.isNotEmpty)
+              _BatchSkippedChildren(skipped: batch.skipped),
           ],
         ),
       ),
@@ -825,6 +827,71 @@ int _batchChildRank(transfer.JobStateDto state) => switch (state) {
   transfer.JobStateDto.failed => 3,
   transfer.JobStateDto.done => 4,
 };
+
+/// T029 s4 — planned-download children the user skipped. They exist as NO
+/// job row, so the expanded batch names them here: rel path (the same one
+/// the dialog showed and the engine would have written) + would-have-landed
+/// size. Collapsed, the count rides the batch name; expanded, per-child.
+class _BatchSkippedChildren extends StatelessWidget {
+  const _BatchSkippedChildren({required this.skipped});
+
+  final List<transfer.BatchSkippedChildDto> skipped;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    // Same visibility cap law as children rows: 8 rows render, the rest are
+    // counted honestly, never dropped silently.
+    const cap = 8;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Divider(height: 16),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Text(
+            '${skipped.length} skipped — nothing was downloaded for these '
+            '(already in the destination)',
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+        ),
+        for (final child in skipped.take(cap))
+          Padding(
+            key: Key('batch-skipped:${child.relPath}'),
+            padding: const EdgeInsets.symmetric(vertical: 3),
+            child: Row(
+              children: [
+                const Icon(Icons.remove_circle_outline, size: 16),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    child.relPath,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  child.contentLength.prettyBytes(),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+            ),
+          ),
+        if (skipped.length > cap)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Text(
+              '… and ${skipped.length - cap} more skipped',
+              style: theme.textTheme.bodySmall,
+            ),
+          ),
+      ],
+    );
+  }
+}
 
 class _BatchChildren extends StatelessWidget {
   const _BatchChildren({

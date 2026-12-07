@@ -3334,6 +3334,18 @@ impl SseDecode for crate::api::transfer_surface::BatchKindDto {
     }
 }
 
+impl SseDecode for crate::api::transfer_surface::BatchSkippedChildDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_relPath = <String>::sse_decode(deserializer);
+        let mut var_contentLength = <u64>::sse_decode(deserializer);
+        return crate::api::transfer_surface::BatchSkippedChildDto {
+            rel_path: var_relPath,
+            content_length: var_contentLength,
+        };
+    }
+}
+
 impl SseDecode for crate::api::transfer_surface::BatchSnapshotDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -3346,6 +3358,8 @@ impl SseDecode for crate::api::transfer_surface::BatchSnapshotDto {
         let mut var_childrenFailed = <u64>::sse_decode(deserializer);
         let mut var_bytesTotal = <u64>::sse_decode(deserializer);
         let mut var_bytesDone = <u64>::sse_decode(deserializer);
+        let mut var_skipped =
+            <Vec<crate::api::transfer_surface::BatchSkippedChildDto>>::sse_decode(deserializer);
         return crate::api::transfer_surface::BatchSnapshotDto {
             batch_id: var_batchId,
             kind: var_kind,
@@ -3356,6 +3370,7 @@ impl SseDecode for crate::api::transfer_surface::BatchSnapshotDto {
             children_failed: var_childrenFailed,
             bytes_total: var_bytesTotal,
             bytes_done: var_bytesDone,
+            skipped: var_skipped,
         };
     }
 }
@@ -3817,6 +3832,20 @@ impl SseDecode for Vec<String> {
         let mut ans_ = Vec::with_capacity(len_ as usize);
         for idx_ in 0..len_ {
             ans_.push(<String>::sse_decode(deserializer));
+        }
+        return ans_;
+    }
+}
+
+impl SseDecode for Vec<crate::api::transfer_surface::BatchSkippedChildDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(
+                <crate::api::transfer_surface::BatchSkippedChildDto>::sse_decode(deserializer),
+            );
         }
         return ans_;
     }
@@ -4632,6 +4661,27 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::transfer_surface::BatchKindDt
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::transfer_surface::BatchSkippedChildDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.rel_path.into_into_dart().into_dart(),
+            self.content_length.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::transfer_surface::BatchSkippedChildDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::transfer_surface::BatchSkippedChildDto>
+    for crate::api::transfer_surface::BatchSkippedChildDto
+{
+    fn into_into_dart(self) -> crate::api::transfer_surface::BatchSkippedChildDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::transfer_surface::BatchSnapshotDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         [
@@ -4644,6 +4694,7 @@ impl flutter_rust_bridge::IntoDart for crate::api::transfer_surface::BatchSnapsh
             self.children_failed.into_into_dart().into_dart(),
             self.bytes_total.into_into_dart().into_dart(),
             self.bytes_done.into_into_dart().into_dart(),
+            self.skipped.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -5739,6 +5790,14 @@ impl SseEncode for crate::api::transfer_surface::BatchKindDto {
     }
 }
 
+impl SseEncode for crate::api::transfer_surface::BatchSkippedChildDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.rel_path, serializer);
+        <u64>::sse_encode(self.content_length, serializer);
+    }
+}
+
 impl SseEncode for crate::api::transfer_surface::BatchSnapshotDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -5751,6 +5810,10 @@ impl SseEncode for crate::api::transfer_surface::BatchSnapshotDto {
         <u64>::sse_encode(self.children_failed, serializer);
         <u64>::sse_encode(self.bytes_total, serializer);
         <u64>::sse_encode(self.bytes_done, serializer);
+        <Vec<crate::api::transfer_surface::BatchSkippedChildDto>>::sse_encode(
+            self.skipped,
+            serializer,
+        );
     }
 }
 
@@ -6119,6 +6182,16 @@ impl SseEncode for Vec<String> {
         <i32>::sse_encode(self.len() as _, serializer);
         for item in self {
             <String>::sse_encode(item, serializer);
+        }
+    }
+}
+
+impl SseEncode for Vec<crate::api::transfer_surface::BatchSkippedChildDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::transfer_surface::BatchSkippedChildDto>::sse_encode(item, serializer);
         }
     }
 }

@@ -10,7 +10,8 @@
 //! the numbers law applies to identifiers just as much as sizes.
 
 use app_core::engine::{
-    BatchKind, BatchSnapshot, BatchState, JobKind, JobOutcome, JobSnapshot, JobState, TransferEvent,
+    BatchKind, BatchSnapshot, BatchState, JobKind, JobOutcome, JobSnapshot, JobState, SkippedChild,
+    TransferEvent,
 };
 use app_core::engine_surface::{EngineFacadeError, TransferEngine, engine as engine_singleton};
 use std::sync::Arc;
@@ -716,6 +717,29 @@ pub struct BatchSnapshotDto {
     pub children_failed: u64,
     pub bytes_total: u64,
     pub bytes_done: u64,
+    /// T029 s4 — planned-download children the user skipped (rel path +
+    /// size). Empty for every other batch kind. They exist as NO job row;
+    /// this list names exactly what was skipped.
+    pub skipped: Vec<BatchSkippedChildDto>,
+}
+
+/// One skipped child of a planned directory download (T029 s4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BatchSkippedChildDto {
+    /// Path relative to the destination — the same rel path the dialog
+    /// showed and the engine would have written.
+    pub rel_path: String,
+    /// Would-have-landed size (u64 per the numbers law).
+    pub content_length: u64,
+}
+
+impl From<SkippedChild> for BatchSkippedChildDto {
+    fn from(s: SkippedChild) -> Self {
+        Self {
+            rel_path: s.rel_path,
+            content_length: s.content_length,
+        }
+    }
 }
 
 impl From<BatchSnapshot> for BatchSnapshotDto {
@@ -730,6 +754,11 @@ impl From<BatchSnapshot> for BatchSnapshotDto {
             children_failed: s.children_failed as u64,
             bytes_total: s.bytes_total,
             bytes_done: s.bytes_done,
+            skipped: s
+                .skipped
+                .into_iter()
+                .map(BatchSkippedChildDto::from)
+                .collect(),
         }
     }
 }

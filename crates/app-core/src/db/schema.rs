@@ -114,6 +114,13 @@ pub const MIGRATIONS: &[&str] = &[
         key_prefix TEXT NOT NULL,
         children   TEXT NOT NULL
     )",
+    // Step 5 (T029 s4) — batch registry skipped children. A planned
+    // directory download's skips are per-child truth (rel path + size) that
+    // must survive restart exactly like every other batch fact; empty JSON
+    // array for all non-download batches. Column-add keeps the ledger rows
+    // (a registry table rebuild would orphan nothing here, but there is no
+    // reason to churn the ledger for one column).
+    "ALTER TABLE transfer_batches ADD COLUMN skipped TEXT NOT NULL DEFAULT '[]'",
 ];
 
 /// Down migrations: `DOWN_MIGRATIONS[k]` undoes `MIGRATIONS[k]`, aligned with
@@ -134,6 +141,8 @@ pub const DOWN_MIGRATIONS: &[&str] = &[
      DROP TABLE IF EXISTS transfer_jobs",
     // Undoes step 4 (batch registry).
     "DROP TABLE IF EXISTS transfer_batches",
+    // Undoes step 5 (skipped-children column).
+    "ALTER TABLE transfer_batches DROP COLUMN skipped",
 ];
 
 /// Highest `user_version` this build understands; opening through

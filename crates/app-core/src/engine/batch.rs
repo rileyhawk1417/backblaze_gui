@@ -84,6 +84,23 @@ pub struct Batch {
     /// Upload: remote key prefix (`""` = bucket root). Download: the remote
     /// prefix mirrored into `root`.
     pub key_prefix: String,
+    /// T029 s4 — planned-download children the user skipped (rel path +
+    /// size). They carry no job row; this list is their per-child truth. Empty
+    /// for every other batch kind.
+    pub skipped: Vec<SkippedChild>,
+}
+
+/// One skipped child of a planned directory download (T029 s4). Skips never
+/// enqueue and never write — the batch record carries their identity so the
+/// Transfers view can name exactly what was skipped and why it exists as a
+/// decision rather than a missing row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SkippedChild {
+    /// Path relative to the destination, remote-key direction (the row's
+    /// `rel_path` from the enqueue walk — the same path the dialog showed).
+    pub rel_path: String,
+    /// The remote file's content length (the size that would have landed).
+    pub content_length: u64,
 }
 
 /// One file the directory walk produced (upload side).
@@ -172,6 +189,8 @@ pub struct BatchSnapshot {
     /// time; display honestly with the per-child rows, not as a promise).
     pub bytes_total: u64,
     pub bytes_done: u64,
+    /// T029 s4 — the skipped children, verbatim from the batch record.
+    pub skipped: Vec<SkippedChild>,
 }
 
 /// Derive the aggregate from child snapshots in the batch's child order.
@@ -191,6 +210,7 @@ pub fn derive_snapshot(
         children_failed: 0,
         bytes_total: 0,
         bytes_done: 0,
+        skipped: batch.skipped.clone(),
     };
     let mut running = 0usize;
     let mut queued = 0usize;
@@ -239,6 +259,7 @@ mod tests {
             children: children.to_vec(),
             root: "/tmp/src".to_owned(),
             key_prefix: "photos/".to_owned(),
+            skipped: Vec::new(),
         }
     }
 

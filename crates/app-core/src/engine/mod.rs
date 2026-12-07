@@ -28,7 +28,7 @@ mod retry;
 mod tests;
 
 pub use batch::{
-    AUTO_CONTENT_TYPE, Batch, BatchId, BatchKind, BatchSnapshot, BatchState, DirFile,
+    AUTO_CONTENT_TYPE, Batch, BatchId, BatchKind, BatchSnapshot, BatchState, DirFile, SkippedChild,
     derive_snapshot, walk_directory,
 };
 pub use budget::{BudgetConfig, BudgetPermit, Budgets};

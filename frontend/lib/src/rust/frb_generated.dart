@@ -3421,11 +3421,23 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BatchSkippedChildDto dco_decode_batch_skipped_child_dto(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    final arr = raw as List<dynamic>;
+    if (arr.length != 2)
+      throw Exception('unexpected arr length: expect 2 but see ${arr.length}');
+    return BatchSkippedChildDto(
+      relPath: dco_decode_String(arr[0]),
+      contentLength: dco_decode_u_64(arr[1]),
+    );
+  }
+
+  @protected
   BatchSnapshotDto dco_decode_batch_snapshot_dto(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 9)
-      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
+    if (arr.length != 10)
+      throw Exception('unexpected arr length: expect 10 but see ${arr.length}');
     return BatchSnapshotDto(
       batchId: dco_decode_u_64(arr[0]),
       kind: dco_decode_batch_kind_dto(arr[1]),
@@ -3436,6 +3448,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       childrenFailed: dco_decode_u_64(arr[6]),
       bytesTotal: dco_decode_u_64(arr[7]),
       bytesDone: dco_decode_u_64(arr[8]),
+      skipped: dco_decode_list_batch_skipped_child_dto(arr[9]),
     );
   }
 
@@ -3799,6 +3812,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   List<String> dco_decode_list_String(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return (raw as List<dynamic>).map(dco_decode_String).toList();
+  }
+
+  @protected
+  List<BatchSkippedChildDto> dco_decode_list_batch_skipped_child_dto(
+    dynamic raw,
+  ) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return (raw as List<dynamic>)
+        .map(dco_decode_batch_skipped_child_dto)
+        .toList();
   }
 
   @protected
@@ -4405,6 +4428,19 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  BatchSkippedChildDto sse_decode_batch_skipped_child_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    var var_relPath = sse_decode_String(deserializer);
+    var var_contentLength = sse_decode_u_64(deserializer);
+    return BatchSkippedChildDto(
+      relPath: var_relPath,
+      contentLength: var_contentLength,
+    );
+  }
+
+  @protected
   BatchSnapshotDto sse_decode_batch_snapshot_dto(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     var var_batchId = sse_decode_u_64(deserializer);
@@ -4416,6 +4452,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var var_childrenFailed = sse_decode_u_64(deserializer);
     var var_bytesTotal = sse_decode_u_64(deserializer);
     var var_bytesDone = sse_decode_u_64(deserializer);
+    var var_skipped = sse_decode_list_batch_skipped_child_dto(deserializer);
     return BatchSnapshotDto(
       batchId: var_batchId,
       kind: var_kind,
@@ -4426,6 +4463,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       childrenFailed: var_childrenFailed,
       bytesTotal: var_bytesTotal,
       bytesDone: var_bytesDone,
+      skipped: var_skipped,
     );
   }
 
@@ -4840,6 +4878,20 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     var ans_ = <String>[];
     for (var idx_ = 0; idx_ < len_; ++idx_) {
       ans_.add(sse_decode_String(deserializer));
+    }
+    return ans_;
+  }
+
+  @protected
+  List<BatchSkippedChildDto> sse_decode_list_batch_skipped_child_dto(
+    SseDeserializer deserializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+
+    var len_ = sse_decode_i_32(deserializer);
+    var ans_ = <BatchSkippedChildDto>[];
+    for (var idx_ = 0; idx_ < len_; ++idx_) {
+      ans_.add(sse_decode_batch_skipped_child_dto(deserializer));
     }
     return ans_;
   }
@@ -5638,6 +5690,16 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   }
 
   @protected
+  void sse_encode_batch_skipped_child_dto(
+    BatchSkippedChildDto self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_String(self.relPath, serializer);
+    sse_encode_u_64(self.contentLength, serializer);
+  }
+
+  @protected
   void sse_encode_batch_snapshot_dto(
     BatchSnapshotDto self,
     SseSerializer serializer,
@@ -5652,6 +5714,7 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_u_64(self.childrenFailed, serializer);
     sse_encode_u_64(self.bytesTotal, serializer);
     sse_encode_u_64(self.bytesDone, serializer);
+    sse_encode_list_batch_skipped_child_dto(self.skipped, serializer);
   }
 
   @protected
@@ -5992,6 +6055,18 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_i_32(self.length, serializer);
     for (final item in self) {
       sse_encode_String(item, serializer);
+    }
+  }
+
+  @protected
+  void sse_encode_list_batch_skipped_child_dto(
+    List<BatchSkippedChildDto> self,
+    SseSerializer serializer,
+  ) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    sse_encode_i_32(self.length, serializer);
+    for (final item in self) {
+      sse_encode_batch_skipped_child_dto(item, serializer);
     }
   }
 

@@ -229,6 +229,10 @@ pub struct BatchRecord {
     pub root: String,
     pub key_prefix: String,
     pub children: Vec<(u64, String)>,
+    /// T029 s4 — planned-download children the user skipped, as `(rel_path,
+    /// content_length)` pairs. Empty for every other batch kind. Persisted
+    /// so the Transfers view survives restart with the same truth.
+    pub skipped: Vec<(String, u64)>,
 }
 
 impl Database {
@@ -722,24 +726,28 @@ impl Database {
     pub fn upsert_transfer_batch(&self, row: &BatchRecord) -> rusqlite::Result<()> {
         let children_json = serde_json::to_string(&row.children)
             .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+        let skipped_json = serde_json::to_string(&row.skipped)
+            .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
         let conn = self.conn_ref();
         conn.execute(
             "INSERT INTO transfer_batches
-                (batch_id, kind, name, root, key_prefix, children)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+                (batch_id, kind, name, root, key_prefix, children, skipped)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
              ON CONFLICT(batch_id) DO UPDATE SET
                 kind = excluded.kind,
                 name = excluded.name,
                 root = excluded.root,
                 key_prefix = excluded.key_prefix,
-                children = excluded.children",
+                children = excluded.children,
+                skipped = excluded.skipped",
             params![
                 row.batch_id,
                 row.kind,
                 row.name,
                 row.root,
                 row.key_prefix,
-                children_json
+                children_json,
+                skipped_json
             ],
         )?;
         Ok(())
@@ -750,7 +758,7 @@ impl Database {
     pub fn list_transfer_batches(&self) -> rusqlite::Result<Vec<BatchRecord>> {
         let conn = self.conn_ref();
         let mut stmt = conn.prepare(
-            "SELECT batch_id, kind, name, root, key_prefix, children
+            "SELECT batch_id, kind, name, root, key_prefix, children, skipped
              FROM transfer_batches ORDER BY batch_id",
         )?;
         let rows = stmt
@@ -762,28 +770,40 @@ impl Database {
                     r.get::<_, String>(3)?,
                     r.get::<_, String>(4)?,
                     r.get::<_, String>(5)?,
+                    r.get::<_, String>(6)?,
                 ))
             })?
             .collect::<Result<Vec<_>, _>>()?;
         rows.into_iter()
-            .map(|(batch_id, kind, name, root, key_prefix, children_json)| {
-                let children =
-                    serde_json::from_str::<Vec<(u64, String)>>(&children_json).map_err(|e| {
-                        rusqlite::Error::FromSqlConversionFailure(
-                            batch_id as usize,
-                            rusqlite::types::Type::Text,
-                            Box::new(e),
-                        )
-                    })?;
-                Ok(BatchRecord {
-                    batch_id,
-                    kind,
-                    name,
-                    root,
-                    key_prefix,
-                    children,
-                })
-            })
+            .map(
+                |(batch_id, kind, name, root, key_prefix, children_json, skipped_json)| {
+                    let children = serde_json::from_str::<Vec<(u64, String)>>(&children_json)
+                        .map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                batch_id as usize,
+                                rusqlite::types::Type::Text,
+                                Box::new(e),
+                            )
+                        })?;
+                    let skipped = serde_json::from_str::<Vec<(String, u64)>>(&skipped_json)
+                        .map_err(|e| {
+                            rusqlite::Error::FromSqlConversionFailure(
+                                batch_id as usize,
+                                rusqlite::types::Type::Text,
+                                Box::new(e),
+                            )
+                        })?;
+                    Ok(BatchRecord {
+                        batch_id,
+                        kind,
+                        name,
+                        root,
+                        key_prefix,
+                        children,
+                        skipped,
+                    })
+                },
+            )
             .collect()
     }
 

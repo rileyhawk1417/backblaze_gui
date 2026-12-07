@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'transfer_surface.freezed.dart';
 
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `assert_fields_are_eq`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `clone`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `eq`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`, `from`
 
 Future<TransferEngineHandle> getTransferEngine() =>
     RustLib.instance.api.crateApiTransferSurfaceGetTransferEngine();
@@ -270,6 +270,32 @@ enum BatchKindDto {
   directoryCopy,
 }
 
+/// One skipped child of a planned directory download (T029 s4).
+class BatchSkippedChildDto {
+  /// Path relative to the destination — the same rel path the dialog
+  /// showed and the engine would have written.
+  final String relPath;
+
+  /// Would-have-landed size (u64 per the numbers law).
+  final BigInt contentLength;
+
+  const BatchSkippedChildDto({
+    required this.relPath,
+    required this.contentLength,
+  });
+
+  @override
+  int get hashCode => relPath.hashCode ^ contentLength.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BatchSkippedChildDto &&
+          runtimeType == other.runtimeType &&
+          relPath == other.relPath &&
+          contentLength == other.contentLength;
+}
+
 /// Aggregated batch truth (derived from the children on every read — never
 /// stored, so it cannot drift). Counts cross as u64 per the numbers law.
 class BatchSnapshotDto {
@@ -283,6 +309,11 @@ class BatchSnapshotDto {
   final BigInt bytesTotal;
   final BigInt bytesDone;
 
+  /// T029 s4 — planned-download children the user skipped (rel path +
+  /// size). Empty for every other batch kind. They exist as NO job row;
+  /// this list names exactly what was skipped.
+  final List<BatchSkippedChildDto> skipped;
+
   const BatchSnapshotDto({
     required this.batchId,
     required this.kind,
@@ -293,6 +324,7 @@ class BatchSnapshotDto {
     required this.childrenFailed,
     required this.bytesTotal,
     required this.bytesDone,
+    required this.skipped,
   });
 
   @override
@@ -305,7 +337,8 @@ class BatchSnapshotDto {
       childrenDone.hashCode ^
       childrenFailed.hashCode ^
       bytesTotal.hashCode ^
-      bytesDone.hashCode;
+      bytesDone.hashCode ^
+      skipped.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -320,7 +353,8 @@ class BatchSnapshotDto {
           childrenDone == other.childrenDone &&
           childrenFailed == other.childrenFailed &&
           bytesTotal == other.bytesTotal &&
-          bytesDone == other.bytesDone;
+          bytesDone == other.bytesDone &&
+          skipped == other.skipped;
 }
 
 enum BatchStateDto { queued, running, paused, done, failed }

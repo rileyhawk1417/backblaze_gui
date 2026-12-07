@@ -134,6 +134,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BatchKindDto dco_decode_batch_kind_dto(dynamic raw);
 
   @protected
+  BatchSkippedChildDto dco_decode_batch_skipped_child_dto(dynamic raw);
+
+  @protected
   BatchSnapshotDto dco_decode_batch_snapshot_dto(dynamic raw);
 
   @protected
@@ -238,6 +241,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> dco_decode_list_String(dynamic raw);
+
+  @protected
+  List<BatchSkippedChildDto> dco_decode_list_batch_skipped_child_dto(
+    dynamic raw,
+  );
 
   @protected
   List<BatchSnapshotDto> dco_decode_list_batch_snapshot_dto(dynamic raw);
@@ -466,6 +474,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BatchKindDto sse_decode_batch_kind_dto(SseDeserializer deserializer);
 
   @protected
+  BatchSkippedChildDto sse_decode_batch_skipped_child_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   BatchSnapshotDto sse_decode_batch_snapshot_dto(SseDeserializer deserializer);
 
   @protected
@@ -580,6 +593,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   List<String> sse_decode_list_String(SseDeserializer deserializer);
+
+  @protected
+  List<BatchSkippedChildDto> sse_decode_list_batch_skipped_child_dto(
+    SseDeserializer deserializer,
+  );
 
   @protected
   List<BatchSnapshotDto> sse_decode_list_batch_snapshot_dto(
@@ -856,6 +874,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_batch_kind_dto(BatchKindDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_batch_skipped_child_dto(
+    BatchSkippedChildDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_batch_snapshot_dto(
     BatchSnapshotDto self,
     SseSerializer serializer,
@@ -1001,6 +1025,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   void sse_encode_list_String(List<String> self, SseSerializer serializer);
+
+  @protected
+  void sse_encode_list_batch_skipped_child_dto(
+    List<BatchSkippedChildDto> self,
+    SseSerializer serializer,
+  );
 
   @protected
   void sse_encode_list_batch_snapshot_dto(

@@ -359,6 +359,14 @@ fn boot_batch_registry(
                 children: ids,
                 root: row.root.clone(),
                 key_prefix: row.key_prefix.clone(),
+                skipped: row
+                    .skipped
+                    .iter()
+                    .map(|(rel, len)| crate::engine::SkippedChild {
+                        rel_path: rel.clone(),
+                        content_length: *len,
+                    })
+                    .collect(),
             },
         );
         if changed {
@@ -369,6 +377,7 @@ fn boot_batch_registry(
                 root: row.root.clone(),
                 key_prefix: row.key_prefix.clone(),
                 children: repaired,
+                skipped: row.skipped.clone(),
             };
             if let Err(e) = shared_db().with_sql(|db| db.upsert_transfer_batch(&record)) {
                 eprintln!(
@@ -700,6 +709,7 @@ impl TransferEngine {
             children,
             source_dir.display().to_string(),
             key_prefix.to_owned(),
+            Vec::new(),
         )
     }
 
@@ -828,6 +838,7 @@ impl TransferEngine {
         let mut planned: Vec<JobSpec> = Vec::with_capacity(rows.len());
         let mut taken: std::collections::HashSet<String> = std::collections::HashSet::new();
         let mut skipped: u64 = 0;
+        let mut skipped_children: Vec<crate::engine::SkippedChild> = Vec::new();
         for row in &rows {
             let rel = row
                 .original_key
@@ -855,8 +866,13 @@ impl TransferEngine {
             if action == DirectoryChildAction::Skip {
                 // Slice 4 honesty: a skipped child enqueues nothing, writes
                 // nothing and registers no job row — its count rides the
-                // batch name.
+                // batch name and its per-child identity rides the batch
+                // record (the Transfers view names exactly what was skipped).
                 skipped += 1;
+                skipped_children.push(crate::engine::SkippedChild {
+                    rel_path: rel.to_owned(),
+                    content_length: row.content_length,
+                });
                 continue;
             }
             let dest = mirror_path(destination_dir, rel, &mut taken);
@@ -926,6 +942,7 @@ impl TransferEngine {
             children,
             destination_dir.display().to_string(),
             key_prefix.to_owned(),
+            skipped_children,
         )?;
         Ok(DirectoryDownloadOutcome {
             batch_id: Some(batch_id),
@@ -1606,6 +1623,7 @@ impl TransferEngine {
             children,
             new_prefix.to_owned(),
             key_prefix.to_owned(),
+            Vec::new(),
         )
     }
 
@@ -1616,6 +1634,7 @@ impl TransferEngine {
         children: Vec<(JobId, JobSpec)>,
         root: String,
         key_prefix: String,
+        skipped: Vec<crate::engine::SkippedChild>,
     ) -> Result<BatchId, EngineFacadeError> {
         let id = self.next_batch_id.fetch_add(1, Ordering::SeqCst);
         // T016 slice 3: persist the grouping AND each child's originating
@@ -1639,6 +1658,10 @@ impl TransferEngine {
             root: root.clone(),
             key_prefix: key_prefix.clone(),
             children: child_rows,
+            skipped: skipped
+                .iter()
+                .map(|c| (c.rel_path.clone(), c.content_length))
+                .collect(),
         };
         if let Err(e) = shared_db().with_sql(|db| db.upsert_transfer_batch(&record)) {
             eprintln!(
@@ -1660,6 +1683,7 @@ impl TransferEngine {
                 children: children.into_iter().map(|(job_id, _)| job_id).collect(),
                 root,
                 key_prefix,
+                skipped,
             },
         );
         Ok(id)
@@ -2624,6 +2648,7 @@ mod tests {
                 vec![(c1, s1.clone()), (c2, s2.clone())],
                 "docs".into(),
                 "docs/".into(),
+                Vec::new(),
             )
             .expect("register must persist");
         let rows = list_batches();
@@ -2709,6 +2734,7 @@ mod tests {
                         (50043, j43.clone()),
                         (50999, "{not json".into()),
                     ],
+                    skipped: Vec::new(),
                 })?;
                 Ok(())
             })
@@ -2812,6 +2838,7 @@ mod tests {
                 vec![(j, s.clone())],
                 "docs".into(),
                 "docs/".into(),
+                Vec::new(),
             )
             .expect("register after repair");
         assert!(
@@ -2835,6 +2862,7 @@ mod tests {
                     root: "x".into(),
                     key_prefix: "x/".into(),
                     children: vec![(61001, "{\"connection_id\":1}".into())],
+                    skipped: Vec::new(),
                 })?;
                 Ok(())
             })
@@ -3056,6 +3084,60 @@ mod tests {
             name.contains("1 skipped (already had them)"),
             "batch name must carry the skipped count, got: {name}"
         );
+        let _ = std::fs::remove_dir_all(&dest);
+    }
+
+    // T029 s4 — the skipped child is per-child truth in three places: the
+    // live batch view, the persisted ledger row, and the boot rebuild. A
+    // skip must never again be only a count in a name.
+    #[test]
+    fn planned_download_skipped_children_ride_the_batch_record() {
+        let engine = small_engine();
+        let conn = engine.attach_session(fake_session(101));
+        seed_plan_rows(
+            "4_zz_t029s4_skipped_children",
+            &[("docs/a.txt", 12), ("docs/b.txt", 34)],
+        );
+        let dest = std::env::temp_dir().join(format!("t029s4-skip-{}", std::process::id()));
+        std::fs::create_dir_all(&dest).unwrap();
+        let mut decisions = HashMap::new();
+        decisions.insert("docs/a.txt".to_owned(), DirectoryChildAction::Skip);
+        decisions.insert("docs/b.txt".to_owned(), DirectoryChildAction::Download);
+        let out = engine
+            .enqueue_download_directory_planned(
+                conn,
+                "4_zz_t029s4_skipped_children".into(),
+                "docs/",
+                &dest,
+                &decisions,
+            )
+            .expect("planned enqueue");
+        let batch_id = out.batch_id.expect("one queued child means a batch exists");
+        let skipped_truth = vec![crate::engine::SkippedChild {
+            rel_path: "a.txt".to_owned(),
+            content_length: 12,
+        }];
+        // Live view: verbatim from the walk (rel path + would-have-landed
+        // size), not just the aggregate count in the name.
+        let snap = engine.batch_snapshot(batch_id).expect("registered");
+        assert_eq!(snap.skipped, skipped_truth);
+        // Persisted ledger: the truth survives the process.
+        let rows = shared_db()
+            .with_sql(|db| db.list_transfer_batches())
+            .expect("ledger read");
+        let row = rows
+            .iter()
+            .find(|r| r.batch_id == batch_id)
+            .expect("batch row");
+        assert_eq!(row.skipped, vec![("a.txt".to_owned(), 12)]);
+        // Boot rebuild: a fresh engine loads the ledger and the view keeps
+        // the skipped children (durable, never live-only).
+        drop(engine);
+        let engine2 = small_engine();
+        let snap2 = engine2
+            .batch_snapshot(batch_id)
+            .expect("rehydrated batch view");
+        assert_eq!(snap2.skipped, skipped_truth);
         let _ = std::fs::remove_dir_all(&dest);
     }
 
