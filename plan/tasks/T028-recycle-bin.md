@@ -64,9 +64,8 @@ row-expansion (T017 concept A). Bridge verbs landed and waiting: `list_trash`,
 `enqueue_delete_to_trash`, `enqueue_restore_from_trash`, `enqueue_empty_trash` (frontend not
 consuming yet; enqueue verbs currently answer "disabled in this build").
 
-1. **Trash page = 5th rail destination ("Trash", icon `delete_outline`)** (proposal) — reachable
-   globally like Transfers; bucket picker mirrors Storage's. Alternative if user prefers:
-   Storage sub-tab.
+1. **Trash placement — LOCKED (user 2026-12-08): 5th rail destination** ("Trash", icon `delete_outline`)
+   — reachable globally like Transfers; bucket picker mirrors Storage's.
    - Rows: name, size, "trashed ≈ <date>" from the newest version's upload ts + the rule's
      purge window, honest `≈`; self-hidden trash copies render a "hidden marker" chip (T017
      law: hide markers are DATA, restore still works — proven live).
@@ -77,20 +76,26 @@ consuming yet; enqueue verbs currently answer "disabled in this build").
      + Empty = T017 two-step typed-word confirms (word = item key / bucket name), naming the
      exact thing destroyed + storage-won estimate.
    - Empty state: one-line law — "Trash purges itself ~N days after each item arrives; times are ≈, not guaranteed."
-2. **Recycle toggle lives per-bucket on the Storage page** (proposal) — a header row beside the
-   bucket picker: "Recycle bin — deletes move to trash, purged by B2 after ~N days". Toggling
-   ON/OFF = `b2_update_bucket` trash-prefix rule via the landed slices. Without `writeBuckets`:
+2. **Recycle toggle — LOCKED (user 2026-12-08): Connection page**, bucket-rows context — bucket
+   settings bind on a connection basis (room for future per-bucket settings family). Row gains
+   "Recycle bin — deletes move to trash, purged by B2 after ~N days" toggle: ON/OFF =
+   `b2_update_bucket` trash-prefix rule via the landed slices. Without `writeBuckets`:
    switch disables loud with "managed in the web console" + observed-rule state still drives
    verb gating (read-only fallback already specced in slice 1).
-3. **Delete-verb swap law** (proposal) — recycle-ON bucket: file-row verb becomes "Move to
+3. **Delete-verb swap law — LOCKED (user 2026-12-08)** — recycle-ON bucket: file-row verb becomes "Move to
    trash…" (default delete) with confirm dialog naming the key + "a full copy is parked until ≈
    <date>; storage doubles during the window" (trade-offs surfaced, never hidden);
    "Permanently delete…" remains as the second, danger-styled verb. Recycle-OFF bucket: verbs
    unchanged (permanent delete only). Gate NEVER silent either way (writeFiles capability + recycle state).
-4. **Purge timing format**: relative-then-absolute ("purges ≈ in 3 days — Dec 12"); near-deadline
-   restore (< 1 rule-day) shows an acknowledge-once risk line ("the purge can land before the
-   copy finishes — restoring now is at your own risk").
-5. **Frontend surfaces** (files): `pages/trash_page.dart` (new), storage header toggle card,
-   `verb_menu.dart` gains recycle-aware verb sets, `verb_dialogs.dart` gains trash confirms,
-   `app_state.dart` consumes `listTrash` + 3 enqueue verbs; widget tests on the trash page +
-   dialog laws, mirroring `verb_dialogs_test.dart` patterns. Placeholder Settings row dies with this slice.
+4. **Purge timing format — LOCKED (user 2026-12-08): heads-up and non-invasive** —
+   relative-then-absolute ("purges ≈ in 3 days — Dec 12"); near-deadline restore (< 1 rule-day)
+   shows an acknowledge-once risk line ("the purge can land before the copy finishes — restoring
+   now is at your own risk").
+
+**Design LOCKED 2026-12-08** — all four laws user-approved; toggle placement changed from the
+storage-header draft: bucket settings live on the CONNECTION page (per-connection binding).
+
+**Frontend surfaces (files):** `pages/trash_page.dart` (new), Connection-page per-bucket recycle
+toggle, `verb_menu.dart` gains recycle-aware verb sets, `verb_dialogs.dart` gains trash confirms,
+`app_state.dart` consumes `listTrash` + 3 enqueue verbs; widget tests on the trash page + dialog
+laws, mirroring `verb_dialogs_test.dart` patterns. Placeholder Settings row dies with this slice.

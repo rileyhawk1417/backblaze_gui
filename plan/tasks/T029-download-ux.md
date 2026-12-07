@@ -1,6 +1,6 @@
 # T029 — Download UX skeleton: destination + dedupe gate
 
-- **Status:** `designed` — dedupe UX LOCKED (2026-12-07, user: settings gate + per-download override; "Ask" default, never silently baked). Not started.
+- **Status:** `designed — CONFIRMED 2026-12-08 (user answered all three open questions; #5 refined: skip-identical = size + sha1 always, every size)`. Not started.
 - **Milestone:** M4 ([index.md](../index.md))
 - **Depends on:** [T010](T010-transfer-engine-core.md) (Download spec + sha1 integrity, landed), [T012](T012-bridge-surface-app-shell.md) (bridge enqueue_download, landed), [T015](T015-transfer-ux-directory-transfers.md) (drop-enqueue rides picker seams, landed), [T025](T025-editions-capabilities-config.md) (settings/config surface), [T014](T014-browse-ui-cache-rules.md) (browse rows carry size/sha1 for the dedupe check).
 
@@ -27,8 +27,13 @@ per-download override selector. **NEVER a silent baked-in default.**
      mid-transfer: a download whose destination question is unanswered must not hold an
      engine slot or stream bytes).
    - **Skip identical** — only a byte-identical existing file counts as "already have it".
-     Identity = same size, and (when cheap to get) matching sha1. A same-name DIFFERENT
-     file is a NEW question ("name.txt exists with different content — save as
+     Identity = same size AND matching sha1 — **ALWAYS, every file size** (user law 2026-12-08:
+     "small files skip-identical must never rely on size only — 2 MB near-duplicates would pile
+     up as `name (N).txt` without the collision guard"). B2 listings carry `contentSha1` for
+     every non-hidden version, so only the LOCAL file is hashed: < 100 MB is instant (a 2 MB
+     hash is milliseconds), larger files show an honest "comparing local copy…" moment sized
+     to the file (sha1 ~hundreds of MB/s); the decision dialog labels what was compared.
+     A same-name DIFFERENT file is a NEW question ("name.txt exists with different content — save as
      name (1).txt / overwrite / cancel"), never auto-skipped.
    - **Always save-as-new** — never overwrite: colliding names get the next free
      `name (N).ext`; the transfer view names the chosen target honestly.
@@ -49,15 +54,11 @@ per-download override selector. **NEVER a silent baked-in default.**
 
 ## Open questions (user owns)
 
-- Does "Skip identical" hash the local file (slow for big ones) or trust size-only with
-  a sha1 spot-check? Default proposal: size + sha1 only when the listing's sha1 is
-  available AND the file is < ~100 MB; bigger files size-only with a "verified size
-  only" label in the decision dialog.
-- Where does the override selector live for directory downloads — one selector for the
-  whole directory, or per-child on collision only? Default proposal: one selector on
-  the directory confirm; collisions still list per-child when Ask is chosen.
-- Default destination policy (remember last, per-bucket subfolder?) — T014 settings
-  surface shape decides; not a dedupe concern.
+~~All three ANSWERED 2026-12-08 (user confirms defaults, #5 refined):~~
+- ~~Skip-identical hashing~~ → **size + sha1 ALWAYS** (no size-only band; see law above).
+- Directory override selector: one selector on the directory confirm; collisions still list
+  per-child when Ask is chosen. **CONFIRMED.**
+- Destination policy: remember-last, details ride the T014 settings surface. **CONFIRMED.**
 
 ## Slices (proposal — user to confirm/renumber)
 

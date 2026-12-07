@@ -80,3 +80,7 @@ Users can add/edit/select/remove B2 connections non-technically (plan §7), incl
   the loud D4 note ("keyring unavailable — using a passphrase-encrypted file vault"), secret
   never plaintext in `credentials.enc`; NullVault refuses with the loose-connection law; a live
   bus boots non-degraded. Closes the T012 "degraded surfacing not live-proven" deferral.
+
+- [x] `vault_status` rerun PASSED (2026-12-08, keyring available+unlocked on the desktop — probe
+  answered instantly, no prompt): backend = `keyring`, degraded = `None`, `passphrase_required` = false.
+  The S3 keyring-dependent live gate is now unblocked for its next scheduled burst.
