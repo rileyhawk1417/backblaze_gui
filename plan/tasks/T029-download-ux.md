@@ -138,3 +138,49 @@ settled rerun) · bridge 18 · b2-client 50 · clippy 0 · fmt clean.
 
 Deferred to slice 3/4: directory planning (per-child resolution, apply-to-all) and the
 Transfers-view skipped-children decision.
+
+## Slice 3 — LANDED (2026-12-08, `7e0bc50`)
+
+The planned directory download: folder rows gain **Download folder…** (popover verb, s3
+scope), the dialog plans per child, and the enqueue takes a decision per key:
+
+- **Engine** (`crates/app-core/src/engine_surface.rs`): `preview_download_directory`
+  maps the cached subtree through the SAME mirror walk the enqueue uses (shared
+  `mirror_rel` numbering — the preview rels ARE the written rels; sanitize-collision
+  test proves `a_b.txt` → `a_b-1.txt` in-order). `enqueue_download_directory_planned`
+  takes `decisions: HashMap<key, DirectoryChildAction>` — Download/Skip/SaveAsNew/
+  Overwrite; every walked key must carry a decision or the plan refuses loud ("the
+  folder view changed while you were deciding… Reopen the dialog", no jobs, no batch).
+  Skipped children enqueue nothing, write nothing, register no job row — the skipped
+  count rides the batch name ("N skipped (already had them)"). Save-as-new re-mints
+  ENGINE-side via `next_free_dest` (`stem (N).ext`, dot-at-0 respected) frozen at the
+  enqueue; the minted rel joins the walk's taken set so a literal `"a (1).txt"` key can
+  never land on a minted path; the job display name is the minted LOCAL name. All-skips
+  → `batch_id: None`. Legacy `enqueue_download_directory` delegates with `decisions:
+  None` (never asks, empty-cache refusal kept).
+- **Bridge** (`transfer_surface.rs`): `DirectoryDownloadPreviewDto` (children with
+  rel_path/fileId/contentLength→BigInt/sha1), `DirectoryChildActionDto` + decisions
+  vec → map, `EnqueuedDirectoryDownloadDto` (`batchId: BigInt?`).
+- **Flutter**: `AppState.previewDownloadDirectory/enqueueDownloadDirectoryPlanned`
+  (BridgeError → loud engineError); the dialog `showDirectoryDownloadConfirm` gets the
+  preview injected by the page (engine errors surface in the page banner first);
+  destination remember-last fires only after a successful enqueue; gate = the global
+  Downloads card mapped (ask/skipIdentical/saveAsNew; overwrite has no card value) with
+  per-row pre-answers in ask mode that NEVER hash and never write the global card;
+  identity still size+sha1 at every size (<4 MiB sync), a same-name DIFFERENT file is
+  always a NEW per-child question (skip/overwrite/save-as-new answers, Cancel closes
+  with zero jobs); >50 rows show an honesty line and the gate decides the tail too.
+- **Verb** (`RowVerb.downloadDirectory`, "Download folder…", folder rows only).
+
+Tests: engine_surface 5 new (skip+batch-name, undecided-key loud refusal leaves no
+batch, save-as-new mint frozen at enqueue `a (2).txt`, all-skip `batch_id: None`,
+preview mirrors rels with `-1` numbering); `download_directory_confirm_test.dart` 10
+(plain enqueue + remember-last, empty-destination disabled, empty-preview honest copy,
+save-as-new display-only mint, skip-identical size+sha1, pre-answer no-hash no-popup,
+question dialog save-as-new, cancel = zero enqueues+writes, overwrite gate, 52-children
+honesty line); storage_page folder-popover verb assert. Baselines: flutter **+108** ·
+app-core **196** · bridge 18 · b2-client 50 · clippy 0 (pre-existing harness warnings
+untouched) · fmt clean · analyzer clean.
+
+Deferred to slice 4: the Transfers-view skipped-children presentation decision (batch
+name already carries the count).

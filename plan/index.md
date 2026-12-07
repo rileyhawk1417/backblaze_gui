@@ -75,7 +75,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 | [T020](tasks/T020-quota-usage-display.md) | Quota / usage display | not-started | T007, T014 |
 | [T021](tasks/T021-previews-thumbnails.md) | Previews / thumbnails (stretch) | not-started | T014, T011 |
 | [T028](tasks/T028-recycle-bin.md) | Recycle bin (trash mode, timed server-side purge, restore) | slices 1–3 **landed 2026-12-08** (s1 typed lifecycle `6e36267`/`3572456`, s2 walker+capability `5f837b7`, s3 TrashMove engine `35abcb5` + bridge verbs `48ec786`) + **s1 wire law LIVE** (`29282fb`: b2_get_bucket RETIRED server-side — one-bucket read rides list_buckets+bucketId; lifecycle round trip proven live, contract doc updated); slice-4 UI awaits design pass | T014, T016, T017 |
-| [T029](tasks/T029-download-ux.md) | Download UX (destination + dedupe settings gate) | s1+s2 **done**: gate config + Downloads card (`4a76765`), single-file dialog + enqueue-time collision gate + trash polish (`0035c0a`); s3 directory planning + s4 transfers-skipped decision remain | T010, T012, T015, T014, T025 |
+| [T029](tasks/T029-download-ux.md) | Download UX (destination + dedupe settings gate) | s1–s3 **done**: gate config + Downloads card (`4a76765`), single-file dialog + enqueue-time collision gate + trash polish (`0035c0a`), planned directory download — preview + per-child enqueue gate (`7e0bc50`); s4 transfers-skipped decision remains | T010, T012, T015, T014, T025 |
 
 ### M5 — Phase 5: Android
 
