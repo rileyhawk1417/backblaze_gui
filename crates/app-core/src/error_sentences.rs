@@ -61,6 +61,14 @@ pub fn sentence_for(code: &str) -> String {
         "transaction_cap_exceeded" => {
             "This account hit its daily transfer limit — try again after the reset.".to_owned()
         }
+        // The download/Class-C cap wall (T028 live finding: it also halts
+        // b2_copy_file) — downloads wait, nothing is lost, retries succeed
+        // after Backblaze's reset.
+        "download_cap_exceeded" => {
+            "Backblaze has cut us off until your daily download cap resets — usually by \
+             midnight UTC. Finishing transfers waits; nothing is lost."
+                .to_owned()
+        }
         "too_many_requests" => {
             "Backblaze is asking us to slow down — wait a moment and try again.".to_owned()
         }
@@ -95,6 +103,15 @@ mod tests {
     }
 
     #[test]
+    fn download_cap_has_its_own_reset_sentence() {
+        assert_eq!(
+            sentence_for("download_cap_exceeded"),
+            "Backblaze has cut us off until your daily download cap resets — usually by \
+             midnight UTC. Finishing transfers waits; nothing is lost."
+        );
+    }
+
+    #[test]
     fn unknown_codes_fall_back_preserving_the_code() {
         let s = sentence_for("some_brand_new_code");
         assert!(s.contains("some_brand_new_code"), "the code must survive");
@@ -103,7 +120,13 @@ mod tests {
 
     #[test]
     fn codes_never_crash_and_never_go_blank() {
-        for code in ["", "ok", "unauthorized", "storage_cap_exceeded"] {
+        for code in [
+            "",
+            "ok",
+            "unauthorized",
+            "storage_cap_exceeded",
+            "download_cap_exceeded",
+        ] {
             assert!(!sentence_for(code).trim().is_empty());
         }
     }

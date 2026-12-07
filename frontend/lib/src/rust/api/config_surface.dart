@@ -29,6 +29,14 @@ Future<String?> getConfig({required String key}) =>
 Future<void> setConfig({required String key, String? value}) =>
     RustLib.instance.api.crateApiConfigSurfaceSetConfig(key: key, value: value);
 
+/// Read the persisted cap in bytes (`None` = unset).
+Future<BigInt?> getDailyDownloadCap() =>
+    RustLib.instance.api.crateApiConfigSurfaceGetDailyDownloadCap();
+
+/// Persist the cap in bytes (`None` clears it).
+Future<void> setDailyDownloadCap({BigInt? capBytes}) => RustLib.instance.api
+    .crateApiConfigSurfaceSetDailyDownloadCap(capBytes: capBytes);
+
 /// The gate mode as Dart sees it. Missing/unknown stored value = Ask —
 /// mirrored from app-core (`config::DownloadCollision::parse_pref`) so the
 /// gate never silently skips or overwrites.

@@ -1,7 +1,9 @@
 import 'package:backblaze_gui/pages/connection_page.dart';
 import 'package:backblaze_gui/src/rust/api/app_surface.dart';
+import 'package:backblaze_gui/src/rust/api/transfer_surface.dart' as transfer;
 import 'package:backblaze_gui/src/rust/api/vault_surface.dart' as vault;
 import 'package:backblaze_gui/state/app_state.dart';
+import 'package:backblaze_gui/util/format.dart';
 import 'package:flutter/material.dart';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -52,6 +54,8 @@ class FakeAppState extends AppState {
     this.testProfile,
     this.testBuckets = const [],
     this.testUsage = const [],
+    this.testCap,
+    this.testCapHitDay,
   }) {
     savedConnections = rows;
     vaultStatus = vault.VaultStatusDto(
@@ -83,6 +87,29 @@ class FakeAppState extends AppState {
 
   /// Seed for the T030 usage card — the ledger rows the fake "reads".
   final List<UsageDayDto> testUsage;
+
+  /// T030 s2 seeds — the declared cap (bytes or unset) and a stamped
+  /// cap-hit day.
+  final BigInt? testCap;
+  final String? testCapHitDay;
+  final List<BigInt?> capWrites = [];
+
+  @override
+  Future<void> loadDailyCap() async {
+    dailyDownloadCapBytes = testCap;
+    capHitDay = testCapHitDay;
+    capLoaded = true;
+    capError = null;
+    notifyListeners();
+  }
+
+  @override
+  Future<bool> setDailyCap(BigInt? bytes) async {
+    capWrites.add(bytes);
+    dailyDownloadCapBytes = bytes;
+    notifyListeners();
+    return true;
+  }
 
   @override
   Future<void> refreshUsage() async {
@@ -511,5 +538,143 @@ void main() {
   testWidgets('usage card is honest when the ledger is empty', (tester) async {
     await _pump(tester, FakeAppState([_saved('a')], testProfile: _profile()));
     expect(find.text('No wire traffic recorded yet.'), findsOneWidget);
+  });
+
+  // ---- T030 s2 — declared cap, percent guardrails, cap-hit state
+
+  testWidgets(
+    'a declared cap renders the today percent with no guardrail below 80%',
+    (tester) async {
+      await _pump(
+        tester,
+        FakeAppState(
+          [_saved('a')],
+          testProfile: _profile(),
+          testUsage: [
+            _usageDay(utcDayStamp(DateTime.now()), 0, 100 * 1000000000),
+          ],
+          testCap: BigInt.from(250 * 1000000000),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.textContaining('40% of your 250 GB daily download cap'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Over 80%'), findsNothing);
+      expect(find.textContaining('Cap nearly gone'), findsNothing);
+    },
+  );
+
+  testWidgets('exactly 80% speaks the warn sentence, not the loud one', (
+    tester,
+  ) async {
+    await _pump(
+      tester,
+      FakeAppState(
+        [_saved('a')],
+        testProfile: _profile(),
+        testUsage: [_usageDay(utcDayStamp(DateTime.now()), 0, 8 * 1000000000)],
+        testCap: BigInt.from(10 * 1000000000),
+      ),
+    );
+    expect(
+      find.textContaining('80% of your 10 GB daily download cap'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Over 80% of the cap'), findsOneWidget);
+    expect(find.textContaining('Cap nearly gone'), findsNothing);
+    // One AppState per pump: the gate-card law reads on first build only,
+    // so a second pumpWidget with a new state silently re-uses this
+    // page's State and never re-loads — per-scenario cases instead.
+  });
+
+  testWidgets('95%+ speaks the loud sentence', (tester) async {
+    await _pump(
+      tester,
+      FakeAppState(
+        [_saved('a')],
+        testProfile: _profile(),
+        testUsage: [_usageDay(utcDayStamp(DateTime.now()), 0, 96 * 100000000)],
+        testCap: BigInt.from(10 * 1000000000),
+      ),
+    );
+    expect(
+      find.textContaining('96% of your 10 GB daily download cap'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Cap nearly gone'), findsOneWidget);
+  });
+
+  testWidgets(
+    'a cap-hit stamp renders the reset-wait state, not just an error line',
+    (tester) async {
+      await _pump(
+        tester,
+        FakeAppState(
+          [_saved('a')],
+          testProfile: _profile(),
+          testCap: BigInt.from(250 * 1000000000),
+          testCapHitDay: utcDayStamp(DateTime.now()),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.textContaining('Daily download cap hit today'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'an unset cap explains where the number comes from and offers the editor',
+    (tester) async {
+      await _pump(
+        tester,
+        FakeAppState([_saved('a')], testProfile: _profile()),
+      );
+      await tester.pump();
+      expect(
+        find.textContaining('Declare your daily download cap'),
+        findsOneWidget,
+      );
+      expect(find.text('Daily cap (GB)'), findsOneWidget);
+      expect(find.text('Save cap'), findsOneWidget);
+    },
+  );
+
+  testWidgets('saving a typed GB persists bytes at console units', (tester) async {
+    final state = FakeAppState([_saved('a')], testProfile: _profile());
+    await _pump(tester, state);
+    expect(find.text('Daily cap (GB)'), findsOneWidget);
+    // The editor sits at the card's bottom — scroll it into the hit-test
+    // area like a user before tapping.
+    await tester.drag(find.byType(ListView).first, const Offset(0, -600));
+    await tester.pump();
+    await tester.enterText(find.widgetWithText(TextField, 'Daily cap (GB)'), '250');
+    await tester.tap(find.text('Save cap'));
+    await tester.pump();
+    expect(state.capWrites.single, BigInt.from(250) * BigInt.from(1000000000));
+  });
+
+  testWidgets('a mid-flight cap failure stamps today via the event path', (
+    tester,
+  ) async {
+    final state = FakeAppState(
+      [_saved('a')],
+      testProfile: _profile(),
+      testCap: BigInt.from(250 * 1000000000),
+    );
+    await _pump(tester, state);
+    state.applyEngineEvent(
+      transfer.TransferEventDto_Failed(
+        jobId: BigInt.one,
+        error:
+            'b2 error 403 (download_cap_exceeded): Cap exceeded — no more '
+            'downloads until tomorrow.',
+      ),
+    );
+    await tester.pump();
+    expect(state.capHitDay, utcDayStamp(DateTime.now()));
   });
 }

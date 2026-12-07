@@ -35,6 +35,16 @@ extension NumPad on int {
   String toLeftPaddedString(int width) => toString().padLeft(width, '0');
 }
 
+/// UTC day key matching the daily_usage ledger's `day` TEXT PRIMARY KEY
+/// (`YYYY-MM-DD`). The card's "Today" label, the cap editor and the cap-hit
+/// stamp must all agree on it (T030).
+String utcDayStamp(DateTime local) {
+  final utc = local.toUtc();
+  return '${utc.year.toLeftPaddedString(4)}-'
+      '${utc.month.toLeftPaddedString(2)}-'
+      '${utc.day.toLeftPaddedString(2)}';
+}
+
 // --- T028 s4 / T029 honesty helpers: the purge window is server-side
 // timing, so every surface shows it as
 // `≈ <relative — date>` ("in 3 days — Dec 12", "today — Dec 9",

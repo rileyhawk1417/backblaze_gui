@@ -652,6 +652,10 @@ class _UsageSection extends StatefulWidget {
 }
 
 class _UsageSectionState extends State<_UsageSection> {
+  final _gbField = TextEditingController();
+  bool _saving = false;
+  bool _prefilled = false;
+
   @override
   void initState() {
     super.initState();
@@ -660,6 +664,32 @@ class _UsageSectionState extends State<_UsageSection> {
         if (mounted) widget.state.refreshUsage();
       });
     }
+    // The cap rides the same gate-card law: one read on first build; writes
+    // re-read through [AppState.setDailyCap].
+    if (!widget.state.capLoaded && !widget.state.capLoading) {
+      WidgetsBinding.instance.addPostFrameCallback((_) async {
+        await widget.state.loadDailyCap();
+        if (mounted) _syncGbField();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _gbField.dispose();
+    super.dispose();
+  }
+
+  /// Prefill the GB field from the read-back cap exactly once.
+  void _syncGbField() {
+    if (_prefilled) return;
+    final cap = widget.state.dailyDownloadCapBytes;
+    setState(() {
+      _gbField.text = cap == null
+          ? ''
+          : (cap ~/ BigInt.from(1000000000)).toString();
+      _prefilled = true;
+    });
   }
 
   @override
@@ -697,6 +727,8 @@ class _UsageSectionState extends State<_UsageSection> {
                   "true usage in your web console — apps can't read that.",
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
+                const SizedBox(height: 10),
+                _buildCapBlock(context, days),
               ],
             ),
           ),
@@ -705,15 +737,136 @@ class _UsageSectionState extends State<_UsageSection> {
     );
   }
 
+  /// T030 s2 — the declared daily download cap, percent guardrails
+  /// (warn ≥80%, loud ≥95%) and the cap-hit state. Guardrail sentences
+  /// carry the words — color alone must never be the message. GB means the
+  /// console's units (10⁹ bytes); the cap editor deals in whole GB.
+  Widget _buildCapBlock(BuildContext context, List<UsageDayDto> days) {
+    final state = widget.state;
+    final theme = Theme.of(context);
+    final today = utcDayStamp(DateTime.now());
+    final cap = state.dailyDownloadCapBytes;
+
+    final Widget reader;
+    if (!state.capLoaded) {
+      reader = Text('Reading your declared cap…', style: theme.textTheme.bodySmall);
+    } else if (cap == null) {
+      reader = Text(
+        "Declare your daily download cap (whole GB — from the Backblaze web "
+        "console's Caps & Alerts page) to see how close to the wall we are.",
+        style: theme.textTheme.bodySmall,
+      );
+    } else {
+      final gb = cap ~/ BigInt.from(1000000000);
+      final todayBytes = days
+          .where((d) => d.day == today)
+          .fold(BigInt.zero, (sum, d) => sum + d.downloadBytes);
+      final percent =
+          cap > BigInt.zero ? (todayBytes * BigInt.from(100)) ~/ cap : BigInt.zero;
+      final loud = percent >= BigInt.from(95);
+      final warn = !loud && percent >= BigInt.from(80);
+      final hitToday = state.capHitDay == today;
+      reader = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '$percent% of your $gb GB daily download cap',
+            style: loud
+                ? theme.textTheme.bodyLarge?.copyWith(color: theme.colorScheme.error)
+                : warn
+                    ? theme.textTheme.bodyLarge?.copyWith(
+                        color: Colors.orange.shade800)
+                    : null,
+          ),
+          if (loud)
+            Text(
+              'Cap nearly gone — hold off big downloads until the reset.',
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+            ),
+          if (warn)
+            const Text('Over 80% of the cap — the wall is getting close.'),
+          if (hitToday)
+            Text(
+              'Daily download cap hit today — downloads and server-side copies wait '
+              "for Backblaze's reset (usually by midnight UTC). Nothing is lost.",
+              style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.error),
+            ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 6,
+      children: [
+        reader,
+        if (state.capError != null)
+          Text(
+            state.capError!,
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+          ),
+        Row(
+          children: [
+            SizedBox(
+              width: 140,
+              child: TextField(
+                controller: _gbField,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9]'))],
+                decoration: const InputDecoration(
+                  isDense: true,
+                  border: OutlineInputBorder(),
+                  labelText: 'Daily cap (GB)',
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.tonal(
+              onPressed: _saving ? null : () => _saveGb(),
+              child: const Text('Save cap'),
+            ),
+            if (widget.state.dailyDownloadCapBytes != null) ...[
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: _saving ? null : () => _clearCap(),
+                child: const Text('Clear'),
+              ),
+            ],
+          ],
+        ),
+      ],
+    );
+  }
+
+  /// Parse the typed GB (console units) to bytes and persist. Junk gives a
+  /// loud inline sentence, never a silent no-op.
+  Future<void> _saveGb() async {
+    final gb = int.tryParse(_gbField.text.trim());
+    if (gb == null) {
+      setState(() => widget.state.capError = 'Whole GB please — a number like 250.');
+      return;
+    }
+    setState(() => _saving = true);
+    await widget.state.setDailyCap(BigInt.from(gb) * BigInt.from(1000000000));
+    if (mounted) setState(() => _saving = false);
+  }
+
+  Future<void> _clearCap() async {
+    setState(() => _saving = true);
+    await widget.state.setDailyCap(null);
+    if (mounted) {
+      setState(() {
+        _saving = false;
+        _prefilled = false;
+        _gbField.text = '';
+      });
+    }
+  }
+
   /// The ledger's newest day gets "Today" when it is today (UTC, matching
   /// the db's day keys); older days render as their YYYY-MM-DD string.
   String _dayLabel(UsageDayDto d) {
-    final now = DateTime.now().toUtc();
-    final today =
-        '${now.year.toString().padLeft(4, '0')}-'
-        '${now.month.toString().padLeft(2, '0')}-'
-        '${now.day.toString().padLeft(2, '0')}';
-    return d.day == today ? 'Today' : d.day;
+    return d.day == utcDayStamp(DateTime.now()) ? 'Today' : d.day;
   }
 }
 

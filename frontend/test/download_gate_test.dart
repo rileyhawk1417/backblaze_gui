@@ -50,6 +50,14 @@ class FakeAppState extends AppState {
     usageLoaded = true;
   }
 
+  /// T030 s2 — the usage card's cap read lands in THIS test only as an
+  /// offline no-op: the gate card's own error path is what's under test,
+  /// and the fake must never touch the db bridge.
+  @override
+  Future<void> loadDailyCap() async {
+    capLoaded = true;
+  }
+
   @override
   Future<void> loadDownloadCollision() async {
     if (failRead) {

@@ -9,6 +9,12 @@ import '../src/rust/api/transfer_surface.dart' as transfer;
 import '../src/rust/api/trash_surface.dart' as trash;
 import '../src/rust/api/vault_surface.dart' as vault;
 import '../src/rust/api/versions_surface.dart' as versions;
+import '../util/format.dart' show utcDayStamp;
+
+/// T030 s2 — pref key for the UTC day the download-cap wall last hit.
+/// Rides the generic preferences seam (the cap itself is typed); the value
+/// is a `YYYY-MM-DD` day stamp.
+const capHitDayPrefKey = 'download.cap_hit_day';
 
 /// Slice-1 state: one live connection + the storage browser.
 ///
@@ -88,6 +94,17 @@ class AppState extends ChangeNotifier {
   List<UsageDayDto> usageLedger = [];
   bool usageLoaded = false;
   bool usageLoading = false;
+
+  /// T030 s2 — the user-declared daily download cap (bytes; null = unset,
+  /// read from the Backblaze console) plus the UTC day the cap wall last
+  /// hit us (`YYYY-MM-DD`). [capHitDay] is a state the card shows, not just
+  /// an error line: a mid-flight job failing with `download_cap_exceeded`
+  /// stamps today via [maybeStampCapHit].
+  BigInt? dailyDownloadCapBytes;
+  String? capHitDay;
+  bool capLoaded = false;
+  bool capLoading = false;
+  String? capError;
 
   /// T028 s4 — the observed recycle truth rides [BucketDto.recycleDays];
   /// a toggle flip errors here, loud, never silently. [recycleBusy] keeps
@@ -595,6 +612,9 @@ class AppState extends ChangeNotifier {
           unawaited(refreshUsage());
         }
       case transfer.TransferEventDto_Failed(:final jobId, :final error):
+        // T030 s2 — a mid-flight cap wall is a state, not just an error:
+        // stamp today so the usage card shows it.
+        maybeStampCapHit(error);
         _patchJob(
           jobId,
           state: transfer.JobStateDto.failed,
@@ -1397,6 +1417,68 @@ class AppState extends ChangeNotifier {
       usageLoading = false;
       notifyListeners();
     }
+  }
+
+  /// T030 s2 — read the declared cap + cap-hit day (gate-card pattern:
+  /// first build only; writes re-read through [setDailyCap]). A failed
+  /// surface shows loud in [capError], never throws into the shell.
+  Future<void> loadDailyCap() async {
+    if (capLoading) return;
+    capLoading = true;
+    notifyListeners();
+    try {
+      final cap = await config.getDailyDownloadCap();
+      final hit = await config.getConfig(key: capHitDayPrefKey);
+      dailyDownloadCapBytes = cap;
+      capHitDay = hit;
+      capLoaded = true;
+      capError = null;
+    } on BridgeError catch (e) {
+      capError = describeError(e);
+    } catch (e) {
+      capError = 'could not read the settings database: $e';
+    } finally {
+      capLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Persist the cap (bytes; null clears it), then re-read — observed
+  /// truth law, same as the collision gate. True only when the read-back
+  /// equals what was sent.
+  Future<bool> setDailyCap(BigInt? bytes) async {
+    try {
+      await config.setDailyDownloadCap(capBytes: bytes);
+      await loadDailyCap();
+      return capError == null && dailyDownloadCapBytes == bytes;
+    } on BridgeError catch (e) {
+      capError = describeError(e);
+    } catch (e) {
+      capError = 'could not save the cap: $e';
+    }
+    notifyListeners();
+    return false;
+  }
+
+  /// T030 s2 — a mid-flight job failing with the download-cap code stamps
+  /// today so the usage card shows the wall as state. The failure text is
+  /// the engine's raw rendered message (`b2 error 403 (code): …`) — the
+  /// code survives verbatim into events and history rows, so matching it
+  /// is exact. A stamp write failing is swallowed: the event itself already
+  /// surfaced loud, and the next cap failure retries the stamp.
+  void maybeStampCapHit(String errorText) {
+    if (!errorText.contains('download_cap_exceeded')) return;
+    final today = utcDayStamp(DateTime.now());
+    if (capHitDay == today) return;
+    capHitDay = today;
+    notifyListeners();
+    unawaited(() async {
+      try {
+        await config.setConfig(key: capHitDayPrefKey, value: today);
+      } catch (_) {
+        // best-effort by law; the in-memory day still shows the wall.
+      }
+    }());
   }
 
   Future<void> refreshBuckets() async {
