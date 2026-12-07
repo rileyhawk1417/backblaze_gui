@@ -136,6 +136,8 @@ pub(crate) struct DeleteBucketRequest {
 pub(crate) struct ListBucketsRequest {
     pub account_id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub bucket_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub bucket_types: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub start_bucket_name: Option<String>,
@@ -152,11 +154,4 @@ pub(crate) struct UpdateBucketRequest {
     /// the wire) = clear every rule. Never `Some(null)`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lifecycle_rules: Option<Vec<LifecycleRule>>,
-}
-
-#[derive(Serialize, Debug)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct GetBucketRequest {
-    pub account_id: String,
-    pub bucket_id: String,
 }
