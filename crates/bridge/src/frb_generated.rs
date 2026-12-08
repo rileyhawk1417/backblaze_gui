@@ -32,7 +32,7 @@ use crate::api::boundary_lab::*;
 use crate::api::transfer_surface::*;
 use crate::api::vault_surface::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
 
 // Section: boilerplate
@@ -43,7 +43,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -481922411;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1719364656;
 
 // Section: executor
 
@@ -3215,6 +3215,40 @@ fn wire__crate__api__config_surface__set_daily_download_cap_impl(
         },
     )
 }
+fn wire__crate__api__app_surface__set_data_root_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "set_data_root",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_dir = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::app_surface::BridgeError>((move || {
+                    let output_ok = crate::api::app_surface::set_data_root(api_dir)?;
+                    std::result::Result::Ok(output_ok)
+                })(
+                ))
+            }
+        },
+    )
+}
 fn wire__crate__api__config_surface__set_download_collision_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -4774,8 +4808,9 @@ fn pde_ffi_dispatcher_primary_impl(
 66 => wire__crate__api__boundary_lab__progress_stream_impl(port, ptr, rust_vec_len, data_len),
 67 => wire__crate__api__config_surface__set_config_impl(port, ptr, rust_vec_len, data_len),
 68 => wire__crate__api__config_surface__set_daily_download_cap_impl(port, ptr, rust_vec_len, data_len),
-69 => wire__crate__api__config_surface__set_download_collision_impl(port, ptr, rust_vec_len, data_len),
-70 => wire__crate__api__app_surface__usage_days_impl(port, ptr, rust_vec_len, data_len),
+69 => wire__crate__api__app_surface__set_data_root_impl(port, ptr, rust_vec_len, data_len),
+70 => wire__crate__api__config_surface__set_download_collision_impl(port, ptr, rust_vec_len, data_len),
+71 => wire__crate__api__app_surface__usage_days_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -4792,7 +4827,7 @@ fn pde_ffi_dispatcher_sync_impl(
         54 => wire__crate__api__app_surface__get_app_capabilities_impl(ptr, rust_vec_len, data_len),
         60 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
         64 => wire__crate__api__boundary_lab__next_page_after_impl(ptr, rust_vec_len, data_len),
-        71 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
+        72 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -7039,7 +7074,7 @@ mod io {
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
-    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate
@@ -7123,7 +7158,7 @@ mod web {
     };
     use flutter_rust_bridge::for_generated::wasm_bindgen;
     use flutter_rust_bridge::for_generated::wasm_bindgen::prelude::*;
-    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
+    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate

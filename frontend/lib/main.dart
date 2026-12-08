@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 
 import 'boundary_lab.dart';
 import 'pages/connection_page.dart';
@@ -9,6 +10,7 @@ import 'pages/storage_page.dart';
 import 'pages/trash_page.dart';
 import 'pages/transfers_page.dart';
 import 'state/app_state.dart';
+import 'src/rust/api/app_surface.dart' show setDataRoot;
 import 'src/rust/frb_generated.dart';
 
 // T002: RUN_BOUNDARY_LAB=true turns the app into a self-driving probe
@@ -21,11 +23,32 @@ const _labAutoRun = bool.fromEnvironment(
 
 Future<void> main() async {
   await RustLib.init();
+  await _initAppDataRoot();
   if (_labAutoRun) {
     final code = await runBoundaryLabAuto();
     exit(code);
   }
   runApp(const BackblazeGuiApp());
+}
+
+/// T022 s1 — android data-dir seam. Android has no `$HOME`, so boot must
+/// hand the Rust side its app-private data dir BEFORE anything reads the
+/// db or the vault — this runs ahead of `runApp`, so the AppState boot
+/// path (the connection page's first bridge call) always finds the root
+/// already declared. Desktop keeps the XDG derivation (unset override).
+/// A failure here is logged, not swallowed silently: the db open that
+/// follows still fails loud with its own sentence.
+Future<void> _initAppDataRoot() async {
+  if (!Platform.isAndroid) return;
+  final dir = await getApplicationSupportDirectory();
+  try {
+    await setDataRoot(dir: dir.path);
+  } catch (error) {
+    // Receipt-law friendly: debugPrint goes to logcat via the Dart side
+    // (visible with `flutter logs`).
+    debugPrint('[boot] setDataRoot(${dir.path}) failed: $error');
+    rethrow;
+  }
 }
 
 class BackblazeGuiApp extends StatelessWidget {

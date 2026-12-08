@@ -21,6 +21,24 @@ pub fn get_app_capabilities() -> AppCapabilitiesDto {
     AppCapabilitiesDto::from(AppCapabilities::default())
 }
 
+/// T022 s1 — the android data-dir seam. The host (Dart boot, before any
+/// db/vault use) sends its app-private files dir; app-core serves every
+/// data-root consumer (`app.db`, the vault fallback file) under it from
+/// then on. Same-path re-sets are accepted (hot restart); a conflicting
+/// second root is a loud error at the boundary, never a silent re-point.
+pub fn set_data_root(dir: String) -> Result<(), BridgeError> {
+    let path = std::path::PathBuf::from(&dir);
+    if !path.is_absolute() {
+        return Err(BridgeError::Local {
+            message: format!("data root must be absolute, got \"{dir}\""),
+        });
+    }
+    app_core::app_dirs::set_app_data_root(&path).map_err(|e| BridgeError::Local {
+        message: format!("set data root: {e}"),
+    })?;
+    Ok(())
+}
+
 /// One UTC day of app-counted wire usage (T030 s1). B2 exposes no usage or
 /// caps API for normal accounts — this is what THE APP sent, additive per
 /// completed settle (the db layer's ledger law; absent day = no traffic).
@@ -376,6 +394,18 @@ mod tests {
                 assert_eq!(retry_after, None);
             }
             other => panic!("expected B2 variant, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn set_data_root_law_relative_loud_rejects() {
+        // Relative path: loud at this seam (the host must not be able to
+        // accidentally point the whole app at a cwd-relative dir).
+        let err = set_data_root("relative/dir".to_string()).unwrap_err();
+        match err {
+            BridgeError::Local { message } => assert!(message.starts_with("data root must be absolute, got"),
+                "{message}"),
+            other => panic!("expected Local variant, got {other:?}"),
         }
     }
 

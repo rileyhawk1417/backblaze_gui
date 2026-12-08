@@ -19,6 +19,14 @@ part 'app_surface.freezed.dart';
 AppCapabilitiesDto getAppCapabilities() =>
     RustLib.instance.api.crateApiAppSurfaceGetAppCapabilities();
 
+/// T022 s1 — the android data-dir seam. The host (Dart boot, before any
+/// db/vault use) sends its app-private files dir; app-core serves every
+/// data-root consumer (`app.db`, the vault fallback file) under it from
+/// then on. Same-path re-sets are accepted (hot restart); a conflicting
+/// second root is a loud error at the boundary, never a silent re-point.
+Future<void> setDataRoot({required String dir}) =>
+    RustLib.instance.api.crateApiAppSurfaceSetDataRoot(dir: dir);
+
 /// Recent usage days, newest first. Reads the app database directly —
 /// durable like history; never needs a live connection.
 Future<List<UsageDayDto>> usageDays({required int days}) =>
