@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'boundary_lab.dart';
@@ -22,6 +23,7 @@ const _labAutoRun = bool.fromEnvironment(
 );
 
 Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
   await RustLib.init();
   installPanicHook();
   await _initAppDataRoot();
@@ -29,6 +31,7 @@ Future<void> main() async {
     final code = await runBoundaryLabAuto();
     exit(code);
   }
+  _startRuntimeService();
   runApp(const BackblazeGuiApp());
 }
 
@@ -50,6 +53,21 @@ Future<void> _initAppDataRoot() async {
     debugPrint('[boot] setDataRoot(${dir.path}) failed: $error');
     rethrow;
   }
+}
+
+/// T022 s3 — foreground-service skeleton. Boot asks the platform to start
+/// the FGS that will eventually host the engine; a start failure logs and
+/// continues boot (item 6 later makes the degradation loud, so a blocked
+/// start can never silently cost transfers).
+void _startRuntimeService() {
+  if (!Platform.isAndroid) return;
+  const channel = MethodChannel('dev.seanriley.backblaze_gui/runtime');
+  channel
+      .invokeMethod<bool>('startRuntimeService')
+      .catchError((Object error) {
+    debugPrint('[boot] runtime service start failed: $error');
+    return false;
+  });
 }
 
 class BackblazeGuiApp extends StatelessWidget {
