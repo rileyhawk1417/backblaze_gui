@@ -516,16 +516,25 @@ void main() {
   testWidgets('usage card speaks the ledger and its honest explainer', (
     tester,
   ) async {
+    // Fixture day is a FIXED PAST date on purpose: the card labels the
+    // current UTC day "Today" (_dayLabel), so a "today"-relative fixture
+    // de-labels itself at the UTC midnight boundary and the raw-day finder
+    // goes 0 (the 2026-12-08 flake). Also assert the Today branch honestly:
+    // a same-day row must render "Today", not the raw stamp.
     await _pump(
       tester,
       FakeAppState(
         [_saved('a')],
         testProfile: _profile(),
-        testUsage: [_usageDay('2026-12-08', 10, 2560)],
+        testUsage: [
+          _usageDay('2026-11-30', 10, 2560),
+          _usageDay(utcDayStamp(DateTime.now()), 3, 1),
+        ],
       ),
     );
     expect(find.text('Wire usage (this app)'), findsOneWidget);
-    expect(find.textContaining('2026-12-08'), findsOneWidget);
+    expect(find.textContaining('2026-11-30'), findsOneWidget);
+    expect(find.textContaining('Today:'), findsOneWidget);
     expect(find.textContaining('↑ 10 B'), findsOneWidget);
     expect(find.textContaining('↓ 2.5 KiB'), findsOneWidget);
     expect(
