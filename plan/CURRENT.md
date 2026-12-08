@@ -29,7 +29,7 @@ Board swept `33474ee`. T015 e2e CLOSED 2026-12-08 with byte-exact proof: 411 fix
 
 **Cut 2026-12-09 (audit):** T028 leg machinery retired — waiter loop dead (7+ systemic early-deaths, diagnosis abandoned), probe object 404'd (fixture drift), scheduled observer deleted. Restore-trust + lifecycle roundtrip stood live-captured on 2026-12-08; timing observation stays a doc-sourced `≈` (see T028 audit + contract cut note). T028 is COMPLETE.
 
-**Next (pending user calls):** push (origin `2fa8af8`, ~100 ahead) · **T030 slice 3 — user green-lit 2026-12-09 (console scrape lane, see task file)** · T013 keyring unlock is still the user's key-turn.
+**Next (pending user calls):** push (origin `2fa8af8`, ~100 ahead) · **T030 slice 3 — ON HOLD 2026-12-09 (user reviewing lanes A/B/C: in-product scrape vs harness-only vs usage-reports)** · T013 keyring unlock is still the user's key-turn.
 
 **Pointers:** `plan/index.md` board (swept) · `plan/tasks/T015-transfer-ux-directory-transfers.md`
 (411 finding) · `plan/tasks/T028-recycle-bin.md` (remaining legs) · memory:
