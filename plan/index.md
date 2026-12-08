@@ -70,7 +70,7 @@ Status legend: `not-started` / `in-progress` / `done` / `superseded`.
 |---|---|---|---|
 | [T016](tasks/T016-copy-move-rename.md) | Copy / move / rename + multi-object fan-out | **done — engine + UI all landed**: slices 1+2+3 (92aa95c, df7e80a, 57d3da0), UI 4a/4b/4c (drill-down+popover, verb dialogs, batch rows on Transfers), cache-drop freshness gate; Leg W finding (batch view shrinks to 1) FIXED `838a875` — recovering boots adopt settled children from persisted spec + history outcome, live phase1-rerun passes (kids=5, DIR-RESUMED) | T014, T007 |
 | [T017](tasks/T017-version-history-restore.md) | Version history, restore, permanent delete | **done — backend + production UI + LIVE verification 2026-12-08** (slices 1+2+3 `cd3c5bc`/`74e2779`; UI on storage page `83a6d7c`/`bf38894`, concept A row-expansion; live round trip `50ac996` examples/versions_live.rs — walk/restore-stacks/marker-rides-history/perm-delete-everything all proven on the real bucket). Superseded POC dropped `763863a` | T014, T007 |
-| [T018](tasks/T018-search.md) | Search (three-tier semantics) | not-started | T006, T014 |
+| [T018](tasks/T018-search.md) | Search (three-tier semantics) | tiers 1+2 LANDED (data `e7e37ef` + UI `2833a7e`); tier 3 deep search + polish remain | T006, T014 |
 | [T019](tasks/T019-sharing-links.md) | Sharing links | not-started | T007, T014 |
 | [T020](tasks/T020-quota-usage-display.md) | Quota / usage display | not-started | T007, T014 |
 | [T021](tasks/T021-previews-thumbnails.md) | Previews / thumbnails (stretch) | not-started | T014, T011 |
