@@ -29,7 +29,9 @@ Board swept `33474ee`. T015 e2e CLOSED 2026-12-08 with byte-exact proof: 411 fix
 
 **Cut 2026-12-09 (audit):** T028 leg machinery retired — waiter loop dead (7+ systemic early-deaths, diagnosis abandoned), probe object 404'd (fixture drift), scheduled observer deleted. Restore-trust + lifecycle roundtrip stood live-captured on 2026-12-08; timing observation stays a doc-sourced `≈` (see T028 audit + contract cut note). T028 is COMPLETE.
 
-**Next (pending user calls):** push (origin `2fa8af8`, ~100 ahead) · **T030 slice 3 — ON HOLD 2026-12-09 (user reviewing lanes A/B/C: in-product scrape vs harness-only vs usage-reports)** · T013 keyring unlock is still the user's key-turn.
+**Next (pending user calls):** push (origin `2fa8af8`, ~100 ahead) · **T030 slice 3 — ON HOLD 2026-12-09 (user reviewing lanes A/B/C: in-product scrape vs harness-only vs usage-reports)** · next desktop pick: T018 search / T019 sharing / T020 quota (all unblocked).
+
+**Closed 2026-12-09 morning (user present):** keyring unlock tails — ring alive+unlocked, `keyring_roundtrip_against_the_default_store` ran for real, app-core 201 green ×2 with the test participating, bridge 19, b2-client 51+18, vault_live 4 legs; T010+T013 tails closed on evidence.
 
 **Pointers:** `plan/index.md` board (swept) · `plan/tasks/T015-transfer-ux-directory-transfers.md`
 (411 finding) · `plan/tasks/T028-recycle-bin.md` (remaining legs) · memory:

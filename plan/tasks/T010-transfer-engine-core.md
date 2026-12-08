@@ -16,7 +16,7 @@
 - `JobSpec::Download` gained `bucket_id` (metadata for the record; the wire op still goes by file_id alone) → bridge FFI + Dart call sites updated + FRB regen.
 - `db/shared.rs`: `SharedDb` — ONE `app.db` per process (vault + history + T011 checkpoints), lazy open, **open failure is not cached** (retryable next call), `DbAccessError<E>` = Open|Poisoned|Inner(E) preserving caller error taxonomy (vault restore re-maps `Inner(RestoreError::Auth)` to the B2 connection error). Bridge uses `with_sql` (D1: bridge cannot name rusqlite).
 - `vault_surface.rs` shed its private db handle; all sites → `shared_db().with_sql(...)`; new `db_access` mapper.
-- New tests: 4 engine sink tests (exactly-one-row settle, queued-cancel row + paused-no-row, error text carried, requeue records every run engine-side) + 3 db tests (upsert last-wins + live-row cleanup, error column round-trip, ledger upsert). 88 lib green (keyring roundtrip passed isolated early evening; suite deferred it later when the idle desktop locked the ring — re-run on return).
+- New tests: 4 engine sink tests (exactly-one-row settle, queued-cancel row + paused-no-row, error text carried, requeue records every run engine-side) + 3 db tests (upsert last-wins + live-row cleanup, error column round-trip, ledger upsert). 88 lib green (keyring roundtrip passed isolated early evening; suite deferred it later when the idle desktop locked the ring — **rerun CLOSED 2026-12-09: suite 201 green ×2 with the keyring test actually participating, ring alive+unlocked, no prompt; T013 receipt)**.
 - Gates: clippy zero, fmt clean, bridge 16, b2-client 43+18, flutter analyze clean / 23 tests / linux debug build.
 
 **Completed slice 1 — 2026-12-02:**
