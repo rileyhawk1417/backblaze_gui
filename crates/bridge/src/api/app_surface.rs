@@ -39,6 +39,49 @@ pub fn set_data_root(dir: String) -> Result<(), BridgeError> {
     Ok(())
 }
 
+/// D2.a item 1 — global panic hook → logcat. Panics are caught at the FRB
+/// boundary (T002 spike, boundary-panic probe), but caught means silent
+/// unless something speaks. This hook prints a stable marker first so a
+/// `logcat | grep rust-panic` sees every Rust panic that ever ran, service
+/// or app, then chains the platform default (test output keeps its shape).
+/// Idempotent: install is OnceLock'd, repeat calls are a no-op returning
+/// Ok — boot ordering (Dart calls this right after RustLib.init) must not
+/// depend on which surface reaches it first.
+#[flutter_rust_bridge::frb(sync)]
+pub fn install_panic_hook() -> Result<(), BridgeError> {
+    let _ = PANIC_HOOK.get_or_init(|| {
+        let default_hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            #[cfg(target_os = "android")]
+            // SAFETY: both CString values are valid nul-terminated utf8 (a
+            // payload's interior NULs are replaced first — a hook that
+            // panics aborts the process, so this path must be panic-free
+            // short of allocation failure), and the C-variadic print gets
+            // a matching "%s".
+            unsafe {
+                let tag = std::ffi::CString::new("b2bridge")
+                    .expect("log tag is a literal");
+                let msg = std::ffi::CString::new(
+                    format!("[rust-panic] {info}").replace('\0', "\u{2400}"),
+                )
+                .expect("interior nuls stripped above");
+                android_log_sys::__android_log_print(
+                    android_log_sys::LogPriority::ERROR as android_log_sys::c_int,
+                    tag.as_ptr(),
+                    b"%s\0".as_ptr() as *const android_log_sys::c_char,
+                    msg.as_ptr(),
+                );
+            }
+            #[cfg(not(target_os = "android"))]
+            eprintln!("[rust-panic] {info}");
+            default_hook(info);
+        }));
+    });
+    Ok(())
+}
+
+static PANIC_HOOK: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+
 /// One UTC day of app-counted wire usage (T030 s1). B2 exposes no usage or
 /// caps API for normal accounts — this is what THE APP sent, additive per
 /// completed settle (the db layer's ledger law; absent day = no traffic).
@@ -395,6 +438,23 @@ mod tests {
             }
             other => panic!("expected B2 variant, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn panic_hook_installs_idempotently_and_boundaries_stay_catchable() {
+        // Install twice: the second call rides the OnceLock and is a no-op
+        // (boot-ordering law: whichever surface gets there first wins).
+        install_panic_hook().expect("first install ok");
+        install_panic_hook().expect("second install ok — idempotent");
+        // The chained default keeps the boundary behaviour exactly as the
+        // T002 spike proved it: panics stay catchable, process stays up.
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
+            super::super::boundary_lab::panic_step,
+        ));
+        assert!(
+            caught.is_err(),
+            "boundary panic must remain catchable after the hook installs"
+        );
     }
 
     #[test]

@@ -27,6 +27,17 @@ AppCapabilitiesDto getAppCapabilities() =>
 Future<void> setDataRoot({required String dir}) =>
     RustLib.instance.api.crateApiAppSurfaceSetDataRoot(dir: dir);
 
+/// D2.a item 1 — global panic hook → logcat. Panics are caught at the FRB
+/// boundary (T002 spike, boundary-panic probe), but caught means silent
+/// unless something speaks. This hook prints a stable marker first so a
+/// `logcat | grep rust-panic` sees every Rust panic that ever ran, service
+/// or app, then chains the platform default (test output keeps its shape).
+/// Idempotent: install is OnceLock'd, repeat calls are a no-op returning
+/// Ok — boot ordering (Dart calls this right after RustLib.init) must not
+/// depend on which surface reaches it first.
+void installPanicHook() =>
+    RustLib.instance.api.crateApiAppSurfaceInstallPanicHook();
+
 /// Recent usage days, newest first. Reads the app database directly —
 /// durable like history; never needs a live connection.
 Future<List<UsageDayDto>> usageDays({required int days}) =>

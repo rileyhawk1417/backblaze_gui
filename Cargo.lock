@@ -215,6 +215,7 @@ dependencies = [
 name = "bridge"
 version = "0.1.0"
 dependencies = [
+ "android_log-sys",
  "anyhow",
  "app-core",
  "flutter_rust_bridge",

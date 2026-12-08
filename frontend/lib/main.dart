@@ -10,7 +10,7 @@ import 'pages/storage_page.dart';
 import 'pages/trash_page.dart';
 import 'pages/transfers_page.dart';
 import 'state/app_state.dart';
-import 'src/rust/api/app_surface.dart' show setDataRoot;
+import 'src/rust/api/app_surface.dart' show installPanicHook, setDataRoot;
 import 'src/rust/frb_generated.dart';
 
 // T002: RUN_BOUNDARY_LAB=true turns the app into a self-driving probe
@@ -23,6 +23,7 @@ const _labAutoRun = bool.fromEnvironment(
 
 Future<void> main() async {
   await RustLib.init();
+  installPanicHook();
   await _initAppDataRoot();
   if (_labAutoRun) {
     final code = await runBoundaryLabAuto();

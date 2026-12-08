@@ -43,7 +43,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1719364656;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 314369480;
 
 // Section: executor
 
@@ -2969,6 +2969,35 @@ fn wire__crate__api__simple__init_app_impl(
         },
     )
 }
+fn wire__crate__api__app_surface__install_panic_hook_impl(
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_sync::<flutter_rust_bridge::for_generated::SseCodec, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "install_panic_hook",
+            port: None,
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Sync,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            deserializer.end();
+            transform_result_sse::<_, crate::api::app_surface::BridgeError>((move || {
+                let output_ok = crate::api::app_surface::install_panic_hook()?;
+                std::result::Result::Ok(output_ok)
+            })())
+        },
+    )
+}
 fn wire__crate__api__boundary_lab__lab_resource_drop_count_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -4802,15 +4831,15 @@ fn pde_ffi_dispatcher_primary_impl(
 58 => wire__crate__api__transfer_surface__get_transfer_engine_impl(port, ptr, rust_vec_len, data_len),
 59 => wire__crate__api__vault_surface__get_vault_impl(port, ptr, rust_vec_len, data_len),
 61 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
-62 => wire__crate__api__boundary_lab__lab_resource_drop_count_impl(port, ptr, rust_vec_len, data_len),
-63 => wire__crate__api__transfer_surface__list_transfer_history_impl(port, ptr, rust_vec_len, data_len),
-65 => wire__crate__api__boundary_lab__panic_step_impl(port, ptr, rust_vec_len, data_len),
-66 => wire__crate__api__boundary_lab__progress_stream_impl(port, ptr, rust_vec_len, data_len),
-67 => wire__crate__api__config_surface__set_config_impl(port, ptr, rust_vec_len, data_len),
-68 => wire__crate__api__config_surface__set_daily_download_cap_impl(port, ptr, rust_vec_len, data_len),
-69 => wire__crate__api__app_surface__set_data_root_impl(port, ptr, rust_vec_len, data_len),
-70 => wire__crate__api__config_surface__set_download_collision_impl(port, ptr, rust_vec_len, data_len),
-71 => wire__crate__api__app_surface__usage_days_impl(port, ptr, rust_vec_len, data_len),
+63 => wire__crate__api__boundary_lab__lab_resource_drop_count_impl(port, ptr, rust_vec_len, data_len),
+64 => wire__crate__api__transfer_surface__list_transfer_history_impl(port, ptr, rust_vec_len, data_len),
+66 => wire__crate__api__boundary_lab__panic_step_impl(port, ptr, rust_vec_len, data_len),
+67 => wire__crate__api__boundary_lab__progress_stream_impl(port, ptr, rust_vec_len, data_len),
+68 => wire__crate__api__config_surface__set_config_impl(port, ptr, rust_vec_len, data_len),
+69 => wire__crate__api__config_surface__set_daily_download_cap_impl(port, ptr, rust_vec_len, data_len),
+70 => wire__crate__api__app_surface__set_data_root_impl(port, ptr, rust_vec_len, data_len),
+71 => wire__crate__api__config_surface__set_download_collision_impl(port, ptr, rust_vec_len, data_len),
+72 => wire__crate__api__app_surface__usage_days_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -4826,8 +4855,9 @@ fn pde_ffi_dispatcher_sync_impl(
         51 => wire__crate__api__boundary_lab__echo_caps_impl(ptr, rust_vec_len, data_len),
         54 => wire__crate__api__app_surface__get_app_capabilities_impl(ptr, rust_vec_len, data_len),
         60 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
-        64 => wire__crate__api__boundary_lab__next_page_after_impl(ptr, rust_vec_len, data_len),
-        72 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
+        62 => wire__crate__api__app_surface__install_panic_hook_impl(ptr, rust_vec_len, data_len),
+        65 => wire__crate__api__boundary_lab__next_page_after_impl(ptr, rust_vec_len, data_len),
+        73 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
