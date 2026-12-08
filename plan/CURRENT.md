@@ -7,8 +7,8 @@
 2. [x] POC-b: wire the `.so` into `frontend/android` (jniLibs prebuilt for the prototype; cargokit decision documented for T022 proper).
 3. [x] POC-c: own AVD `b2ui-prep-35` on port 5584 (deviation: API-36 x86_64 image — only ones provisioned; receipt in T022 file), flutter apk debug boots, RustLib init + one bridge call round-trips ON DEVICE.
 4. [x] POC-d (the real ask): headless Kotlin init — load .so, one FRB extern "C" call, one event, NO Flutter engine; logcat proof. Blocked >50 min → park for morning per block-and-move-on law.
-5. [ ] Machine tails: T028 waiter aliveness every tick (relaunch = documented setsid command ONLY); on cap reset record the reset convention into `docs/contract_b2_behaviour.md`; timing observer lands close-out docs itself.
-6. [ ] Morning handoff: night file complete, suites receipt, PUSH STILL HELD (user decision).
+5. [x] Machine tails — closed at sunrise with the outcome: watcher relaunched the waiter ×20 mechanically (ledger in the night file); cap reset NEVER observed (probe 403→404, http=200 ×0) so the contract line + restore leg stay parked; timing observer never armed (still scheduled, no-ops until armed). Morning owes the waiter early-death diagnosis — genuine setsid session leaders still died in their first sleep window, ×20 consecutive.
+6. [x] Morning handoff (06:29 CAT): night file has the "Morning handoff" section + full ledger; board rows T022/T028/T030 synced; PUSH STILL HELD (user decision).
 Why: the T028 restore leg died on the account's exhausted daily download cap
 (`b2_copy_file` → 403 `download_cap_exceeded`) and the UI had zero visibility of it.
 Research verdict: B2 has NO usage/caps API for normal accounts (caps = console-only;
