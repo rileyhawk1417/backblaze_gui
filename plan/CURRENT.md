@@ -31,6 +31,8 @@ Board swept `33474ee`. T015 e2e CLOSED 2026-12-08 with byte-exact proof: 411 fix
 
 **Next (pending user calls):** push (origin `2fa8af8`, ~100 ahead) · **T030 slice 3 — ON HOLD 2026-12-09 (user reviewing lanes A/B/C: in-product scrape vs harness-only vs usage-reports)** · next desktop pick: T018 search / T019 sharing / T020 quota (all unblocked).
 
+**Closed 2026-12-09 midday (user present):** T030 bookkeeping + live leg — contract-doc cap paragraph landed, task-file ticks + live-leg receipts, memory consolidated to project scope, AND the live pull exposed the download-lane ledger bug: settled downloads carried `total_bytes = 0` forever (s1 caveat 2, made real by job 50048). Fixed at the settle seam (received `bytes_done` rides history; engine-proven via CaptureSink + summary tests); upload lane verified live in `app.db` (`upload_bytes = 40568` = 4×10142). Suites app-core **203** · clippy 0 · fmt clean. Card's download lane counts from next app rebuild; one pull re-proves end-to-end when convenient.
+
 **Closed 2026-12-09 morning (user present):** keyring unlock tails — ring alive+unlocked, `keyring_roundtrip_against_the_default_store` ran for real, app-core 201 green ×2 with the test participating, bridge 19, b2-client 51+18, vault_live 4 legs; T010+T013 tails closed on evidence.
 
 **Pointers:** `plan/index.md` board (swept) · `plan/tasks/T015-transfer-ux-directory-transfers.md`

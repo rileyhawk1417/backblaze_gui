@@ -13,6 +13,7 @@ This file holds time-stable laws only. It is never a notebook: history and decis
 - After adding tests, never run the full suite blind — run the new tests individually first; fix any hang before the sweep.
 - Let builds and test cleanup settle before starting regression suites.
 - Capture the PID of anything you launch; manage and kill only by that PID, never by name or pattern. Long work runs detached with strict timeouts.
+- A launch command that errors may still have started the process — `ps`-verify before relaunching; duplicate instances are agent-caused, not tolerated.
 - Notes and evidence never live in /tmp — repo files or memory only (tmpfs burns on reboot).
 
 ## Commits and code

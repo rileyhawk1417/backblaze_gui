@@ -44,9 +44,9 @@ errors into loud, friendly state instead of a generic sentence.
   explainer sentence ("apps can't read that"). Suites: flutter **+111** · app-core
   **200** · bridge 18 · clippy -D warnings 0 · fmt/analyzer clean. **Honest caveats:**
   (1) retry double-moved bytes still count the final pass once (over-count per lane
-  attempt is invisible to the ledger — unchanged from the design note); (2) a download
+  attempt is invisible to the ledger — unchanged from the design note); (2) ~~a download
   planned with UNKNOWN size (planned total 0) under-counts — actual-receipt bytes would
-  fix it in s2+; (3) live numeric proof rides the T028 legs: the cap-blocked legs
+  fix it in s2+~~ **FIXED 2026-12-09 — see live-leg block below**; (3) live numeric proof rides the T028 legs: the cap-blocked legs
   landed no bytes today, so the first real numbers appear when the waiter's reset
   probe fires (upload+copy lanes).
 - [x] **Slice 2 — user cap + guardrails + sentences — LANDED 2026-12-08** (`497369a`):
@@ -72,16 +72,39 @@ errors into loud, friendly state instead of a generic sentence.
 - [ ] **Slice 3 (PARKED — user decision):** live caps/usage via the console scrape lane
   (account email+password in vault, TOTP possible, ToS surface). Only worth touching if
   the user asks for TRUE account-side numbers; app-counted truth is the default.
-- [ ] **Docs:** contract doc gains the cap-interaction line's UI sibling (what the app
-  shows when the cap wall appears). Board sweep on landing.
+- [x] **Docs:** contract doc gains the cap-interaction line's UI sibling (what the app
+  shows when the cap wall appears) — LANDED 2026-12-09 under the T028 restore-trust
+  bullet; board sweep rides the task-file commit.
+
+## Live-leg receipt (2026-12-09 — real push/pull of MANIFEST.md)
+
+- **Upload lane counts live:** 4 settles of 10142 B → `daily_usage` 2026-12-08
+  `upload_bytes = 40568` (sqlite read of `app.db`, exactly 4× the settled rows).
+- **Download lane bug proven then fixed:** the real pull (job 50048, MANIFEST.md,
+  10142 B received) settled `completed` with `total_bytes = 0` — s1 caveat (2) made
+  real. Root cause: `summary_of` filled downloads from `spec.bytes_total()` (planned
+  0 by law). Fix (engine/history.rs + core.rs settle sites): the settle now carries
+  the engine's absorbed `bytes_done` — the Downloaded receipt's received size — so
+  history keeps truth; 0 stays 0 only when no settled count exists (hostless). Tests:
+  summary-level (completed download carries received size, 0-fallback honesty) +
+  engine end-to-end via CaptureSink (fake DownloadFile settle → row total 25 B).
+  Suites: app-core **203** (+2) · clippy -D warnings 0 · fmt clean. The running app
+  picks it up on next rebuild; ledger counting for future pulls is proven at engine
+  level — one post-rebuild pull re-proves it end-to-end when convenient.
 
 ## Done-conditions
 
-- [ ] Usage card shows nonzero real numbers after a live transfer (the T028 legs count!)
-- [ ] Cap unset → card stays pure-usage; cap set → % + threshold colors unit-tested
-- [ ] `download_cap_exceeded` maps to the reviewed sentence (unit test pins it)
-- [ ] Cap-hit-today state is proven by a fixture-mocked engine error, not only live
-- [ ] s1–s2 suites green: app-core + bridge + flutter tests, clippy 0, fmt, analyzer
+- [x] Usage card shows nonzero real numbers after a live transfer — upload lane
+  proven live (2026-12-08 `upload_bytes = 40568` in `app.db` after the MANIFEST.md
+  pushes); download lane fixed at the settle seam 2026-12-09 (receipt bytes ride
+  history now) — engine-proven, next real pull re-proves the card end-to-end
+- [x] Cap unset → card stays pure-usage; cap set → % + threshold colors unit-tested
+  (s2 tests pin the explainer copy, no-guardrail <80%, warn at exactly-80%, loud ≥95%)
+- [x] `download_cap_exceeded` maps to the reviewed sentence (unit test pins it)
+- [x] Cap-hit-today state is proven by a fixture-mocked engine error, not only live
+  (s2 receipt: mid-flight failed TransferEventDto_Failed stamps `capHitDay`)
+- [x] s1–s2 suites green: app-core + bridge + flutter tests, clippy 0, fmt, analyzer
+  (s2 landing receipt; re-proven live 2026-12-09 — app-core 201, bridge 19, flutter +118)
 
 ## Non-goals
 
