@@ -456,6 +456,7 @@ impl<E: TransferOpExecutor> EngineHandle<E> {
                 &record.spec,
                 job_id,
                 record.outcome.as_ref().expect("cancelled outcome just set"),
+                record.bytes_done,
             );
             drop(jobs);
             self.inner.history.record(&summary);
@@ -1828,7 +1829,7 @@ fn settle_completed<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: 
         );
         record.state = JobState::Done;
         record.outcome = Some(outcome.clone());
-        let summary = summary_of(&record.spec, job_id, &outcome);
+        let summary = summary_of(&record.spec, job_id, &outcome, record.bytes_done);
         self_publish(inner, job_id, from, JobState::Done);
         summary
     };
@@ -1856,7 +1857,7 @@ fn finish_cancelled<E: TransferOpExecutor>(inner: &Arc<EngineInner<E>>, job_id: 
         }
         record.state = JobState::Done;
         record.outcome = Some(outcome.clone());
-        summary_of(&record.spec, job_id, &outcome)
+        summary_of(&record.spec, job_id, &outcome, record.bytes_done)
     };
     self_publish(inner, job_id, JobState::Cancelling, JobState::Done);
     inner
@@ -1894,7 +1895,7 @@ fn finish_failed<E: TransferOpExecutor>(
         );
         record.state = JobState::Failed;
         record.outcome = Some(outcome.clone());
-        let summary = summary_of(&record.spec, job_id, &outcome);
+        let summary = summary_of(&record.spec, job_id, &outcome, record.bytes_done);
         self_publish(inner, job_id, from, JobState::Failed);
         summary
     };
@@ -1939,7 +1940,7 @@ pub(super) fn finish_paused_reconcile<E: TransferOpExecutor>(
         }
         record.state = JobState::Failed;
         record.outcome = Some(outcome.clone());
-        let summary = summary_of(&record.spec, job_id, &outcome);
+        let summary = summary_of(&record.spec, job_id, &outcome, record.bytes_done);
         self_publish(inner, job_id, JobState::Paused, JobState::Failed);
         summary
     };

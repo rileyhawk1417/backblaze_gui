@@ -28,7 +28,9 @@ pub struct TransferSummary {
     /// payload rode memory only.
     pub local_path: String,
     /// Planned total (spec bytes). The ledger's `bytes_done` differs on
-    /// partial work; history carries what was attempted.
+    /// partial work; history carries what was attempted. DOWNLOADS carry
+    /// the RECEIVED size at settle — a planned download total doesn't
+    /// exist (receipt-reported law).
     pub total_bytes: u64,
     /// `"completed"`, `"cancelled"` or `"failed"`.
     pub outcome: String,
@@ -102,8 +104,16 @@ impl TransferHistory for DbHistory {
 }
 
 /// Build the summary of a settled job. `job_id` and the outcome come from
-/// the engine's record; everything else from the spec.
-pub fn summary_of(spec: &JobSpec, job_id: u64, outcome: &JobOutcome) -> TransferSummary {
+/// the engine's record; everything else from the spec. `bytes_settled` is
+/// the engine's `bytes_done` at settle time — for a download that is the
+/// RECEIVED size (the only size truth a download ever has; planned total
+/// is 0 by law). 0 outside a settle context.
+pub fn summary_of(
+    spec: &JobSpec,
+    job_id: u64,
+    outcome: &JobOutcome,
+    bytes_settled: u64,
+) -> TransferSummary {
     let (kind, bucket_id, remote_key, local_path, total_bytes) = match spec {
         JobSpec::Upload {
             bucket_id,
@@ -131,7 +141,11 @@ pub fn summary_of(spec: &JobSpec, job_id: u64, outcome: &JobOutcome) -> Transfer
             plan.last().map(|s| s.offset + s.len).unwrap_or(0),
         ),
         // Downloads' planned total is unknown until the receipt reports
-        // (`bytes_total() == 0` law); history carries the same honesty.
+        // (`bytes_total() == 0` law). The settle carries the truth: the
+        // Downloaded receipt's size lands in the engine's bytes_done, so
+        // history keeps the RECEIVED size — a completed pull must COUNT.
+        // (T030 live-leg finding 2026-12-08: a real settled pull carried
+        // total_bytes 0 forever; 0 was "unknown", never truth.)
         JobSpec::Download {
             bucket_id,
             file_name,
@@ -145,7 +159,7 @@ pub fn summary_of(spec: &JobSpec, job_id: u64, outcome: &JobOutcome) -> Transfer
                 .as_ref()
                 .map(|p| p.to_string_lossy().into_owned())
                 .unwrap_or_default(),
-            spec.bytes_total(),
+            bytes_settled.max(spec.bytes_total()),
         ),
         // History key for copies/moves: the DESTINATION key (what the user
         // ends up with); local_path carries it too (server-side, no file).
@@ -239,7 +253,7 @@ mod tests {
             source: PayloadSource::File("/tmp/notes.txt".into()),
             expected_sha1: None,
         };
-        let sum = summary_of(&spec, 42, &JobOutcome::Completed);
+        let sum = summary_of(&spec, 42, &JobOutcome::Completed, 0);
         assert_eq!(sum.job_id, 42);
         assert_eq!(sum.kind, "upload");
         assert_eq!(sum.bucket_id, "b-1");
@@ -259,7 +273,7 @@ mod tests {
             expected_sha1: "abc".into(),
             destination: None,
         };
-        let sum = summary_of(&spec, 3, &JobOutcome::Failed("drift".into()));
+        let sum = summary_of(&spec, 3, &JobOutcome::Failed("drift".into()), 0);
         assert_eq!(sum.kind, "download");
         assert_eq!(sum.bucket_id, "b-2");
         assert_eq!(sum.remote_key, "movie.mkv");
@@ -267,6 +281,29 @@ mod tests {
         assert_eq!(sum.total_bytes, 0); // downloads are planned unknown
         assert_eq!(sum.outcome, "failed");
         assert_eq!(sum.error, Some("drift".into()));
+    }
+
+    #[test]
+    fn completed_download_carries_the_received_size() {
+        // T030 live-leg finding: a real settled pull recorded total_bytes 0
+        // forever. The settle's bytes_done IS the received-size truth — the
+        // download lane of the usage ledger counts through this value.
+        let spec = JobSpec::Download {
+            connection_id: 1u64,
+            bucket_id: "b-2".into(),
+            file_id: "4_f1".into(),
+            file_name: "movie.mkv".into(),
+            expected_sha1: "abc".into(),
+            destination: Some("/tmp/movie.mkv".into()),
+        };
+        let sum = summary_of(&spec, 7, &JobOutcome::Completed, 10_142);
+        assert_eq!(sum.kind, "download");
+        assert_eq!(sum.local_path, "/tmp/movie.mkv");
+        assert_eq!(sum.total_bytes, 10_142);
+        assert_eq!(sum.outcome, "completed");
+        // No settled count available keeps the old honesty: 0, never a guess.
+        let zero = summary_of(&spec, 7, &JobOutcome::Completed, 0);
+        assert_eq!(zero.total_bytes, 0);
     }
 
     #[test]
@@ -292,7 +329,7 @@ mod tests {
             .into(),
             expected_sha1: None,
         };
-        let sum = summary_of(&spec, 9, &JobOutcome::Cancelled);
+        let sum = summary_of(&spec, 9, &JobOutcome::Cancelled, 0);
         assert_eq!(sum.total_bytes, 15);
         assert_eq!(sum.outcome, "cancelled");
         assert_eq!(sum.error, None);

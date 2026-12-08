@@ -2491,6 +2491,38 @@ async fn completed_jobs_land_exactly_one_history_row() {
 }
 
 #[tokio::test]
+async fn completed_download_history_carries_the_received_size() {
+    // T030 live-leg finding 2026-12-08: a settled real pull recorded
+    // total_bytes 0 forever — planned zero IS the download law, so the
+    // row never learned its size. The settle now carries the engine's
+    // absorbed bytes_done (the Downloaded receipt's payload len) — the
+    // usage ledger's download lane reads THROUGH this value.
+    let fake = Fake::new(vec![]);
+    let sink = Arc::new(CaptureSink::default());
+    let engine = EngineHandle::start_with_history(
+        fake.clone(),
+        test_budgets(1, 1),
+        no_retry(),
+        256,
+        sink.clone(),
+    );
+    let id = engine.enqueue(download_spec(1, "hist-dl.bin", sha1_hex(DOWNLOAD_BODY)));
+    fake.release(1);
+    let snap = engine.settled(id).await;
+    assert_eq!(snap.state, crate::engine::JobState::Done);
+
+    let rows = sink.rows();
+    assert_eq!(rows.len(), 1, "exactly one settle → exactly one sink call");
+    assert_eq!(rows[0].kind, "download");
+    assert_eq!(
+        rows[0].total_bytes,
+        DOWNLOAD_BODY.len() as u64,
+        "the received size rides history — a completed pull must count"
+    );
+    assert_eq!(rows[0].outcome, "completed");
+}
+
+#[tokio::test]
 async fn cancelled_queued_jobs_get_rows_and_paused_ones_do_not() {
     let fake = Fake::new(vec![]);
     let sink = Arc::new(CaptureSink::default());
