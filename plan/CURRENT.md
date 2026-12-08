@@ -27,11 +27,9 @@ Board swept `33474ee`. T015 e2e CLOSED 2026-12-08 with byte-exact proof: 411 fix
 4. **T007 user-owned decode suite · T012 Windows runtime smoke (user's VM)** —
    parked until the user drives them.
 
-**Running:** T028 leg machinery — cap-probe waiter pid `727594` (detached, every 30 min; on cap reset: restore leg → sweep → timing arm; log `var/run/20261208/trash-legs/loop.log`) and the 8-h read-only scheduled observer `t028-timing-observer` (captures hide→purge stages, lands close-out docs, deletes itself on capture or 96 h).
+**Cut 2026-12-09 (audit):** T028 leg machinery retired — waiter loop dead (7+ systemic early-deaths, diagnosis abandoned), probe object 404'd (fixture drift), scheduled observer deleted. Restore-trust + lifecycle roundtrip stood live-captured on 2026-12-08; timing observation stays a doc-sourced `≈` (see T028 audit + contract cut note). T028 is COMPLETE.
 
-**Next (pending user calls):** push (origin `2fa8af8`, now ~54 ahead) · next task
-pick (T028 restore-trust legs are machine-driven; T018 search / T019 sharing /
-T020 quota dep-ready) · T013 keyring unlock is still the user's key-turn.
+**Next (pending user calls):** push (origin `2fa8af8`, ~100 ahead) · **T030 slice 3 — user green-lit 2026-12-09 (console scrape lane, see task file)** · T013 keyring unlock is still the user's key-turn.
 
 **Pointers:** `plan/index.md` board (swept) · `plan/tasks/T015-transfer-ux-directory-transfers.md`
 (411 finding) · `plan/tasks/T028-recycle-bin.md` (remaining legs) · memory:
