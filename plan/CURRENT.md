@@ -4,7 +4,7 @@
 
 **Tonight's checklist:**
 1. [x] **s1 data-dir seam — LANDED `162f5e0` + on-device proof** (see T022 task file; emulator-5584 receipt `var/run/20261209/t022-s1/`): boots to connection page, `app.db`+wal under `files/backblaze-gui/`, owned by app uid.
-2. [ ] s2 — panic containment (D2.a item 1): global panic hook with a greppable logcat marker; boundary probe on-device via diagnostics page if a probe seam exists.
+2. [x] s2 — panic containment LANDED (`1c77772`): OnceLock hook chains the default behind greppable `[rust-panic]`/tag `b2bridge` via `__android_log_print`; installed right after RustLib.init. Device proof: boundary lab 6/6 PASS incl. boundary-panic, logcat carries the marker, process alive after (receipts t022-s2-logcat.txt + lab-run2.png).
 3. [ ] s3+ — Kotlin foreground-service host skeleton (FGS type + notification), null-intent start, orphan reconcile — the service items behind the hook.
 4. [ ] Night ledger: emulator pid `338448` (headless, port 5584, swiftshader — SystemUI ANRs are an emulator artifact), flutter run pid `340591` (debug session live; ANDROID_SERIAL=emulator-5584), both in `var/run/20261209/t022-s1/`.
 5. [ ] Owe from daytime (unchanged): user owns push decision (~109 ahead), T030 s3 lanes A/B/C, one-pull T030 re-proof on desktop (running app PID 79606 predates T018).
