@@ -172,6 +172,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BucketDto dco_decode_bucket_dto(dynamic raw);
 
   @protected
+  CachedSearchDto dco_decode_cached_search_dto(dynamic raw);
+
+  @protected
   ConnectionProfileDto dco_decode_connection_profile_dto(dynamic raw);
 
   @protected
@@ -295,6 +298,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   List<SavedConnectionDto> dco_decode_list_saved_connection_dto(dynamic raw);
 
   @protected
+  List<SearchHitDto> dco_decode_list_search_hit_dto(dynamic raw);
+
+  @protected
   List<TransferHistoryRowDto> dco_decode_list_transfer_history_row_dto(
     dynamic raw,
   );
@@ -340,6 +346,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   SavedConnectionDto dco_decode_saved_connection_dto(dynamic raw);
+
+  @protected
+  SearchHitDto dco_decode_search_hit_dto(dynamic raw);
 
   @protected
   TransferEventDto dco_decode_transfer_event_dto(dynamic raw);
@@ -524,6 +533,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   BucketDto sse_decode_bucket_dto(SseDeserializer deserializer);
 
   @protected
+  CachedSearchDto sse_decode_cached_search_dto(SseDeserializer deserializer);
+
+  @protected
   ConnectionProfileDto sse_decode_connection_profile_dto(
     SseDeserializer deserializer,
   );
@@ -667,6 +679,11 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  List<SearchHitDto> sse_decode_list_search_hit_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
   List<TransferHistoryRowDto> sse_decode_list_transfer_history_row_dto(
     SseDeserializer deserializer,
   );
@@ -724,6 +741,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   SavedConnectionDto sse_decode_saved_connection_dto(
     SseDeserializer deserializer,
   );
+
+  @protected
+  SearchHitDto sse_decode_search_hit_dto(SseDeserializer deserializer);
 
   @protected
   TransferEventDto sse_decode_transfer_event_dto(SseDeserializer deserializer);
@@ -939,6 +959,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   void sse_encode_bucket_dto(BucketDto self, SseSerializer serializer);
 
   @protected
+  void sse_encode_cached_search_dto(
+    CachedSearchDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_connection_profile_dto(
     ConnectionProfileDto self,
     SseSerializer serializer,
@@ -1122,6 +1148,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_list_search_hit_dto(
+    List<SearchHitDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_list_transfer_history_row_dto(
     List<TransferHistoryRowDto> self,
     SseSerializer serializer,
@@ -1198,6 +1230,9 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
     SavedConnectionDto self,
     SseSerializer serializer,
   );
+
+  @protected
+  void sse_encode_search_hit_dto(SearchHitDto self, SseSerializer serializer);
 
   @protected
   void sse_encode_transfer_event_dto(

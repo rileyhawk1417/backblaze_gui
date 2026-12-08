@@ -43,7 +43,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 1565642587;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -481922411;
 
 // Section: executor
 
@@ -530,6 +530,63 @@ fn wire__crate__api__app_surface__ConnectionHandle_profile_impl(
                     let api_that_guard = api_that_guard.unwrap();
                     let output_ok =
                         crate::api::app_surface::ConnectionHandle::profile(&*api_that_guard)?;
+                    std::result::Result::Ok(output_ok)
+                })(
+                ))
+            }
+        },
+    )
+}
+fn wire__crate__api__app_surface__ConnectionHandle_search_bucket_cached_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ConnectionHandle_search_bucket_cached",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ConnectionHandle>,
+            >>::sse_decode(&mut deserializer);
+            let api_bucket_id = <String>::sse_decode(&mut deserializer);
+            let api_query = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::app_surface::BridgeError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok =
+                        crate::api::app_surface::ConnectionHandle::search_bucket_cached(
+                            &*api_that_guard,
+                            api_bucket_id,
+                            api_query,
+                        )?;
                     std::result::Result::Ok(output_ok)
                 })(
                 ))
@@ -3574,6 +3631,25 @@ impl SseDecode for crate::api::app_surface::BucketDto {
     }
 }
 
+impl SseDecode for crate::api::browse_surface::CachedSearchDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_bucketId = <String>::sse_decode(deserializer);
+        let mut var_query = <String>::sse_decode(deserializer);
+        let mut var_hits =
+            <Vec<crate::api::browse_surface::SearchHitDto>>::sse_decode(deserializer);
+        let mut var_truncated = <bool>::sse_decode(deserializer);
+        let mut var_cacheAgeSecs = <Option<u64>>::sse_decode(deserializer);
+        return crate::api::browse_surface::CachedSearchDto {
+            bucket_id: var_bucketId,
+            query: var_query,
+            hits: var_hits,
+            truncated: var_truncated,
+            cache_age_secs: var_cacheAgeSecs,
+        };
+    }
+}
+
 impl SseDecode for crate::api::app_surface::ConnectionProfileDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4128,6 +4204,20 @@ impl SseDecode for Vec<crate::api::vault_surface::SavedConnectionDto> {
     }
 }
 
+impl SseDecode for Vec<crate::api::browse_surface::SearchHitDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut len_ = <i32>::sse_decode(deserializer);
+        let mut ans_ = Vec::with_capacity(len_ as usize);
+        for idx_ in 0..len_ {
+            ans_.push(<crate::api::browse_surface::SearchHitDto>::sse_decode(
+                deserializer,
+            ));
+        }
+        return ans_;
+    }
+}
+
 impl SseDecode for Vec<crate::api::transfer_surface::TransferHistoryRowDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
@@ -4317,6 +4407,26 @@ impl SseDecode for crate::api::vault_surface::SavedConnectionDto {
             download_url: var_downloadUrl,
             last_authorized: var_lastAuthorized,
             bucket_name: var_bucketName,
+        };
+    }
+}
+
+impl SseDecode for crate::api::browse_surface::SearchHitDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_key = <String>::sse_decode(deserializer);
+        let mut var_displayName = <String>::sse_decode(deserializer);
+        let mut var_fileId = <String>::sse_decode(deserializer);
+        let mut var_contentLength = <u64>::sse_decode(deserializer);
+        let mut var_contentType = <String>::sse_decode(deserializer);
+        let mut var_uploadTimestamp = <u64>::sse_decode(deserializer);
+        return crate::api::browse_surface::SearchHitDto {
+            key: var_key,
+            display_name: var_displayName,
+            file_id: var_fileId,
+            content_length: var_contentLength,
+            content_type: var_contentType,
+            upload_timestamp: var_uploadTimestamp,
         };
     }
 }
@@ -4609,62 +4719,63 @@ fn pde_ffi_dispatcher_primary_impl(
 7 => wire__crate__api__app_surface__ConnectionHandle_list_folder_impl(port, ptr, rust_vec_len, data_len),
 8 => wire__crate__api__app_surface__ConnectionHandle_list_trash_impl(port, ptr, rust_vec_len, data_len),
 9 => wire__crate__api__app_surface__ConnectionHandle_profile_impl(port, ptr, rust_vec_len, data_len),
-10 => wire__crate__api__app_surface__ConnectionHandle_set_recycle_impl(port, ptr, rust_vec_len, data_len),
-11 => wire__crate__api__app_surface__ConnectionHandle_upload_small_impl(port, ptr, rust_vec_len, data_len),
-12 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_child_snapshots_impl(port, ptr, rust_vec_len, data_len),
-13 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_snapshot_impl(port, ptr, rust_vec_len, data_len),
-14 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_snapshots_impl(port, ptr, rust_vec_len, data_len),
-15 => wire__crate__api__transfer_surface__TransferEngineHandle_cancel_batch_impl(port, ptr, rust_vec_len, data_len),
-16 => wire__crate__api__transfer_surface__TransferEngineHandle_cancel_job_impl(port, ptr, rust_vec_len, data_len),
-17 => wire__crate__api__transfer_surface__TransferEngineHandle_detach_connection_impl(port, ptr, rust_vec_len, data_len),
-18 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_copy_directory_impl(port, ptr, rust_vec_len, data_len),
-19 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_copy_file_impl(port, ptr, rust_vec_len, data_len),
-20 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_delete_key_permanently_impl(port, ptr, rust_vec_len, data_len),
-21 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_delete_to_trash_impl(port, ptr, rust_vec_len, data_len),
-22 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_impl(port, ptr, rust_vec_len, data_len),
-23 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_directory_impl(port, ptr, rust_vec_len, data_len),
-24 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_directory_planned_impl(port, ptr, rust_vec_len, data_len),
-25 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_empty_trash_impl(port, ptr, rust_vec_len, data_len),
-26 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_move_directory_impl(port, ptr, rust_vec_len, data_len),
-27 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_move_file_impl(port, ptr, rust_vec_len, data_len),
-28 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_rename_file_impl(port, ptr, rust_vec_len, data_len),
-29 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_restore_from_trash_impl(port, ptr, rust_vec_len, data_len),
-30 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_restore_version_impl(port, ptr, rust_vec_len, data_len),
-31 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_upload_directory_impl(port, ptr, rust_vec_len, data_len),
-32 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_upload_file_impl(port, ptr, rust_vec_len, data_len),
-33 => wire__crate__api__transfer_surface__TransferEngineHandle_pause_batch_impl(port, ptr, rust_vec_len, data_len),
-34 => wire__crate__api__transfer_surface__TransferEngineHandle_pause_job_impl(port, ptr, rust_vec_len, data_len),
-35 => wire__crate__api__transfer_surface__TransferEngineHandle_preview_download_directory_impl(port, ptr, rust_vec_len, data_len),
-36 => wire__crate__api__transfer_surface__TransferEngineHandle_requeue_job_impl(port, ptr, rust_vec_len, data_len),
-37 => wire__crate__api__transfer_surface__TransferEngineHandle_resume_batch_impl(port, ptr, rust_vec_len, data_len),
-38 => wire__crate__api__transfer_surface__TransferEngineHandle_resume_job_impl(port, ptr, rust_vec_len, data_len),
-39 => wire__crate__api__transfer_surface__TransferEngineHandle_retry_batch_failed_impl(port, ptr, rust_vec_len, data_len),
-40 => wire__crate__api__transfer_surface__TransferEngineHandle_snapshot_impl(port, ptr, rust_vec_len, data_len),
-41 => wire__crate__api__transfer_surface__TransferEngineHandle_snapshots_impl(port, ptr, rust_vec_len, data_len),
-42 => wire__crate__api__transfer_surface__TransferEngineHandle_unhide_file_impl(port, ptr, rust_vec_len, data_len),
-43 => wire__crate__api__transfer_surface__TransferEngineHandle_watch_engine_events_impl(port, ptr, rust_vec_len, data_len),
-44 => wire__crate__api__vault_surface__VaultHandle_forget_connection_impl(port, ptr, rust_vec_len, data_len),
-45 => wire__crate__api__vault_surface__VaultHandle_list_saved_connections_impl(port, ptr, rust_vec_len, data_len),
-46 => wire__crate__api__vault_surface__VaultHandle_restore_connection_impl(port, ptr, rust_vec_len, data_len),
-47 => wire__crate__api__vault_surface__VaultHandle_save_connection_impl(port, ptr, rust_vec_len, data_len),
-48 => wire__crate__api__boundary_lab__create_lab_resource_impl(port, ptr, rust_vec_len, data_len),
-49 => wire__crate__api__transfer_surface__directory_download_preview_dto_default_impl(port, ptr, rust_vec_len, data_len),
-51 => wire__crate__api__transfer_surface__error_sentence_impl(port, ptr, rust_vec_len, data_len),
-52 => wire__crate__api__boundary_lab__fallible_step_impl(port, ptr, rust_vec_len, data_len),
-54 => wire__crate__api__config_surface__get_config_impl(port, ptr, rust_vec_len, data_len),
-55 => wire__crate__api__config_surface__get_daily_download_cap_impl(port, ptr, rust_vec_len, data_len),
-56 => wire__crate__api__config_surface__get_download_collision_impl(port, ptr, rust_vec_len, data_len),
-57 => wire__crate__api__transfer_surface__get_transfer_engine_impl(port, ptr, rust_vec_len, data_len),
-58 => wire__crate__api__vault_surface__get_vault_impl(port, ptr, rust_vec_len, data_len),
-60 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
-61 => wire__crate__api__boundary_lab__lab_resource_drop_count_impl(port, ptr, rust_vec_len, data_len),
-62 => wire__crate__api__transfer_surface__list_transfer_history_impl(port, ptr, rust_vec_len, data_len),
-64 => wire__crate__api__boundary_lab__panic_step_impl(port, ptr, rust_vec_len, data_len),
-65 => wire__crate__api__boundary_lab__progress_stream_impl(port, ptr, rust_vec_len, data_len),
-66 => wire__crate__api__config_surface__set_config_impl(port, ptr, rust_vec_len, data_len),
-67 => wire__crate__api__config_surface__set_daily_download_cap_impl(port, ptr, rust_vec_len, data_len),
-68 => wire__crate__api__config_surface__set_download_collision_impl(port, ptr, rust_vec_len, data_len),
-69 => wire__crate__api__app_surface__usage_days_impl(port, ptr, rust_vec_len, data_len),
+10 => wire__crate__api__app_surface__ConnectionHandle_search_bucket_cached_impl(port, ptr, rust_vec_len, data_len),
+11 => wire__crate__api__app_surface__ConnectionHandle_set_recycle_impl(port, ptr, rust_vec_len, data_len),
+12 => wire__crate__api__app_surface__ConnectionHandle_upload_small_impl(port, ptr, rust_vec_len, data_len),
+13 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_child_snapshots_impl(port, ptr, rust_vec_len, data_len),
+14 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_snapshot_impl(port, ptr, rust_vec_len, data_len),
+15 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_snapshots_impl(port, ptr, rust_vec_len, data_len),
+16 => wire__crate__api__transfer_surface__TransferEngineHandle_cancel_batch_impl(port, ptr, rust_vec_len, data_len),
+17 => wire__crate__api__transfer_surface__TransferEngineHandle_cancel_job_impl(port, ptr, rust_vec_len, data_len),
+18 => wire__crate__api__transfer_surface__TransferEngineHandle_detach_connection_impl(port, ptr, rust_vec_len, data_len),
+19 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_copy_directory_impl(port, ptr, rust_vec_len, data_len),
+20 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_copy_file_impl(port, ptr, rust_vec_len, data_len),
+21 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_delete_key_permanently_impl(port, ptr, rust_vec_len, data_len),
+22 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_delete_to_trash_impl(port, ptr, rust_vec_len, data_len),
+23 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_impl(port, ptr, rust_vec_len, data_len),
+24 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_directory_impl(port, ptr, rust_vec_len, data_len),
+25 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_directory_planned_impl(port, ptr, rust_vec_len, data_len),
+26 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_empty_trash_impl(port, ptr, rust_vec_len, data_len),
+27 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_move_directory_impl(port, ptr, rust_vec_len, data_len),
+28 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_move_file_impl(port, ptr, rust_vec_len, data_len),
+29 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_rename_file_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_restore_from_trash_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_restore_version_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_upload_directory_impl(port, ptr, rust_vec_len, data_len),
+33 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_upload_file_impl(port, ptr, rust_vec_len, data_len),
+34 => wire__crate__api__transfer_surface__TransferEngineHandle_pause_batch_impl(port, ptr, rust_vec_len, data_len),
+35 => wire__crate__api__transfer_surface__TransferEngineHandle_pause_job_impl(port, ptr, rust_vec_len, data_len),
+36 => wire__crate__api__transfer_surface__TransferEngineHandle_preview_download_directory_impl(port, ptr, rust_vec_len, data_len),
+37 => wire__crate__api__transfer_surface__TransferEngineHandle_requeue_job_impl(port, ptr, rust_vec_len, data_len),
+38 => wire__crate__api__transfer_surface__TransferEngineHandle_resume_batch_impl(port, ptr, rust_vec_len, data_len),
+39 => wire__crate__api__transfer_surface__TransferEngineHandle_resume_job_impl(port, ptr, rust_vec_len, data_len),
+40 => wire__crate__api__transfer_surface__TransferEngineHandle_retry_batch_failed_impl(port, ptr, rust_vec_len, data_len),
+41 => wire__crate__api__transfer_surface__TransferEngineHandle_snapshot_impl(port, ptr, rust_vec_len, data_len),
+42 => wire__crate__api__transfer_surface__TransferEngineHandle_snapshots_impl(port, ptr, rust_vec_len, data_len),
+43 => wire__crate__api__transfer_surface__TransferEngineHandle_unhide_file_impl(port, ptr, rust_vec_len, data_len),
+44 => wire__crate__api__transfer_surface__TransferEngineHandle_watch_engine_events_impl(port, ptr, rust_vec_len, data_len),
+45 => wire__crate__api__vault_surface__VaultHandle_forget_connection_impl(port, ptr, rust_vec_len, data_len),
+46 => wire__crate__api__vault_surface__VaultHandle_list_saved_connections_impl(port, ptr, rust_vec_len, data_len),
+47 => wire__crate__api__vault_surface__VaultHandle_restore_connection_impl(port, ptr, rust_vec_len, data_len),
+48 => wire__crate__api__vault_surface__VaultHandle_save_connection_impl(port, ptr, rust_vec_len, data_len),
+49 => wire__crate__api__boundary_lab__create_lab_resource_impl(port, ptr, rust_vec_len, data_len),
+50 => wire__crate__api__transfer_surface__directory_download_preview_dto_default_impl(port, ptr, rust_vec_len, data_len),
+52 => wire__crate__api__transfer_surface__error_sentence_impl(port, ptr, rust_vec_len, data_len),
+53 => wire__crate__api__boundary_lab__fallible_step_impl(port, ptr, rust_vec_len, data_len),
+55 => wire__crate__api__config_surface__get_config_impl(port, ptr, rust_vec_len, data_len),
+56 => wire__crate__api__config_surface__get_daily_download_cap_impl(port, ptr, rust_vec_len, data_len),
+57 => wire__crate__api__config_surface__get_download_collision_impl(port, ptr, rust_vec_len, data_len),
+58 => wire__crate__api__transfer_surface__get_transfer_engine_impl(port, ptr, rust_vec_len, data_len),
+59 => wire__crate__api__vault_surface__get_vault_impl(port, ptr, rust_vec_len, data_len),
+61 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
+62 => wire__crate__api__boundary_lab__lab_resource_drop_count_impl(port, ptr, rust_vec_len, data_len),
+63 => wire__crate__api__transfer_surface__list_transfer_history_impl(port, ptr, rust_vec_len, data_len),
+65 => wire__crate__api__boundary_lab__panic_step_impl(port, ptr, rust_vec_len, data_len),
+66 => wire__crate__api__boundary_lab__progress_stream_impl(port, ptr, rust_vec_len, data_len),
+67 => wire__crate__api__config_surface__set_config_impl(port, ptr, rust_vec_len, data_len),
+68 => wire__crate__api__config_surface__set_daily_download_cap_impl(port, ptr, rust_vec_len, data_len),
+69 => wire__crate__api__config_surface__set_download_collision_impl(port, ptr, rust_vec_len, data_len),
+70 => wire__crate__api__app_surface__usage_days_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -4677,11 +4788,11 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        50 => wire__crate__api__boundary_lab__echo_caps_impl(ptr, rust_vec_len, data_len),
-        53 => wire__crate__api__app_surface__get_app_capabilities_impl(ptr, rust_vec_len, data_len),
-        59 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
-        63 => wire__crate__api__boundary_lab__next_page_after_impl(ptr, rust_vec_len, data_len),
-        70 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
+        51 => wire__crate__api__boundary_lab__echo_caps_impl(ptr, rust_vec_len, data_len),
+        54 => wire__crate__api__app_surface__get_app_capabilities_impl(ptr, rust_vec_len, data_len),
+        60 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__boundary_lab__next_page_after_impl(ptr, rust_vec_len, data_len),
+        71 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -4960,6 +5071,30 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::app_surface::BucketDto>
     for crate::api::app_surface::BucketDto
 {
     fn into_into_dart(self) -> crate::api::app_surface::BucketDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::browse_surface::CachedSearchDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.bucket_id.into_into_dart().into_dart(),
+            self.query.into_into_dart().into_dart(),
+            self.hits.into_into_dart().into_dart(),
+            self.truncated.into_into_dart().into_dart(),
+            self.cache_age_secs.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::browse_surface::CachedSearchDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::browse_surface::CachedSearchDto>
+    for crate::api::browse_surface::CachedSearchDto
+{
+    fn into_into_dart(self) -> crate::api::browse_surface::CachedSearchDto {
         self
     }
 }
@@ -5529,6 +5664,31 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::vault_surface::SavedConnectio
     }
 }
 // Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::browse_surface::SearchHitDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [
+            self.key.into_into_dart().into_dart(),
+            self.display_name.into_into_dart().into_dart(),
+            self.file_id.into_into_dart().into_dart(),
+            self.content_length.into_into_dart().into_dart(),
+            self.content_type.into_into_dart().into_dart(),
+            self.upload_timestamp.into_into_dart().into_dart(),
+        ]
+        .into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::browse_surface::SearchHitDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::browse_surface::SearchHitDto>
+    for crate::api::browse_surface::SearchHitDto
+{
+    fn into_into_dart(self) -> crate::api::browse_surface::SearchHitDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
 impl flutter_rust_bridge::IntoDart for crate::api::transfer_surface::TransferEventDto {
     fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
         match self {
@@ -6063,6 +6223,17 @@ impl SseEncode for crate::api::app_surface::BucketDto {
     }
 }
 
+impl SseEncode for crate::api::browse_surface::CachedSearchDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.bucket_id, serializer);
+        <String>::sse_encode(self.query, serializer);
+        <Vec<crate::api::browse_surface::SearchHitDto>>::sse_encode(self.hits, serializer);
+        <bool>::sse_encode(self.truncated, serializer);
+        <Option<u64>>::sse_encode(self.cache_age_secs, serializer);
+    }
+}
+
 impl SseEncode for crate::api::app_surface::ConnectionProfileDto {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6490,6 +6661,16 @@ impl SseEncode for Vec<crate::api::vault_surface::SavedConnectionDto> {
     }
 }
 
+impl SseEncode for Vec<crate::api::browse_surface::SearchHitDto> {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(self.len() as _, serializer);
+        for item in self {
+            <crate::api::browse_surface::SearchHitDto>::sse_encode(item, serializer);
+        }
+    }
+}
+
 impl SseEncode for Vec<crate::api::transfer_surface::TransferHistoryRowDto> {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
@@ -6632,6 +6813,18 @@ impl SseEncode for crate::api::vault_surface::SavedConnectionDto {
         <String>::sse_encode(self.download_url, serializer);
         <String>::sse_encode(self.last_authorized, serializer);
         <String>::sse_encode(self.bucket_name, serializer);
+    }
+}
+
+impl SseEncode for crate::api::browse_surface::SearchHitDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <String>::sse_encode(self.key, serializer);
+        <String>::sse_encode(self.display_name, serializer);
+        <String>::sse_encode(self.file_id, serializer);
+        <u64>::sse_encode(self.content_length, serializer);
+        <String>::sse_encode(self.content_type, serializer);
+        <u64>::sse_encode(self.upload_timestamp, serializer);
     }
 }
 

@@ -165,7 +165,7 @@ impl From<crate::connection::ConnectionError> for BrowseError {
 /// The per-bucket freshness stamp, as SQLite wrote it
 /// (`%Y-%m-%dT%H:%M:%fZ` → e.g. `2026-12-05T03:12:34.567Z`). Always UTC,
 /// always has the three-digit fraction.
-fn stamp_to_age(stamp: &str, now: SystemTime) -> Option<Duration> {
+pub(crate) fn stamp_to_age(stamp: &str, now: SystemTime) -> Option<Duration> {
     const B: &str = "stamp must be `YYYY-MM-DDTHH:MM:SS.sssZ` (SQLite %Y-%m-%dT%H:%M:%fZ)";
     let stamp = stamp.strip_suffix('Z').expect(B);
     let split = |sep: char, idx: usize| -> u32 {

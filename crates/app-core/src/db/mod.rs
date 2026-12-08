@@ -534,6 +534,52 @@ impl Database {
         tx.commit()
     }
 
+    /// Tier-2 search (T018): case-insensitive substring match over one
+    /// bucket's cached keys. Matching happens in Rust (Unicode casefold on
+    /// both sides) — a substring probe cannot use the key index anyway, and
+    /// this keeps non-ASCII keys first-class (SQLite `LIKE` folds ASCII
+    /// only). Hit markers were never cached (T014 data-layer law), so every
+    /// cached row is a live version. Rows arrive key-sorted; the scan stops
+    /// after `limit` matches, with the `limit+1`-th match reported as
+    /// honest truncation instead of an extra row.
+    pub fn search_objects_substring(
+        &self,
+        bucket_id: &str,
+        query: &str,
+        limit: u32,
+    ) -> rusqlite::Result<(Vec<ObjectCacheRow>, bool)> {
+        let conn = self.conn_ref();
+        let mut stmt = conn.prepare(
+            "SELECT original_key, file_id, content_length, content_sha1, content_type,
+                    upload_timestamp
+             FROM object_cache WHERE bucket_id = ?1 ORDER BY original_key",
+        )?;
+        let needle = query.to_lowercase();
+        let mut out = Vec::new();
+        let mut truncated = false;
+        for row in stmt.query_map(params![bucket_id], |r| {
+            Ok(ObjectCacheRow {
+                original_key: r.get(0)?,
+                file_id: r.get(1)?,
+                content_length: r.get(2)?,
+                content_sha1: r.get(3)?,
+                content_type: r.get(4)?,
+                upload_timestamp: r.get(5)?,
+            })
+        })? {
+            let row = row?;
+            if !row.original_key.to_lowercase().contains(&needle) {
+                continue;
+            }
+            if out.len() >= limit as usize {
+                truncated = true;
+                break;
+            }
+            out.push(row);
+        }
+        Ok((out, truncated))
+    }
+
     pub fn bucket_last_listed(&self, bucket_id: &str) -> rusqlite::Result<Option<String>> {
         let conn = self.conn_ref();
         conn.query_row(

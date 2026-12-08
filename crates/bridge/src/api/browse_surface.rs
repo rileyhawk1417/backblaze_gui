@@ -114,6 +114,85 @@ pub(crate) fn browse_error_to_bridge(e: BrowseError) -> BridgeError {
     }
 }
 
+/// T018 tier-2 search — one matched object over the bucket's cached keys.
+/// Same verbatim-key law as [`FileEntryDto`]: `key` is remote truth,
+/// `display_name` is the mapped leaf for UI only. sha1 is dropped: search
+/// results never digest-match.
+#[derive(Debug, Clone)]
+pub struct SearchHitDto {
+    pub key: String,
+    pub display_name: String,
+    pub file_id: String,
+    pub content_length: u64,
+    pub content_type: String,
+    pub upload_timestamp: u64,
+}
+
+/// T018 tier-2 search answer — bucket-wide substring match over the LOCAL
+/// cache (instant, never a remote touch). Honesty is carried in-band:
+/// `cacheAgeSecs = None` means the bucket has never been walked (empty
+/// results mean nothing, not "not found"), and `truncated` is declared
+/// when more cached keys also matched. Tier 3 (deep walk + progress +
+/// cancel) lives in a later slice — never fake completeness here.
+#[derive(Debug, Clone)]
+pub struct CachedSearchDto {
+    pub bucket_id: String,
+    pub query: String,
+    pub hits: Vec<SearchHitDto>,
+    pub truncated: bool,
+    /// Age of the bucket's listing stamp (seconds), or `None` when the
+    /// bucket has never been listed.
+    pub cache_age_secs: Option<u64>,
+}
+
+impl From<app_core::search::SearchHit> for SearchHitDto {
+    fn from(h: app_core::search::SearchHit) -> Self {
+        Self {
+            key: h.key,
+            display_name: h.display_name,
+            file_id: h.file_id,
+            content_length: h.content_length,
+            content_type: h.content_type,
+            upload_timestamp: h.upload_timestamp,
+        }
+    }
+}
+
+impl From<app_core::search::CachedSearch> for CachedSearchDto {
+    fn from(s: app_core::search::CachedSearch) -> Self {
+        Self {
+            bucket_id: s.bucket_id,
+            query: s.query,
+            hits: s.hits.into_iter().map(SearchHitDto::from).collect(),
+            truncated: s.truncated,
+            cache_age_secs: s.cache_age_secs,
+        }
+    }
+}
+
+impl ConnectionHandle {
+    /// T018 tier-2 search: instant, cache-only substring match across one
+    /// bucket's cached keys. `query` is matched case-insensitively (full
+    /// Unicode casefold); a whitespace-only query answers empty. The ONLY
+    /// dependency is the local db — an offline db is a complete answer,
+    /// tier 3's deep walk does not exist yet in this slice and must never
+    /// be implied by an empty result here.
+    pub fn search_bucket_cached(
+        &self,
+        bucket_id: String,
+        query: String,
+    ) -> Result<CachedSearchDto, BridgeError> {
+        let result = shared_db().with(|db| app_core::search::search_cached(db, &bucket_id, &query));
+        let out = result.map_err(|e| match e {
+            app_core::db::DbAccessError::Inner(inner) => browse_error_to_bridge(inner),
+            other => BridgeError::Local {
+                message: other.to_string(),
+            },
+        })?;
+        Ok(CachedSearchDto::from(out))
+    }
+}
+
 impl ConnectionHandle {
     /// One folder view of one bucket, per the T014 freshness rules:
     ///
@@ -173,5 +252,56 @@ impl ConnectionHandle {
             },
         })?;
         Ok(FolderListingDto::from(view))
+    }
+}
+
+#[cfg(test)]
+mod t018_search_tests {
+    use super::*;
+
+    fn hit(key: &str) -> app_core::search::SearchHit {
+        app_core::search::SearchHit {
+            key: key.to_owned(),
+            display_name: "mapped".to_owned(),
+            file_id: format!("fid-{key}"),
+            content_length: key.len() as u64,
+            content_type: "text/plain".to_owned(),
+            upload_timestamp: 1_760_000_000,
+        }
+    }
+
+    #[test]
+    fn cached_search_dtos_mirror_core_field_for_field() {
+        let core = app_core::search::CachedSearch {
+            bucket_id: "bkt-1".to_owned(),
+            query: "log".to_owned(),
+            hits: vec![hit("a/log.txt"), hit("b/log.txt")],
+            truncated: true,
+            cache_age_secs: Some(12_345),
+        };
+        let dto = CachedSearchDto::from(core);
+        assert_eq!(dto.bucket_id, "bkt-1");
+        assert_eq!(dto.query, "log");
+        assert_eq!(dto.hits.len(), 2);
+        assert_eq!(dto.hits[0].key, "a/log.txt");
+        assert_eq!(dto.hits[0].display_name, "mapped");
+        assert_eq!(dto.hits[0].content_length, 9);
+        assert_eq!(dto.hits[0].upload_timestamp, 1_760_000_000);
+        assert!(dto.truncated);
+        assert_eq!(dto.cache_age_secs, Some(12_345));
+    }
+
+    #[test]
+    fn never_listed_cache_stamp_crosses_as_none() {
+        let core = app_core::search::CachedSearch {
+            bucket_id: "bkt-2".to_owned(),
+            query: String::new(),
+            hits: Vec::new(),
+            truncated: false,
+            cache_age_secs: None,
+        };
+        let dto = CachedSearchDto::from(core);
+        assert!(dto.hits.is_empty());
+        assert!(dto.cache_age_secs.is_none(), "None = never walked, not 0");
     }
 }

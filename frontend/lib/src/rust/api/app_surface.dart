@@ -93,6 +93,17 @@ abstract class ConnectionHandle implements RustOpaqueInterface {
   /// Display/decision snapshot of the succeeded authorize.
   Future<ConnectionProfileDto> profile();
 
+  /// T018 tier-2 search: instant, cache-only substring match across one
+  /// bucket's cached keys. `query` is matched case-insensitively (full
+  /// Unicode casefold); a whitespace-only query answers empty. The ONLY
+  /// dependency is the local db — an offline db is a complete answer,
+  /// tier 3's deep walk does not exist yet in this slice and must never
+  /// be implied by an empty result here.
+  Future<CachedSearchDto> searchBucketCached({
+    required String bucketId,
+    required String query,
+  });
+
   /// T028 slice 4: flip the trash rule ON/OFF and answer the observed
   /// new state. Without `writeBuckets` this refuses loud — the UI law
   /// is the read-only fallback ("managed in the web console"), never a

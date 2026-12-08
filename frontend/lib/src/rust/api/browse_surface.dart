@@ -7,7 +7,51 @@ import '../frb_generated.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 
 // These functions are ignored because they are not marked as `pub`: `browse_error_to_bridge`
-// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `fmt`, `fmt`, `from`, `from`, `from`
+// These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `clone`, `clone`, `clone`, `fmt`, `fmt`, `fmt`, `fmt`, `from`, `from`, `from`, `from`, `from`
+
+/// T018 tier-2 search answer — bucket-wide substring match over the LOCAL
+/// cache (instant, never a remote touch). Honesty is carried in-band:
+/// `cacheAgeSecs = None` means the bucket has never been walked (empty
+/// results mean nothing, not "not found"), and `truncated` is declared
+/// when more cached keys also matched. Tier 3 (deep walk + progress +
+/// cancel) lives in a later slice — never fake completeness here.
+class CachedSearchDto {
+  final String bucketId;
+  final String query;
+  final List<SearchHitDto> hits;
+  final bool truncated;
+
+  /// Age of the bucket's listing stamp (seconds), or `None` when the
+  /// bucket has never been listed.
+  final BigInt? cacheAgeSecs;
+
+  const CachedSearchDto({
+    required this.bucketId,
+    required this.query,
+    required this.hits,
+    required this.truncated,
+    this.cacheAgeSecs,
+  });
+
+  @override
+  int get hashCode =>
+      bucketId.hashCode ^
+      query.hashCode ^
+      hits.hashCode ^
+      truncated.hashCode ^
+      cacheAgeSecs.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is CachedSearchDto &&
+          runtimeType == other.runtimeType &&
+          bucketId == other.bucketId &&
+          query == other.query &&
+          hits == other.hits &&
+          truncated == other.truncated &&
+          cacheAgeSecs == other.cacheAgeSecs;
+}
 
 /// Leaf file row. `key` is the verbatim remote key (transfer truth);
 /// `displayName` is the mapped NFC/Windows-safe leaf for UI — mapping is
@@ -104,4 +148,47 @@ class FolderListingDto {
           fromCache == other.fromCache &&
           truncated == other.truncated &&
           pagesWalked == other.pagesWalked;
+}
+
+/// T018 tier-2 search — one matched object over the bucket's cached keys.
+/// Same verbatim-key law as [`FileEntryDto`]: `key` is remote truth,
+/// `display_name` is the mapped leaf for UI only. sha1 is dropped: search
+/// results never digest-match.
+class SearchHitDto {
+  final String key;
+  final String displayName;
+  final String fileId;
+  final BigInt contentLength;
+  final String contentType;
+  final BigInt uploadTimestamp;
+
+  const SearchHitDto({
+    required this.key,
+    required this.displayName,
+    required this.fileId,
+    required this.contentLength,
+    required this.contentType,
+    required this.uploadTimestamp,
+  });
+
+  @override
+  int get hashCode =>
+      key.hashCode ^
+      displayName.hashCode ^
+      fileId.hashCode ^
+      contentLength.hashCode ^
+      contentType.hashCode ^
+      uploadTimestamp.hashCode;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SearchHitDto &&
+          runtimeType == other.runtimeType &&
+          key == other.key &&
+          displayName == other.displayName &&
+          fileId == other.fileId &&
+          contentLength == other.contentLength &&
+          contentType == other.contentType &&
+          uploadTimestamp == other.uploadTimestamp;
 }

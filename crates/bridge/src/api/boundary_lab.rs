@@ -157,6 +157,10 @@ pub fn lab_resource_drop_count() -> u64 {
 ///
 /// `input` must be a valid, nul-terminated C string pointer that stays
 /// valid for the duration of the call (the function does not retain it).
+// `frb(ignore)` — pure C ABI (T022 crossing 7); FRB 2.13.0's parser
+// cannot read Rust-2024 `#[unsafe(no_mangle)]` attributes and the seam has
+// no Dart surface. Codegen skips it; cargokit builds it as-is.
+#[flutter_rust_bridge::frb(ignore)]
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn boundary_lab_headless_json(
     input: *const libc::c_char,
@@ -181,6 +185,7 @@ pub unsafe extern "C" fn boundary_lab_headless_json(
 ///
 /// `ptr` must be a pointer previously returned by
 /// `boundary_lab_headless_json` (freed exactly once); null is a no-op.
+#[flutter_rust_bridge::frb(ignore)] // C ABI (see boundary_lab_headless_json above).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn boundary_lab_headless_json_free(ptr: *mut libc::c_char) {
     if !ptr.is_null() {
