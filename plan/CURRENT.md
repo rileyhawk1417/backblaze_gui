@@ -1,14 +1,14 @@
 # CURRENT — working board
 
-**Target:** T022 **prep-rider POC — Android headstart** (user-invited, night 2026-12-08→09): bridge `.so` for android in an emulator + headless Kotlin-init prototype (FRB/cargokit D3 re-validation). Night file = `plan/night-20261208.md` (ticking ops file, watcher `night-watch-20261208` every 20 min). Machine tail meanwhile: T028 waiter pid `727594` on cap reset drives restore leg → sweep → timing arm; T030 s2's contract reset-convention line lands when the probe fires. T030 s2 itself LANDED 2026-12-08 (`497369a`+`0dc0b37`): receipt in the s2 block below.
+**Target:** T022 **main build — android service host** (user-invited evening 2026-12-09, window until ~3:00 CAT; computer-use carve-out granted in-thread). This thread = android ONLY — T018 s3 (deep search) runs in ANOTHER thread on this same checkout; commits stay surgical per-file.
 
-**Tonight's checklist (night file is the truth; items here so nothing gets lost):**
-1. [x] POC-a: bridge `.so` for `aarch64-linux-android` (cargo-ndk, NDK 28.2; x86_64 add-on if the emulator image wants it; one bounded attempt, then document per T003 escape-hatch).
-2. [x] POC-b: wire the `.so` into `frontend/android` (jniLibs prebuilt for the prototype; cargokit decision documented for T022 proper).
-3. [x] POC-c: own AVD `b2ui-prep-35` on port 5584 (deviation: API-36 x86_64 image — only ones provisioned; receipt in T022 file), flutter apk debug boots, RustLib init + one bridge call round-trips ON DEVICE.
-4. [x] POC-d (the real ask): headless Kotlin init — load .so, one FRB extern "C" call, one event, NO Flutter engine; logcat proof. Blocked >50 min → park for morning per block-and-move-on law.
-5. [x] Machine tails — closed at sunrise with the outcome: watcher relaunched the waiter ×20 mechanically (ledger in the night file); cap reset NEVER observed (probe 403→404, http=200 ×0) so the contract line + restore leg stay parked; timing observer never armed (still scheduled, no-ops until armed). Morning owes the waiter early-death diagnosis — genuine setsid session leaders still died in their first sleep window, ×20 consecutive.
-6. [x] Morning handoff (06:29 CAT): night file has the "Morning handoff" section + full ledger; board rows T022/T028/T030 synced; PUSH STILL HELD (user decision).
+**Tonight's checklist:**
+1. [x] **s1 data-dir seam — LANDED `162f5e0` + on-device proof** (see T022 task file; emulator-5584 receipt `var/run/20261209/t022-s1/`): boots to connection page, `app.db`+wal under `files/backblaze-gui/`, owned by app uid.
+2. [ ] s2 — panic containment (D2.a item 1): global panic hook with a greppable logcat marker; boundary probe on-device via diagnostics page if a probe seam exists.
+3. [ ] s3+ — Kotlin foreground-service host skeleton (FGS type + notification), null-intent start, orphan reconcile — the service items behind the hook.
+4. [ ] Night ledger: emulator pid `338448` (headless, port 5584, swiftshader — SystemUI ANRs are an emulator artifact), flutter run pid `340591` (debug session live; ANDROID_SERIAL=emulator-5584), both in `var/run/20261209/t022-s1/`.
+5. [ ] Owe from daytime (unchanged): user owns push decision (~109 ahead), T030 s3 lanes A/B/C, one-pull T030 re-proof on desktop (running app PID 79606 predates T018).
+Why: the POC proved the crossing but the app could not PERSIST on Android (no `$HOME`) — the seam is the first main-build item from POC-c's finding. Suites at landing: flutter 123 · app-core app_dirs+shared green (full app-core suite blocked by the OTHER thread's WIP test, not this slice) · bridge 21+1 · clippy 0 · analyzer clean. Board target updated `eec30c9` T018 tiers, `162f5e0` T022 s1.
 Why: the T028 restore leg died on the account's exhausted daily download cap
 (`b2_copy_file` → 403 `download_cap_exceeded`) and the UI had zero visibility of it.
 Research verdict: B2 has NO usage/caps API for normal accounts (caps = console-only;
