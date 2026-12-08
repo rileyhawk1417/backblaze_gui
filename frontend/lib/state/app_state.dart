@@ -64,6 +64,18 @@ class AppState extends ChangeNotifier {
   })?
   browseLoader;
 
+  // --- T018 s2: tier-2 cached search (whole bucket, LOCAL cache only).
+  // The answer is instant and always labeled — see the results view for
+  // the honesty lines (never-searched / cache age / truncated).
+  browse.CachedSearchDto? cachedSearch;
+  String? cachedSearchQuery;
+  bool searchCachedLoading = false;
+  String? searchError;
+
+  /// Test seam: a fake answering CachedSearchDto without the bridge.
+  Future<browse.CachedSearchDto> Function(BucketDto bucket, String query)?
+  searchCachedLoader;
+
   // --- T012 slice 2: the transfer engine as a service (D2: Dart is a
   // client). The live session rides both worlds; the stream carries deltas,
   // snapshots carry attach-time truth; the two reconcile in the map below.
@@ -1546,6 +1558,46 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// T018 s2 — tier-2 search: instant, cache-only substring match across
+  /// the selected bucket's cached keys. True when an answer is in (any
+  /// answer, including empty); errors surface in [searchError] and keep
+  /// the previous result untouched. Never touches the wire — only tier
+  /// 3's deep walk (not built yet) can claim absence.
+  Future<bool> searchBucketCached(String query) async {
+    final bucket = selectedBucket;
+    final handle = connection;
+    if (bucket == null || handle == null) return false;
+    searchCachedLoading = true;
+    searchError = null;
+    notifyListeners();
+    try {
+      final result = searchCachedLoader != null
+          ? await searchCachedLoader!(bucket, query)
+          : await handle.searchBucketCached(
+              bucketId: bucket.bucketId,
+              query: query,
+            );
+      cachedSearch = result;
+      cachedSearchQuery = result.query;
+      return true;
+    } on BridgeError catch (e) {
+      searchError = describeError(e);
+    } finally {
+      searchCachedLoading = false;
+      notifyListeners();
+    }
+    return false;
+  }
+
+  /// Back to the folder view from the results card (the search field
+  /// keeps its text — the user may rerun or widen the query).
+  void clearSearch() {
+    cachedSearch = null;
+    cachedSearchQuery = null;
+    searchError = null;
+    notifyListeners();
+  }
+
   Future<void> loadMoreFiles() async {
     if (nextFileName == null || loadingFiles) return;
     await _loadFiles(reset: false);
@@ -1585,6 +1637,11 @@ class AppState extends ChangeNotifier {
     browsePrefix = '';
     browseListing = null;
     browseError = null;
+    // A bucket/folder change or disconnect leaves a stale search visible
+    // otherwise — a search over one bucket must not greet the next.
+    cachedSearch = null;
+    cachedSearchQuery = null;
+    searchError = null;
   }
 
   /// One place turns the taxonomy into user-facing text. Per-variant so the

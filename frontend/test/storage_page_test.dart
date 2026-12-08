@@ -13,14 +13,13 @@ import 'package:flutter_test/flutter_test.dart';
 /// override (the browseLoader seam), no FFI, no keyring. Navigation,
 /// truncation honesty, and the popover law (row keeps its size; menu
 /// floats; verbs sit disabled until 4b) are the things under test.
-BucketDto _bucket(String id, String name) =>
-    BucketDto(
-      bucketId: id,
-      bucketName: name,
-      bucketType: 'allPrivate',
-      recycleDays: null,
-      canWriteBuckets: true,
-    );
+BucketDto _bucket(String id, String name) => BucketDto(
+  bucketId: id,
+  bucketName: name,
+  bucketType: 'allPrivate',
+  recycleDays: null,
+  canWriteBuckets: true,
+);
 
 browse.FileEntryDto _file(
   String key, {
@@ -48,6 +47,28 @@ browse.FolderListingDto _listing(
   fromCache: false,
   truncated: truncated,
   pagesWalked: 2,
+);
+
+browse.SearchHitDto _hit(String key, {BigInt? size}) => browse.SearchHitDto(
+  key: key,
+  displayName: key.split('/').last,
+  fileId: 'file4-$key',
+  contentLength: size ?? BigInt.from(2048),
+  contentType: 'application/pdf',
+  uploadTimestamp: BigInt.from(1733400000000),
+);
+
+browse.CachedSearchDto _search(
+  String query, {
+  List<browse.SearchHitDto> hits = const [],
+  bool truncated = false,
+  BigInt? cacheAgeSecs,
+}) => browse.CachedSearchDto(
+  bucketId: 'b1',
+  query: query,
+  hits: hits,
+  truncated: truncated,
+  cacheAgeSecs: cacheAgeSecs,
 );
 
 /// Fakes the browse walk; `connection` stays null so no other bridge call
@@ -181,6 +202,21 @@ class FakeAppState extends AppState {
     permDeleteCalls.add(key);
     return true;
   }
+
+  // T018 s2: cached-search captures + canned answer.
+  final List<String> searchCalls = [];
+  browse.CachedSearchDto? nextSearch;
+
+  @override
+  Future<bool> searchBucketCached(String query) async {
+    searchCalls.add(query);
+    final r = nextSearch;
+    if (r == null) return false;
+    cachedSearch = r;
+    cachedSearchQuery = r.query;
+    notifyListeners();
+    return true;
+  }
 }
 
 /// Real [AppState.selectBucket] (bridge early-returns on the null handle),
@@ -208,6 +244,143 @@ Future<FakeAppState> _pumpPane(
 }
 
 void main() {
+  testWidgets(
+    'T018 tier-2: results card speaks its cache scope, icon search, close',
+    (tester) async {
+      final state = await _pumpPane(
+        tester,
+        rootListing: _listing('', files: [_file('readme-1.txt')]),
+      );
+      state.nextSearch = _search(
+        'note',
+        hits: [_hit('a/guide.pdf'), _hit('b/notebook.txt')],
+        cacheAgeSecs: BigInt.from(42),
+      );
+
+      await tester.enterText(find.byType(TextField), 'note');
+      await tester
+          .pump(); // the icon's enabled state rebuilds on the field's value
+      await tester.tap(find.byIcon(Icons.search));
+      await tester.pumpAndSettle();
+
+      expect(state.searchCalls.single, 'note');
+      // The hit rows + the honesty lines (age, scoped title).
+      expect(find.text('Cached results for “note”'), findsOneWidget);
+      expect(find.textContaining('last listed 42s ago'), findsOneWidget);
+      expect(find.text('guide.pdf'), findsOneWidget);
+      expect(find.text('notebook.txt'), findsOneWidget);
+      // Crumbs are hidden while results are up — no cross-context stranding.
+      expect(find.text('warehouse'), findsNothing);
+
+      // ✕ returns to the folder view.
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      expect(find.text('readme-1.txt'), findsOneWidget);
+      expect(find.text('warehouse'), findsOneWidget);
+    },
+  );
+
+  testWidgets('T018 tier-2: empty cache answers honestly, NEVER absence', (
+    tester,
+  ) async {
+    final state = await _pumpPane(
+      tester,
+      rootListing: _listing('', files: [_file('readme-1.txt')]),
+    );
+    state.nextSearch = _search('secrets', hits: const [], cacheAgeSecs: null);
+
+    await tester.enterText(find.byType(TextField), 'secrets');
+    await tester.pump(); // settle the value→builder frame before the IME action
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+
+    expect(state.searchCalls.single, 'secrets');
+    // The never-walked case is spelled out — empty here proves nothing.
+    expect(find.textContaining('hasn’t been listed yet'), findsOneWidget);
+    expect(find.textContaining('proves '), findsOneWidget);
+    // The tier-3 pointer names the deep walk; the view never says
+    // "not found" or "there are no such objects".
+    expect(find.textContaining('deep search (T018 tier 3)'), findsOneWidget);
+    expect(find.textContaining('not found'), findsNothing);
+  });
+
+  testWidgets('T018 tier-2: declared truncation is a visible line', (
+    tester,
+  ) async {
+    final state = await _pumpPane(
+      tester,
+      rootListing: _listing('', files: [_file('readme-1.txt')]),
+    );
+    state.nextSearch = _search(
+      'e',
+      hits: [_hit('a/one.txt')],
+      truncated: true,
+      cacheAgeSecs: BigInt.from(42),
+    );
+
+    await tester.enterText(find.byType(TextField), 'e');
+    // The suffix/search buttons derive their enabled state from the
+    // field's text at BUILD time — give the scheduled frame a pump before
+    // tapping, or the tap lands on a not-yet-rebuilt disabled button.
+    await tester.pump();
+    await tester.tap(find.byIcon(Icons.search));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Cut at the 1-hit limit'), findsOneWidget);
+  });
+
+  testWidgets(
+    'T018 tier-2: hitting a row opens the hit folder and closes results',
+    (tester) async {
+      final state = await _pumpPane(
+        tester,
+        rootListing: _listing('', files: [_file('readme-1.txt')]),
+      );
+      state.nextSearch = _search('plan', hits: [_hit('docs/deep/plan.md')]);
+      state.nextListing = _listing(
+        'docs/deep/',
+        files: [_file('docs/deep/plan.md')],
+      );
+
+      await tester.enterText(find.byType(TextField), 'plan');
+      await tester
+          .pump(); // the icon's enabled state rebuilds on the field's value
+      await tester.tap(find.byIcon(Icons.search));
+      await tester.pumpAndSettle();
+      expect(find.text('plan.md'), findsOneWidget);
+
+      await tester.tap(find.text('plan.md'));
+      await tester.pumpAndSettle();
+      expect(state.folderCalls.last, ('docs/deep/', false));
+      expect(state.cachedSearch, isNull);
+      // Back in folder mode, the hit's own row is there.
+      expect(find.text('plan.md'), findsOneWidget);
+    },
+  );
+
+  testWidgets('T018 tier-1: typing filters the folder and names its scope', (
+    tester,
+  ) async {
+    final state = await _pumpPane(
+      tester,
+      rootListing: _listing(
+        '',
+        files: [_file('readme-1.txt'), _file('notes-2.md')],
+      ),
+    );
+    expect(find.text('readme-1.txt'), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'note');
+    await tester.pumpAndSettle();
+
+    expect(find.text('notes-2.md'), findsOneWidget);
+    expect(find.text('readme-1.txt'), findsNothing);
+    expect(state.searchCalls, isEmpty); // no tier-2 ran — editing filters
+    expect(find.textContaining('Filtering this folder'), findsOneWidget);
+    expect(find.textContaining('1 of 2 rows'), findsOneWidget);
+    expect(find.textContaining('NOT the whole bucket'), findsOneWidget);
+  });
+
   testWidgets('drill-down: root listing, folder rows, crumb navigation', (
     tester,
   ) async {

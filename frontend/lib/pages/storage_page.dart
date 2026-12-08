@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../src/rust/api/browse_surface.dart' as browse;
 import '../state/app_state.dart';
@@ -137,6 +138,19 @@ class FilesPaneState extends State<FilesPane> {
   int _page = 0;
   String? _pagePrefix;
 
+  // T018 s2 — one field, two honest tiers: editing filters THIS folder
+  // (tier-1, with its scope note); Enter or the icon runs the cached
+  // bucket-wide tier-2 search. Ctrl+F focuses the field.
+  final TextEditingController _queryController = TextEditingController();
+  final FocusNode _queryFocus = FocusNode();
+
+  @override
+  void dispose() {
+    _queryController.dispose();
+    _queryFocus.dispose();
+    super.dispose();
+  }
+
   /// 4b: pick a verb, plan it in the dialog, route the plan to the state
   /// verb (the enqueue itself lives app-core-side; errors surface loud via
   /// [AppState.engineError], shown in the pane's banner).
@@ -260,10 +274,8 @@ class FilesPaneState extends State<FilesPane> {
         purgeAt: trashPurgeDateTime(
           BigInt.from(DateTime.now().millisecondsSinceEpoch),
         ),
-        onConfirm: () => state.deleteKeyToTrash(
-          bucketId: bucket.bucketId,
-          key: file.key,
-        ),
+        onConfirm: () =>
+            state.deleteKeyToTrash(bucketId: bucket.bucketId, key: file.key),
       );
       return;
     }
@@ -360,12 +372,32 @@ class FilesPaneState extends State<FilesPane> {
     final theme = Theme.of(context);
     final listing = state.browseListing;
     final segments = _prefixSegments(state.browsePrefix);
+    final searching = state.cachedSearch != null;
+    // Tier-1 (T018): while editing, the field narrows the current folder;
+    // submitting escalates to the tier-2 cached bucket search. The
+    // folder chain below always works off the FILTERED rows.
+    final filter = searching ? '' : _queryController.text.toLowerCase();
+    final filtering = !searching && filter.isNotEmpty && listing != null;
+    final folders = listing == null
+        ? const <String>[]
+        : (filter.isEmpty
+              ? listing.folders
+              : listing.folders
+                    .where(
+                      (f) =>
+                          '${listing.prefix}$f'.toLowerCase().contains(filter),
+                    )
+                    .toList(growable: false));
+    final files = listing == null || filter.isEmpty
+        ? (listing?.files ?? const [])
+        : listing.files
+              .where((f) => f.key.toLowerCase().contains(filter))
+              .toList(growable: false);
     // New prefix → first page; also clamp when the walk shrinks under us.
     if (_pagePrefix != (listing?.prefix ?? state.browsePrefix)) {
       _pagePrefix = listing?.prefix ?? state.browsePrefix;
       _page = 0;
     }
-    final files = listing?.files ?? const [];
     final pages = (files.length + kBrowsePageSize - 1) ~/ kBrowsePageSize;
     if (_page >= pages) _page = pages > 0 ? pages - 1 : 0;
     final pageFiles = files
@@ -395,32 +427,125 @@ class FilesPaneState extends State<FilesPane> {
             ),
           ],
         ),
-        // Breadcrumb chips: the bucket is always the first crumb; a tap
-        // re-walks that prefix (T016 4a — navigation is the drill-down).
+        // T018 s2 — the search field (tier-1 filter live, tier-2 on
+        // submit; Ctrl+F focuses). The icon button gives mouse users the
+        // same escalation as Enter.
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
-          child: Wrap(
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 2,
-            runSpacing: 4,
-            children: [
-              _crumb(
-                context,
-                bucket.bucketName,
-                '',
-                isCurrent: segments.isEmpty,
-              ),
-              for (var i = 0; i < segments.length; i++)
-                _crumb(
-                  context,
-                  segments[i],
-                  '${segments.take(i + 1).join('/')}/',
-                  isCurrent: i == segments.length - 1,
+          child: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.keyF, control: true):
+                  _queryFocus.requestFocus,
+              const SingleActivator(LogicalKeyboardKey.keyF, meta: true):
+                  _queryFocus.requestFocus,
+            },
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextField(
+                    controller: _queryController,
+                    focusNode: _queryFocus,
+                    decoration: InputDecoration(
+                      isDense: true,
+                      prefixIcon: const Icon(Icons.filter_alt, size: 18),
+                      suffixIcon: ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: _queryController,
+                        builder: (context, value, _) =>
+                            (value.text.isNotEmpty || searching)
+                            ? IconButton(
+                                tooltip: 'Close results / clear filter',
+                                icon: const Icon(Icons.close, size: 18),
+                                onPressed: () => setState(() {
+                                  _queryController.clear();
+                                  state.clearSearch();
+                                }),
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                      border: const OutlineInputBorder(),
+                      hintText:
+                          'Filter this folder · Enter searches the whole '
+                          'bucket (cached)',
+                    ),
+                    onChanged: (_) => setState(() {}),
+                    onSubmitted: (text) async {
+                      final q = text.trim();
+                      if (q.isEmpty) return;
+                      await state.searchBucketCached(q);
+                    },
+                  ),
                 ),
-            ],
+                const SizedBox(width: 6),
+                ValueListenableBuilder<TextEditingValue>(
+                  valueListenable: _queryController,
+                  builder: (context, value, _) => IconButton(
+                    tooltip: 'Search the whole bucket (cached)',
+                    onPressed:
+                        (value.text.trim().isEmpty || state.searchCachedLoading)
+                        ? null
+                        : () async {
+                            await state.searchBucketCached(value.text.trim());
+                          },
+                    icon: const Icon(Icons.search),
+                  ),
+                ),
+                if (state.searchCachedLoading)
+                  const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8),
+                    child: SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
-        if (state.browseError != null)
+        // Tier-1 honesty note: a filtered folder is never "the whole
+        // bucket" — the note names its scope and the tier-2 escape.
+        if (filtering)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              'Filtering this folder: ${files.length + folders.length} of '
+              '${listing.files.length + listing.folders.length} rows '
+              'match — this is NOT the whole bucket. Press Enter to search '
+              'every cached name.',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.outline,
+              ),
+            ),
+          ),
+        // Breadcrumb chips: the bucket is always the first crumb; a tap
+        // re-walks that prefix (T016 4a — navigation is the drill-down).
+        // Hidden while the results view is up — a crumb tap under results
+        // would strand the search over the wrong context.
+        if (!searching)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 2,
+              runSpacing: 4,
+              children: [
+                _crumb(
+                  context,
+                  bucket.bucketName,
+                  '',
+                  isCurrent: segments.isEmpty,
+                ),
+                for (var i = 0; i < segments.length; i++)
+                  _crumb(
+                    context,
+                    segments[i],
+                    '${segments.take(i + 1).join('/')}/',
+                    isCurrent: i == segments.length - 1,
+                  ),
+              ],
+            ),
+          ),
+        if (!searching && state.browseError != null)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Text(
@@ -445,13 +570,25 @@ class FilesPaneState extends State<FilesPane> {
               child: CircularProgressIndicator(strokeWidth: 2),
             ),
           ),
-        if (listing != null && listing.truncated)
+        if (listing != null && !searching && listing.truncated)
           _TruncationBanner(prefix: listing.prefix),
         const Divider(),
-        if (listing == null)
+        // T018 s2: the results view replaces the folder chain entirely,
+        // so its honesty lines can never be mistaken for folder rows.
+        if (searching)
+          Expanded(child: _SearchResults(state: state))
+        else if (listing == null)
           const Expanded(child: Center(child: Text('Pick a folder to browse.')))
-        else if (listing.folders.isEmpty && listing.files.isEmpty)
-          const Expanded(child: Center(child: Text('(empty folder)')))
+        else if (folders.isEmpty && files.isEmpty)
+          Expanded(
+            child: Center(
+              child: Text(
+                filtering
+                    ? '(nothing in this folder matches "${_queryController.text.trim()}")'
+                    : '(empty folder)',
+              ),
+            ),
+          )
         else
           Expanded(
             child: Column(
@@ -780,4 +917,98 @@ class _Kebab extends StatelessWidget {
       ),
     );
   }
+}
+
+/// T018 s2 — tier-2 results view. Every line states its scope: searched
+/// the LOCAL cache, its stamp age (or the never-listed case), declared
+/// truncation, and the deep-search pointer for what the cache cannot
+/// prove. This view never implies absence — an empty cache is not "no
+/// such object" (tier-3 deep walk is the only absence proof).
+class _SearchResults extends StatelessWidget {
+  const _SearchResults({required this.state});
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final result = state.cachedSearch!;
+    final hits = result.hits;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Cached results for “${result.query}”',
+          style: theme.textTheme.titleMedium,
+        ),
+        const SizedBox(height: 2),
+        Text(
+          result.cacheAgeSecs == null
+              ? 'This bucket hasn’t been listed yet, so empty here proves '
+                    'nothing about what actually exists.'
+              : 'Searched the local cache only — the bucket was last listed '
+                    '${result.cacheAgeSecs}s ago.',
+          style: theme.textTheme.bodySmall,
+        ),
+        if (result.truncated)
+          Text(
+            'Cut at the ${hits.length}-hit limit — more cached names match '
+            'than shown.',
+            style: theme.textTheme.bodySmall,
+          ),
+        if (state.searchError != null)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(
+              state.searchError!,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          ),
+        const SizedBox(height: 4),
+        Expanded(
+          child: hits.isEmpty
+              ? Center(
+                  child: Text(
+                    'No cached name contains “${result.query}”. This search '
+                    'only sees what this app has walked before — try the '
+                    'folders, or a deep search (T018 tier 3) to list the '
+                    'whole bucket.',
+                    textAlign: TextAlign.center,
+                  ),
+                )
+              : ListView(
+                  children: [
+                    for (final h in hits)
+                      ListTile(
+                        dense: true,
+                        title: Text(
+                          h.displayName,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        subtitle: Text(
+                          '${_folderOf(h.key)}  ·  ${h.contentLength.prettyBytes()}'
+                          '  ·  ${h.uploadTimestamp.prettyTimestampMs()}',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        // Click-through to location: open the hit's folder
+                        // (the ordinary cached walk), drop the results view.
+                        onTap: () {
+                          final i = h.key.lastIndexOf('/');
+                          final prefix = i == -1
+                              ? ''
+                              : h.key.substring(0, i + 1);
+                          state.clearSearch();
+                          state.openFolder(prefix);
+                        },
+                      ),
+                  ],
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+String _folderOf(String key) {
+  final i = key.lastIndexOf('/');
+  return i == -1 ? 'bucket root' : key.substring(0, i + 1);
 }
