@@ -11,6 +11,7 @@ pub mod capabilities;
 pub mod config;
 pub mod connection;
 pub mod db;
+pub mod deep_search;
 pub mod engine;
 pub mod engine_surface;
 pub mod error_sentences;
@@ -79,5 +80,18 @@ pub(crate) mod test_support {
     pub(crate) fn engine_test_lock() -> MutexGuard<'static, ()> {
         static LOCK: Mutex<()> = Mutex::new(());
         LOCK.lock().expect("engine test lock poisoned")
+    }
+
+    /// Zero the shared-db singleton's transfer tables. Companion of the
+    /// T016 registry repair: a boot replays persisted batch children that
+    /// never became durable, so an engine boot in tests must start from
+    /// empty transfer tables or a PRIOR test's persisted batch comes back
+    /// as live jobs (schedule-dependent; flaked 2026-12-09 in
+    /// `planned_download_all_skipped_enqueues_nothing`).
+    pub(crate) fn wipe_engine_transfer_tables() {
+        test_data_dir();
+        crate::db::shared_db()
+            .with_sql(|db| db.wipe_transfer_tables())
+            .expect("wipe transfer tables in the shared-db singleton");
     }
 }

@@ -249,6 +249,50 @@ impl Connection {
         })
     }
 
+    /// A blocking page-fetch closure over the live session, for the deep
+    /// search worker thread (T018 tier 3): pages the bucket's FULL key
+    /// space (no prefix) at `PAGE_SIZE`, blocking on the shared runtime
+    /// exactly like `list_files`. Clones only the session Arc — the key
+    /// law holds (`Connection` itself is never copied).
+    pub fn deep_fetcher(
+        &self,
+        bucket_id: String,
+    ) -> impl FnMut(Option<String>) -> Result<crate::browse::WalkPage, crate::browse::BrowseError>
+           + Send
+           + 'static {
+        let session = Arc::clone(&self.session);
+        let bucket = bucket_id;
+        move |start| {
+            let params = ListFilesParams {
+                start_file_name: start,
+                start_file_id: None,
+                max_file_count: Some(crate::browse::PAGE_SIZE),
+                prefix: None,
+            };
+            let res: ListFileNamesResponse = runtime()
+                .block_on(session.list_file_names(bucket.as_str(), &params))
+                .map_err(ConnectionError::from)
+                .map_err(crate::browse::BrowseError::from)?;
+            Ok(crate::browse::WalkPage {
+                entries: res
+                    .files
+                    .into_iter()
+                    .map(|f| crate::browse::WalkEntry {
+                        key: f.file_name,
+                        file_id: f.file_id,
+                        content_length: f.content_length,
+                        content_sha1: f.content_sha1,
+                        content_type: f.content_type,
+                        upload_timestamp: f.upload_timestamp,
+                        // `FileInfo.action` is the hide-marker tell.
+                        action: f.action,
+                    })
+                    .collect(),
+                next_file_name: res.next_file_name,
+            })
+        }
+    }
+
     /// `b2_list_file_versions` — one page (TWO cursors; versions paginate by
     /// name AND id because names repeat). The caller drives pagination.
     pub fn list_file_versions(

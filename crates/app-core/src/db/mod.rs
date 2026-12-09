@@ -436,6 +436,24 @@ impl Database {
         Ok(())
     }
 
+    /// Deep-walk commit helper (T018 tier 3): `replace_objects_under_prefix`
+    /// stamps with an UPDATE, which no-ops for a bucket that has no cache
+    /// row yet (the bucket-list write normally seeds it). A COMPLETE full
+    /// walk must move the stamp even when there was nothing to update —
+    /// otherwise tier 2 would read a real full walk as "never listed". Only
+    /// runs an INSERT when there is no row to update; an existing row is
+    /// left exactly as the replace wrote it.
+    pub fn stamp_now_if_missing(&self, bucket_id: &str, bucket_name: Option<&str>) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        conn.execute(
+            "INSERT INTO bucket_cache (bucket_id, bucket_name, bucket_type, revision, last_listed)
+             SELECT ?1, COALESCE(?2, ''), '', 0, strftime('%Y-%m-%dT%H:%M:%fZ','now')
+             WHERE NOT EXISTS (SELECT 1 FROM bucket_cache WHERE bucket_id = ?1)",
+            params![bucket_id, bucket_name],
+        )?;
+        Ok(())
+    }
+
     pub fn list_objects(&self, bucket_id: &str) -> rusqlite::Result<Vec<ObjectCacheRow>> {
         let conn = self.conn_ref();
         let mut stmt = conn.prepare(
@@ -785,6 +803,22 @@ impl Database {
              ON CONFLICT(job_id) DO UPDATE SET payload_json = excluded.payload_json",
             params![row.job_id, payload_json],
         )?;
+        tx.commit()
+    }
+
+    /// Delete every row of the four transfer tables. The T016 registry
+    /// repair re-enqueues persisted batch children that never became
+    /// durable at every boot, so an engine test that boots over another
+    /// test's batch replays it as live jobs (flake 2026-12-09,
+    /// `planned_download_all_skipped_enqueues_nothing`). Test seams clear
+    /// the tables before booting instead.
+    pub fn wipe_transfer_tables(&self) -> rusqlite::Result<()> {
+        let conn = self.conn_ref();
+        let tx = conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM transfer_batches", [])?;
+        tx.execute("DELETE FROM transfer_history", [])?;
+        tx.execute("DELETE FROM transfer_checkpoints", [])?;
+        tx.execute("DELETE FROM transfer_jobs", [])?;
         tx.commit()
     }
 

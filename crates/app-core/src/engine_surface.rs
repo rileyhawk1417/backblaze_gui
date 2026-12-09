@@ -3295,6 +3295,12 @@ mod tests {
     #[test]
     fn planned_download_all_skipped_enqueues_nothing() {
         let _eng_db_lock = crate::test_support::engine_test_lock();
+        // Boot repair replays persisted batches whose children never
+        // became durable (T016 slice 3): a prior test's batch row can
+        // re-enqueue as live jobs at THIS boot. This test is the one that
+        // asserts a virgin engine, so start from empty transfer tables
+        // (flake 2026-12-09).
+        crate::test_support::wipe_engine_transfer_tables();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         seed_plan_rows("4_zz_t029s3_allskip", &[("docs/a.txt", 12)]);

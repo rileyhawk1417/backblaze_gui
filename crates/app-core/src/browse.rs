@@ -29,7 +29,9 @@
 //! closure over the live connection.
 
 use crate::db::{Database, ObjectCacheRow};
+use crate::search::SearchHit;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 /// Cached listing freshness window. Serves the cache when
@@ -268,7 +270,7 @@ fn slice_into_view(prefix: &str, rows: Vec<ObjectCacheRow>) -> FolderListing {
 
 /// Rows under `prefix` → cache rows (the write-side mapping, with the
 /// hide-marker law applied).
-fn rows_under<'a>(entries: impl IntoIterator<Item = &'a WalkEntry>) -> Vec<ObjectCacheRow> {
+pub(crate) fn rows_under<'a>(entries: impl IntoIterator<Item = &'a WalkEntry>) -> Vec<ObjectCacheRow> {
     entries
         .into_iter()
         .filter(|e| !is_hide_hidden(e))
@@ -367,6 +369,162 @@ where
     view.truncated = truncated;
     view.pages_walked = pages_walked;
     Ok(view)
+}
+
+// ---- T018 tier 3: the deep walk -------------------------------------------
+//
+// The honest-completeness tier. Tier 2 answers only what the cache knows; a
+// deep walk pages the WHOLE bucket remote (root prefix), refreshing the
+// cache with the ordinary T014 commit — delete + insert + stamp in one
+// transaction — whose responsibility sits with the caller (`deep_search`,
+// which also owns progress flow and cancellation). Matching runs the SAME
+// casefold predicate tier 2 runs (full `to_lowercase` on both sides), so
+// the tiers can never disagree about what a query matches.
+//
+// Cancellation is only ever checked BETWEEN pages (one remote call is the
+// smallest natural step) and a cancelled walk commits NOTHING: a partial
+// listing must never claim freshness, so the stamp stays untouched.
+
+/// One progress tick per walked page. `page_hits` holds ONLY this page's
+/// matches (walk order = key order); consumers accumulate.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeepWalkEvent {
+    pub pages_walked: u32,
+    pub objects_seen: u64,
+    pub page_hits: Vec<SearchHit>,
+}
+
+/// The walk's end state. The cache commit, the stamp and the cancel flag
+/// are all the caller's to honor — `walk_deep` itself never writes.
+#[derive(Clone, Debug, PartialEq)]
+pub struct DeepWalkReport {
+    pub pages_walked: u32,
+    pub objects_seen: u64,
+    /// The page cap stopped the walk: everything seen is real, but the
+    /// bucket has more keys past the last fetched page. Declared, never
+    /// silent (tier law).
+    pub truncated: bool,
+    /// The operator stopped it — report is partial; commit NOTHING.
+    pub cancelled: bool,
+    /// Every non-hidden entry seen (walk order = key order) — the commit's
+    /// input.
+    pub collected: Vec<WalkEntry>,
+    pub hits: Vec<SearchHit>,
+    /// More keys matched than the hit cap holds; declared at the terminal.
+    pub hits_truncated: bool,
+}
+
+/// Deep-walk limits. The service passes the production constants
+/// ([`MAX_DEEP_WALK_PAGES`], [`DEEP_SEARCH_HIT_CAP`]); tests pass small
+/// ones so the cap paths stay millisecond-fast.
+#[derive(Clone, Copy, Debug)]
+pub struct DeepWalkLimits {
+    pub max_pages: u32,
+    pub hit_cap: u32,
+}
+
+/// Production deep-walk page cap: 1000 pages × [`PAGE_SIZE`] = up to one
+/// million keys per walk; bigger buckets stop declaring `truncated` rather
+/// than walking unbounded.
+pub const MAX_DEEP_WALK_PAGES: u32 = 1000;
+
+/// Production hit cap per deep search. Tier 3 is the completeness tier, so
+/// the ceiling is generous; crossing it is declared, never silent.
+pub const DEEP_SEARCH_HIT_CAP: u32 = 2000;
+
+/// One `SearchHit` from a walked entry — the same shape tier 2 returns for
+/// every matched row, so the results view needs no third mapping.
+fn search_hit_of(entry: &WalkEntry) -> SearchHit {
+    SearchHit {
+        key: entry.key.clone(),
+        display_name: crate::db::display_name_of(&entry.key),
+        file_id: entry.file_id.clone(),
+        content_length: entry.content_length,
+        content_type: entry.content_type.clone(),
+        upload_timestamp: entry.upload_timestamp,
+    }
+}
+
+/// The tier-3 walk: page the bucket's full key space (root), hiding soft-
+/// deleted names, matching the tier-2 casefold predicate, and emitting one
+/// [`DeepWalkEvent`] per page. Never touches the cache or the stamp —
+/// the caller commits on completion and only on completion.
+
+/// A whitespace/empty query is a caller bug the UI cannot produce; walk
+/// nothing and answer an empty report (truthful: nothing was searched).
+pub fn walk_deep<F, O>(
+    query: &str,
+    limits: DeepWalkLimits,
+    mut fetch_page: F,
+    mut on_event: O,
+    cancel: &AtomicBool,
+) -> Result<DeepWalkReport, BrowseError>
+where
+    F: FnMut(Option<String>) -> Result<WalkPage, BrowseError>,
+    O: FnMut(DeepWalkEvent),
+{
+    let needle = query.trim().to_lowercase();
+    let mut report = DeepWalkReport {
+        pages_walked: 0,
+        objects_seen: 0,
+        truncated: false,
+        cancelled: false,
+        collected: Vec::new(),
+        hits: Vec::new(),
+        hits_truncated: false,
+    };
+    if needle.is_empty() {
+        return Ok(report);
+    }
+
+    let mut next: Option<String> = None;
+    loop {
+        // Between pages — the only cancel point. The current page's data
+        // still lands (it was already fetched); no further call happens.
+        if cancel.load(Ordering::Relaxed) {
+            report.cancelled = true;
+            break;
+        }
+
+        let page = fetch_page(next.clone())?;
+        report.pages_walked += 1;
+        let (entries, page_next) = (page.entries, page.next_file_name);
+        let hits_before = report.hits.len();
+        for entry in entries {
+            // The hide-marker law: soft-hidden names never count, never
+            // match, never commit (same rule the folder walks run).
+            if is_hide_hidden(&entry) {
+                continue;
+            }
+            report.objects_seen += 1;
+            if entry.key.to_lowercase().contains(&needle) {
+                if (report.hits.len() as u32) < limits.hit_cap {
+                    report.hits.push(search_hit_of(&entry));
+                } else {
+                    // Never silent: the terminal reports hits_truncated.
+                    report.hits_truncated = true;
+                }
+            }
+            report.collected.push(entry);
+        }
+        on_event(DeepWalkEvent {
+            pages_walked: report.pages_walked,
+            objects_seen: report.objects_seen,
+            page_hits: report.hits[hits_before..].to_vec(),
+        });
+
+        match page_next {
+            Some(n) => {
+                next = Some(n);
+                if report.pages_walked == limits.max_pages {
+                    report.truncated = true;
+                    break;
+                }
+            }
+            None => break,
+        }
+    }
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -658,5 +816,297 @@ mod tests {
             stamp_to_age("2000-01-01T00:01:06.000Z", now),
             Some(Duration::ZERO)
         );
+    }
+}
+
+/// T018 tier-3 walker tests — the walk loop, cancellation, caps, and
+/// honesty flags (the service-level commit/cancel behavior lives in
+/// `deep_search`'s own tests).
+#[cfg(test)]
+mod t018_deep_walk_tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::AtomicUsize;
+
+    /// Pages of (key, action) pairs; continuation sentinel `next-N`. The
+    /// fetch-call count is shared so tests can assert exactly how many
+    /// remote calls a cancel/cap allowed.
+    fn fake_pages(pages: Vec<Vec<(&'static str, Option<&'static str>)>>) -> (impl FnMut(Option<String>) -> Result<WalkPage, BrowseError>, Arc<AtomicUsize>) {
+        let counter = Arc::new(AtomicUsize::new(0));
+        let pages = Arc::new(pages);
+        let c2 = Arc::clone(&counter);
+        let closure = move |start: Option<String>| {
+            c2.fetch_add(1, Ordering::Relaxed);
+            let idx = match start {
+                None => 0,
+                Some(s) => s
+                    .strip_prefix("next-")
+                    .and_then(|t| t.parse::<usize>().ok())
+                    .expect("fake start sentinel shape"),
+            };
+            if idx >= pages.len() {
+                return Err(BrowseError::Listing {
+                    status: None,
+                    code: String::new(),
+                    message: "fake fetcher overran".to_owned(),
+                });
+            }
+            Ok(WalkPage {
+                entries: pages[idx]
+                    .iter()
+                    .map(|(key, action)| WalkEntry {
+                        key: (*key).to_owned(),
+                        file_id: format!("fid-{key}"),
+                        content_length: (*key).len() as u64,
+                        content_sha1: format!("sha-{key}"),
+                        content_type: "text/plain".to_owned(),
+                        upload_timestamp: 1_797_000_000,
+                        action: (*action).map(|a| a.to_owned()),
+                    })
+                    .collect(),
+                next_file_name: (idx + 1 < pages.len()).then(|| format!("next-{}", idx + 1)),
+            })
+        };
+        (closure, counter)
+    }
+
+    #[test]
+    fn walk_deep_counts_matches_emits_per_page_events_and_excludes_hidden() {
+        let (mut fetch, calls) = fake_pages(vec![
+            vec![
+                ("docs/B.txt", None),
+                ("Hide.txt", Some("hide")),
+                ("z.txt", None),
+            ],
+            vec![("zzz/bear.txt", None)],
+        ]);
+        let cancel = AtomicBool::new(false);
+        let mut events = Vec::new();
+
+        let report = walk_deep(
+            "b",
+            DeepWalkLimits {
+                max_pages: 100,
+                hit_cap: 10,
+            },
+            &mut fetch,
+            |event| events.push(event),
+            &cancel,
+        )
+        .expect("walk ok");
+
+        // Same casefold predicate tier 2 runs: "B.txt" matches "b".
+        assert_eq!(
+            events,
+            vec![
+                DeepWalkEvent {
+                    pages_walked: 1,
+                    objects_seen: 2,
+                    page_hits: vec![search_hit_of(&WalkEntry {
+                        key: "docs/B.txt".to_owned(),
+                        file_id: "fid-docs/B.txt".to_owned(),
+                        content_length: 10,
+                        content_sha1: "sha-docs/B.txt".to_owned(),
+                        content_type: "text/plain".to_owned(),
+                        upload_timestamp: 1_797_000_000,
+                        action: None,
+                    })],
+                },
+                DeepWalkEvent {
+                    pages_walked: 2,
+                    objects_seen: 3,
+                    page_hits: vec![search_hit_of(&WalkEntry {
+                        key: "zzz/bear.txt".to_owned(),
+                        file_id: "fid-zzz/bear.txt".to_owned(),
+                        content_length: 12,
+                        content_sha1: "sha-zzz/bear.txt".to_owned(),
+                        content_type: "text/plain".to_owned(),
+                        upload_timestamp: 1_797_000_000,
+                        action: None,
+                    })],
+                },
+            ]
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        assert_eq!(report.pages_walked, 2);
+        assert_eq!(report.objects_seen, 3, "hide-marker excluded");
+        assert_eq!(
+            report
+                .collected
+                .iter()
+                .map(|e| e.key.as_str())
+                .collect::<Vec<_>>(),
+            vec!["docs/B.txt", "z.txt", "zzz/bear.txt"],
+            "walk order = key order; hidden never collected"
+        );
+        assert_eq!(
+            report.hits.iter().map(|h| h.key.as_str()).collect::<Vec<_>>(),
+            vec!["docs/B.txt", "zzz/bear.txt"]
+        );
+        assert!(!report.truncated);
+        assert!(!report.cancelled);
+        assert!(!report.hits_truncated);
+    }
+
+    #[test]
+    fn walk_deep_cancel_stops_between_pages_and_flags_honestly() {
+        let (mut fetch, calls) = fake_pages(vec![
+            vec![("a1.txt", None)],
+            vec![("a2.txt", None)],
+            vec![("a3.txt", None)],
+        ]);
+        let cancel = AtomicBool::new(false);
+        // Cancel the moment page 1's event fires: page 2 is still fetched,
+        // page 3 never happens (the between-pages check runs first).
+        let report = walk_deep(
+            "a",
+            DeepWalkLimits {
+                max_pages: 100,
+                hit_cap: 10,
+            },
+            &mut fetch,
+            |event| {
+                if event.pages_walked == 1 {
+                    cancel.store(true, Ordering::Relaxed);
+                }
+            },
+            &cancel,
+        )
+        .expect("walk ok");
+
+        assert_eq!(calls.load(Ordering::Relaxed), 1, "cancel seen at the next loop-top — page 2 never fetched");
+        assert_eq!(report.pages_walked, 1);
+        assert_eq!(report.objects_seen, 1);
+        assert!(report.cancelled);
+        assert!(!report.truncated, "cancel and cap are different truths");
+    }
+
+    #[test]
+    fn walk_deep_declares_truncation_at_the_page_cap() {
+        let (mut fetch, calls) = fake_pages(vec![
+            vec![("k0.txt", None)],
+            vec![("k1.txt", None)],
+            vec![("k2.txt", None)],
+            vec![("p3.txt", None)],
+            vec![("p4.txt", None)],
+        ]);
+        let cancel = AtomicBool::new(false);
+        let report = walk_deep(
+            "k",
+            DeepWalkLimits {
+                max_pages: 3,
+                hit_cap: 10,
+            },
+            &mut fetch,
+            |event| {
+                let _ = event;
+            },
+            &cancel,
+        )
+        .expect("walk ok");
+
+        assert_eq!(calls.load(Ordering::Relaxed), 3);
+        assert_eq!(report.pages_walked, 3);
+        assert_eq!(report.objects_seen, 3);
+        assert!(report.truncated);
+        assert!(!report.cancelled);
+    }
+
+    #[test]
+    fn walk_deep_fetch_error_propagates_mid_walk() {
+        // Page 1 succeeds and promises a continuation; page 2's fetch FAILS —
+        // the error crosses out untouched (no report, no partial truth),
+        // while the page-1 event has already flowed to the consumer.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let c2 = Arc::clone(&calls);
+        let mut fetch = move |start: Option<String>| -> Result<WalkPage, BrowseError> {
+            c2.fetch_add(1, Ordering::Relaxed);
+            match start {
+                None => Ok(WalkPage {
+                    entries: vec![WalkEntry {
+                        key: "e0.txt".to_owned(),
+                        file_id: "fid-e0".to_owned(),
+                        content_length: 6,
+                        content_sha1: "sha-e0".to_owned(),
+                        content_type: "text/plain".to_owned(),
+                        upload_timestamp: 1_797_000_000,
+                        action: None,
+                    }],
+                    next_file_name: Some("next-1".to_owned()),
+                }),
+                Some(_) => Err(BrowseError::Listing {
+                    status: Some(500),
+                    code: "internal_error".to_owned(),
+                    message: "b2 exploded".to_owned(),
+                }),
+            }
+        };
+        let cancel = AtomicBool::new(false);
+        let mut saw_pages = 0u32;
+        let result = walk_deep(
+            "e",
+            DeepWalkLimits {
+                max_pages: 100,
+                hit_cap: 10,
+            },
+            &mut fetch,
+            |event| saw_pages = event.pages_walked,
+            &cancel,
+        );
+        assert!(result.is_err(), "the failed page propagates");
+        assert_eq!(saw_pages, 1, "page 1's event flowed before the failure");
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn walk_deep_empty_query_walks_nothing() {
+        let (mut fetch, calls) = fake_pages(vec![vec![("y.txt", None)]]);
+        let cancel = AtomicBool::new(false);
+        let report = walk_deep(
+            "   ",
+            DeepWalkLimits {
+                max_pages: 10,
+                hit_cap: 10,
+            },
+            &mut fetch,
+            |event| {
+                let _ = event;
+            },
+            &cancel,
+        )
+        .expect("no-op walk ok");
+        assert_eq!(calls.load(Ordering::Relaxed), 0, "nothing fetched");
+        assert_eq!(report.pages_walked, 0);
+        assert_eq!(report.objects_seen, 0);
+        assert!(report.hits.is_empty());
+        assert!(!report.cancelled);
+        assert!(!report.truncated);
+    }
+
+    #[test]
+    fn walk_deep_hits_cap_is_declared_not_silent() {
+        let (mut fetch, calls) = fake_pages(vec![vec![
+            ("m1.txt", None),
+            ("m2.txt", None),
+            ("m3.txt", None),
+        ]]);
+        let cancel = AtomicBool::new(false);
+        let mut events = Vec::new();
+        let report = walk_deep(
+            "m",
+            DeepWalkLimits {
+                max_pages: 10,
+                hit_cap: 2,
+            },
+            &mut fetch,
+            |event| events.push(event),
+            &cancel,
+        )
+        .expect("walk ok");
+
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        assert_eq!(report.hits.len(), 2);
+        assert!(report.hits_truncated, "the third match is declared dropped");
+        assert_eq!(events[0].page_hits.len(), 2, "page slice shows only capped hits");
     }
 }

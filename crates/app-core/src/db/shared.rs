@@ -134,7 +134,19 @@ mod tests {
         // raced a migration into an already-migrated db ("table connections
         // already exists", bitten 2026-12-08). Hold the engine test lock.
         let _eng_db_lock = crate::test_support::engine_test_lock();
+        // Race: the parent override is process-wide (parallel boot passes
+        // raced a migration into an already-migrated db, "table connections
+        // already exists", bitten 2026-12-08). Hold the engine test lock.
+        // THEN force the singleton open under the throwaway dir BEFORE the
+        // poison phases: once a handle is cached, other threads never
+        // re-open through the override, so the file-in-place-of-dir phase
+        // cannot cascade open failures across the suite (flake 2026-12-09,
+        // 38 parallel failures trailing this test).
         let restore = TEST_DB_PARENT.lock().unwrap().clone();
+        crate::test_support::test_data_dir();
+        shared_db()
+            .with(|d: &Database| d.row_counts())
+            .expect("singleton opens + migrates under the throwaway dir");
         // 1. A file-in-place-of-dir fails loud on the outer Open arm and
         //    stays uncached (the next call retries the open).
         let blocked = tempfile::tempdir().unwrap();
