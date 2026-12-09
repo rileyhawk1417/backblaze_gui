@@ -63,8 +63,12 @@ void _startRuntimeService() {
   if (!Platform.isAndroid) return;
   const channel = MethodChannel('dev.seanriley.backblaze_gui/runtime');
   channel
-      .invokeMethod<bool>('startRuntimeService')
+      .invokeMethod<bool>('ensureNotificationPermission')
       .catchError((Object error) {
+    debugPrint('[boot] notification-permission check failed: $error');
+    return false;
+  });
+  channel.invokeMethod<bool>('startRuntimeService').catchError((Object error) {
     debugPrint('[boot] runtime service start failed: $error');
     return false;
   });
