@@ -449,7 +449,7 @@ fn search_hit_of(entry: &WalkEntry) -> SearchHit {
 /// deleted names, matching the tier-2 casefold predicate, and emitting one
 /// [`DeepWalkEvent`] per page. Never touches the cache or the stamp —
 /// the caller commits on completion and only on completion.
-
+///
 /// A whitespace/empty query is a caller bug the UI cannot produce; walk
 /// nothing and answer an empty report (truthful: nothing was searched).
 pub fn walk_deep<F, O>(

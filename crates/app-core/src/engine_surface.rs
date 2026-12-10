@@ -2075,6 +2075,12 @@ mod tests {
     #[test]
     fn unknown_connection_fails_before_enqueue() {
         let _eng_db_lock = crate::test_support::engine_test_lock();
+        // Boot repair replays persisted batches whose children never
+        // became durable (T016 slice 3): a prior test's batch row can
+        // re-enqueue as live jobs at THIS boot. This test asserts a
+        // virgin engine — start from empty transfer tables (flake
+        // 2026-12-09, sibling of the all-skipped fix).
+        crate::test_support::wipe_engine_transfer_tables();
         let engine = small_engine();
         let path = tmp_file("orphan", 10);
         let err = engine
@@ -2112,6 +2118,12 @@ mod tests {
     #[test]
     fn missing_source_fails_at_enqueue_not_in_the_engine() {
         let _eng_db_lock = crate::test_support::engine_test_lock();
+        // Boot repair replays persisted batches whose children never
+        // became durable (T016 slice 3): a prior test's batch row can
+        // re-enqueue as live jobs at THIS boot. This test asserts a
+        // virgin engine, so start from empty transfer tables (flake
+        // 2026-12-09, sibling of the all-skipped fix).
+        crate::test_support::wipe_engine_transfer_tables();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         let err = engine
@@ -3228,6 +3240,12 @@ mod tests {
     #[test]
     fn planned_download_requires_every_walked_key_decided() {
         let _eng_db_lock = crate::test_support::engine_test_lock();
+        // Boot repair replays persisted batches whose children never
+        // became durable (T016 slice 3): the virgin-assert below must not
+        // see a prior test's re-enqueued batches — start from empty
+        // transfer tables (flake 2026-12-09, sibling of the all-skipped
+        // fix; batches_before stays the honest post-boot baseline).
+        crate::test_support::wipe_engine_transfer_tables();
         let engine = small_engine();
         let conn = engine.attach_session(fake_session(100));
         seed_plan_rows(
