@@ -104,3 +104,11 @@ flutter:
   #
   # For details regarding fonts from package dependencies,
   # see https://flutter.dev/to/font-from-package
+
+# Dev-tooling fix (T018 s3 bridge): path_provider_foundation 2.6.0 requires
+# objective_c 9.x, whose native build hook makes `dart compile` refuse
+# build_runner's AOT step — freezed part regen (FRB enums with data) stopped
+# generating under it. Pin the last foundation without that requirement.
+# macOS/iOS app builds are not targets here.
+dependency_overrides:
+  path_provider_foundation: 2.5.1
