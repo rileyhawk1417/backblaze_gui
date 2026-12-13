@@ -10,6 +10,7 @@ import '../src/rust/api/trash_surface.dart' as trash;
 import '../src/rust/api/vault_surface.dart' as vault;
 import '../src/rust/api/versions_surface.dart' as versions;
 import '../util/format.dart' show utcDayStamp;
+import 'deep_search.dart';
 
 /// T030 s2 — pref key for the UTC day the download-cap wall last hit.
 /// Rides the generic preferences seam (the cap itself is typed); the value
@@ -75,6 +76,22 @@ class AppState extends ChangeNotifier {
   /// Test seam: a fake answering CachedSearchDto without the bridge.
   Future<browse.CachedSearchDto> Function(BucketDto bucket, String query)?
   searchCachedLoader;
+
+  // --- T018 s3-UI: tier-3 deep search. The UI speaks the pure-Dart seam
+  // ([deep_search.dart]); the bridge realization lands LAST (co-location
+  // + T013 fire-and-forget cancel). All hard laws — caps declared,
+  // commit on completion only, cancel-as-truth, BucketBusy gate — remain
+  // the Rust service's; this layer only carries their events to widgets.
+  DeepSearchService? deepSearchService;
+  DeepSearchPhase deepSearchPhase = DeepSearchPhase.idle;
+  int deepSearchPagesWalked = 0;
+  int deepSearchObjectsSeen = 0;
+  int deepSearchHits = 0;
+  DeepSearchDoneD? deepSearchDone;
+  String? deepSearchError;
+  String? deepSearchQuery;
+  int? _deepSearchJob;
+  StreamSubscription<DeepSearchEventD>? _deepSearchSub;
 
   // --- T012 slice 2: the transfer engine as a service (D2: Dart is a
   // client). The live session rides both worlds; the stream carries deltas,
@@ -1592,10 +1609,124 @@ class AppState extends ChangeNotifier {
   /// Back to the folder view from the results card (the search field
   /// keeps its text — the user may rerun or widen the query).
   void clearSearch() {
+    // Leaving the card stops a running deep walk: closing is the
+    // operator's answer, and a half-walked bucket gains nothing anyway
+    // (the Rust side commits on completion only). The truthful terminal
+    // lands on the dead subscription; state resets with the view.
+    if (deepSearchPhase == DeepSearchPhase.running) {
+      unawaited(cancelDeepSearch());
+    }
     cachedSearch = null;
     cachedSearchQuery = null;
     searchError = null;
+    deepSearchPhase = DeepSearchPhase.idle;
+    deepSearchError = null;
+    deepSearchDone = null;
+    _deepSearchSub?.cancel();
+    _deepSearchSub = null;
+    _deepSearchJob = null;
     notifyListeners();
+  }
+
+  /// T018 s3-UI — tier-3 deep search: walk the bucket's whole key space
+  /// with live progress, cancel between pages, and honest terminals. The
+  /// walk is the Rust service's own; on completion it commits to the
+  /// object cache, so the refreshed tier-2 card IS the deep result set
+  /// (fresh stamp included). False when the start was refused.
+  Future<bool> startDeepSearch(BucketDto bucket, String query) async {
+    final service = deepSearchService;
+    if (service == null) return false;
+    if (deepSearchPhase == DeepSearchPhase.running) {
+      deepSearchError = 'a deep search is already running for this bucket';
+      notifyListeners();
+      return false;
+    }
+    deepSearchError = null;
+    deepSearchDone = null;
+    deepSearchQuery = query;
+    deepSearchPagesWalked = 0;
+    deepSearchObjectsSeen = 0;
+    deepSearchHits = 0;
+    notifyListeners();
+    try {
+      final started = await service.start(bucket, query);
+      _deepSearchJob = started.jobId;
+      deepSearchPhase = DeepSearchPhase.running;
+      notifyListeners();
+      _deepSearchSub = started.events.listen(
+        _onDeepSearchEvent,
+        // The contract says exactly one terminal event closes the stream;
+        // a naked close is a violated promise and must read as failure.
+        onDone: () {
+          if (deepSearchPhase == DeepSearchPhase.running) {
+            deepSearchPhase = DeepSearchPhase.failed;
+            deepSearchError = 'deep search stream ended without a terminal '
+                'event';
+            notifyListeners();
+          }
+        },
+      );
+      return true;
+    } on DeepSearchRefused catch (e) {
+      deepSearchError = e.message;
+      notifyListeners();
+      return false;
+    }
+  }
+
+  /// Ask the walk to stop between pages. No local phase flip — the only
+  /// truth is the Done(completed: false) event the service emits after.
+  Future<void> cancelDeepSearch() async {
+    final job = _deepSearchJob;
+    final service = deepSearchService;
+    if (service == null || job == null) return;
+    await service.cancel(job);
+  }
+
+  void _onDeepSearchEvent(DeepSearchEventD event) {
+    switch (event) {
+      case DeepSearchProgressD(
+        :final pagesWalked,
+        :final objectsSeen,
+        :final newHits,
+      ):
+        deepSearchPhase = DeepSearchPhase.running;
+        deepSearchPagesWalked = pagesWalked;
+        deepSearchObjectsSeen = objectsSeen;
+        deepSearchHits += newHits.length;
+        notifyListeners();
+      case DeepSearchDoneD(
+        :final completed,
+        :final pagesWalked,
+        :final objectsSeen,
+      ):
+        // hitsTruncated / pageCapped ride [deepSearchDone] to the card —
+        // the state layer binds only what it stores.
+        _deepSearchSub?.cancel();
+        _deepSearchSub = null;
+        deepSearchDone = event;
+        deepSearchPagesWalked = pagesWalked;
+        deepSearchObjectsSeen = objectsSeen;
+        deepSearchPhase = completed
+            ? DeepSearchPhase.complete
+            : DeepSearchPhase.cancelled;
+        notifyListeners();
+        if (completed) {
+          // The walk just committed what it read — re-run the tier-2
+          // search so the card shows the fresh cache (stamp included).
+          // hits/page-caps ride the SAME Done event and the re-search.
+          final q = deepSearchQuery;
+          if (q != null && q.isNotEmpty) {
+            unawaited(searchBucketCached(q));
+          }
+        }
+      case DeepSearchFailedD(:final message):
+        _deepSearchSub?.cancel();
+        _deepSearchSub = null;
+        deepSearchPhase = DeepSearchPhase.failed;
+        deepSearchError = message;
+        notifyListeners();
+    }
   }
 
   Future<void> loadMoreFiles() async {
