@@ -269,13 +269,13 @@ Future<(FakeAppState, FakeDeepSearch)> _pumpEmptyResults(
 /// is recorded, never a phase flip (cancel-as-truth = the Done event).
 class FakeDeepSearch implements DeepSearchService {
   final List<(String, String)> startCalls = []; // (bucketId, query)
-  final List<int> cancelCalls = [];
+  final List<BigInt> cancelCalls = [];
   DeepSearchRefused? nextRefusal;
 
-  final Map<int, StreamController<DeepSearchEventD>> _controllers = {};
+  final Map<BigInt, StreamController<DeepSearchEventD>> _controllers = {};
   int _seq = 0;
 
-  void emit(int jobId, DeepSearchEventD event) {
+  void emit(BigInt jobId, DeepSearchEventD event) {
     final c = _controllers[jobId]!;
     c.add(event);
     // The contract: exactly one terminal event closes the stream from
@@ -290,17 +290,17 @@ class FakeDeepSearch implements DeepSearchService {
     startCalls.add((bucket.bucketId, query));
     final refused = nextRefusal;
     if (refused != null) throw refused;
-    final id = ++_seq;
+    final id = BigInt.from(++_seq);
     final c = StreamController<DeepSearchEventD>();
     _controllers[id] = c;
     return DeepSearchStartD(jobId: id, events: c.stream);
   }
 
   @override
-  Future<DeepSearchStateD> stateOf(int jobId) async => DeepSearchStateD.running;
+  Future<DeepSearchStateD> stateOf(BigInt jobId) async => DeepSearchStateD.running;
 
   @override
-  Future<bool> cancel(int jobId) async {
+  Future<bool> cancel(BigInt jobId) async {
     cancelCalls.add(jobId);
     return true;
   }
@@ -852,19 +852,19 @@ void main() {
       // Two per-page ticks: counters are cumulative, matches accumulate
       // from each page's new hits (the Rust contract).
       deep.emit(
-        1,
+        BigInt.one,
         DeepSearchProgressD(
           pagesWalked: 1,
-          objectsSeen: 1000,
+          objectsSeen: BigInt.from(1000),
           newHits: [_hit('docs/alpha.txt')],
         ),
       );
       await tester.pumpAndSettle();
       deep.emit(
-        1,
+        BigInt.one,
         DeepSearchProgressD(
           pagesWalked: 2,
-          objectsSeen: 2000,
+          objectsSeen: BigInt.from(2000),
           newHits: [_hit('docs/beta.txt'), _hit('docs/gamma.txt')],
         ),
       );
@@ -885,10 +885,10 @@ void main() {
       await tester.tap(find.text('Deep search the whole bucket on B2'));
       await tester.pumpAndSettle();
       deep.emit(
-        1,
+        BigInt.one,
         DeepSearchProgressD(
           pagesWalked: 2,
-          objectsSeen: 2000,
+          objectsSeen: BigInt.from(2000),
           newHits: const [],
         ),
       );
@@ -897,14 +897,14 @@ void main() {
       await tester.pumpAndSettle();
       // The ask was carried; the phase did NOT flip locally — truth is
       // the service's Done event (cancel-as-truth, deep_search.rs).
-      expect(deep.cancelCalls.single, 1);
+      expect(deep.cancelCalls.single, BigInt.one);
       expect(find.textContaining('Deep search running'), findsOneWidget);
       deep.emit(
-        1,
+        BigInt.one,
         DeepSearchDoneD(
           completed: false,
           pagesWalked: 2,
-          objectsSeen: 2000,
+          objectsSeen: BigInt.from(2000),
           hitsTruncated: false,
           pageCapped: false,
         ),
@@ -936,11 +936,11 @@ void main() {
         cacheAgeSecs: BigInt.zero,
       );
       deep.emit(
-        1,
+        BigInt.one,
         DeepSearchDoneD(
           completed: true,
           pagesWalked: 6,
-          objectsSeen: 6000,
+          objectsSeen: BigInt.from(6000),
           hitsTruncated: false,
           pageCapped: false,
         ),
@@ -968,11 +968,11 @@ void main() {
         cacheAgeSecs: null,
       );
       deep.emit(
-        1,
+        BigInt.one,
         DeepSearchDoneD(
           completed: true, // cap-truncated walks still complete
           pagesWalked: 1000,
-          objectsSeen: 1000000,
+          objectsSeen: BigInt.from(1000000),
           hitsTruncated: true,
           pageCapped: true,
         ),
@@ -994,7 +994,7 @@ void main() {
       await tester.tap(find.text('Deep search the whole bucket on B2'));
       await tester.pumpAndSettle();
       deep.emit(
-        1,
+        BigInt.one,
         DeepSearchFailedD(message: 'bucket vanished mid-walk'),
       );
       await tester.pumpAndSettle();
@@ -1035,10 +1035,10 @@ void main() {
       await tester.tap(find.text('Deep search the whole bucket on B2'));
       await tester.pumpAndSettle();
       deep.emit(
-        1,
+        BigInt.one,
         DeepSearchProgressD(
           pagesWalked: 1,
-          objectsSeen: 1000,
+          objectsSeen: BigInt.from(1000),
           newHits: const [],
         ),
       );
@@ -1046,17 +1046,17 @@ void main() {
       // Close the card while the walk runs (the X in the query field).
       await tester.tap(find.byIcon(Icons.close));
       await tester.pumpAndSettle();
-      expect(deep.cancelCalls.single, 1);
+      expect(deep.cancelCalls.single, BigInt.one);
       // The card is gone; results view closed, folder view back.
       expect(find.textContaining('Deep search'), findsNothing);
       // The late terminal (the service's answer to the cancel) lands on
       // the dead subscription — no crash, no zombie UI.
       deep.emit(
-        1,
+        BigInt.one,
         DeepSearchDoneD(
           completed: false,
           pagesWalked: 1,
-          objectsSeen: 1000,
+          objectsSeen: BigInt.from(1000),
           hitsTruncated: false,
           pageCapped: false,
         ),
