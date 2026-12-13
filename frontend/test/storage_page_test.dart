@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:backblaze_gui/pages/storage_page.dart';
 import 'package:backblaze_gui/src/rust/api/app_surface.dart';
 import 'package:backblaze_gui/src/rust/api/browse_surface.dart' as browse;
 import 'package:backblaze_gui/src/rust/api/versions_surface.dart' as versions;
 import 'package:backblaze_gui/state/app_state.dart';
+import 'package:backblaze_gui/state/deep_search.dart';
 import 'package:backblaze_gui/util/format.dart';
 import 'package:flutter/material.dart';
 
@@ -241,6 +244,66 @@ Future<FakeAppState> _pumpPane(
   );
   await tester.pumpAndSettle();
   return state;
+}
+
+/// Pumps the pane, runs the cached search that answers empty, wires the
+/// fake deep service, returns both (state, fake).
+Future<(FakeAppState, FakeDeepSearch)> _pumpEmptyResults(
+  WidgetTester tester,
+) async {
+  final state = await _pumpPane(
+    tester,
+    rootListing: _listing('', files: [_file('readme-1.txt')]),
+  );
+  final deep = FakeDeepSearch();
+  state.deepSearchService = deep;
+  state.nextSearch = _search('secrets', hits: const [], cacheAgeSecs: null);
+  await state.searchBucketCached('secrets');
+  await tester.pumpAndSettle();
+  return (state, deep);
+}
+
+/// Drives the pure-Dart deep-search seam by hand. start() hands the UI a
+/// single-subscription controller the test emits into (sync microtask
+/// steps — fake-async law: no real IO, no zone-crossing streams); cancel
+/// is recorded, never a phase flip (cancel-as-truth = the Done event).
+class FakeDeepSearch implements DeepSearchService {
+  final List<(String, String)> startCalls = []; // (bucketId, query)
+  final List<int> cancelCalls = [];
+  DeepSearchRefused? nextRefusal;
+
+  final Map<int, StreamController<DeepSearchEventD>> _controllers = {};
+  int _seq = 0;
+
+  void emit(int jobId, DeepSearchEventD event) {
+    final c = _controllers[jobId]!;
+    c.add(event);
+    // The contract: exactly one terminal event closes the stream from
+    // the producer side — mirror that, or onDone would never fire.
+    if (event is DeepSearchDoneD || event is DeepSearchFailedD) {
+      c.close();
+    }
+  }
+
+  @override
+  Future<DeepSearchStartD> start(BucketDto bucket, String query) async {
+    startCalls.add((bucket.bucketId, query));
+    final refused = nextRefusal;
+    if (refused != null) throw refused;
+    final id = ++_seq;
+    final c = StreamController<DeepSearchEventD>();
+    _controllers[id] = c;
+    return DeepSearchStartD(jobId: id, events: c.stream);
+  }
+
+  @override
+  Future<DeepSearchStateD> stateOf(int jobId) async => DeepSearchStateD.running;
+
+  @override
+  Future<bool> cancel(int jobId) async {
+    cancelCalls.add(jobId);
+    return true;
+  }
 }
 
 void main() {
@@ -772,4 +835,234 @@ void main() {
     // One-page folders show no page bar at all.
     expect(find.textContaining('Files page'), findsNothing);
   });
+
+  testWidgets(
+    'T018 s3-UI: launcher starts the walk; progress ticks are the '
+    'honesty bar',
+    (tester) async {
+      final (state, deep) = await _pumpEmptyResults(tester);
+      // Pointer sentence (s2) plus the launcher it promises.
+      expect(find.textContaining('deep search (T018 tier 3)'), findsOneWidget);
+      await tester.tap(find.text('Deep search the whole bucket on B2'));
+      await tester.pumpAndSettle();
+      expect(deep.startCalls.single, ('b1', 'secrets'));
+      expect(find.textContaining('Deep search running'), findsOneWidget);
+      // The running walk hides the launcher — one walk at a time, in UI.
+      expect(find.text('Deep search the whole bucket on B2'), findsNothing);
+      // Two per-page ticks: counters are cumulative, matches accumulate
+      // from each page's new hits (the Rust contract).
+      deep.emit(
+        1,
+        DeepSearchProgressD(
+          pagesWalked: 1,
+          objectsSeen: 1000,
+          newHits: [_hit('docs/alpha.txt')],
+        ),
+      );
+      await tester.pumpAndSettle();
+      deep.emit(
+        1,
+        DeepSearchProgressD(
+          pagesWalked: 2,
+          objectsSeen: 2000,
+          newHits: [_hit('docs/beta.txt'), _hit('docs/gamma.txt')],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('page 2, 2000 names read, 3 matches so far'),
+        findsOneWidget,
+      );
+      // A running walk never re-runs the tier-2 search.
+      expect(state.searchCalls.length, 1);
+    },
+  );
+
+  testWidgets(
+    'T018 s3-UI: Stop asks; the service answer says nothing committed',
+    (tester) async {
+      final (state, deep) = await _pumpEmptyResults(tester);
+      await tester.tap(find.text('Deep search the whole bucket on B2'));
+      await tester.pumpAndSettle();
+      deep.emit(
+        1,
+        DeepSearchProgressD(
+          pagesWalked: 2,
+          objectsSeen: 2000,
+          newHits: const [],
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Stop the walk'));
+      await tester.pumpAndSettle();
+      // The ask was carried; the phase did NOT flip locally — truth is
+      // the service's Done event (cancel-as-truth, deep_search.rs).
+      expect(deep.cancelCalls.single, 1);
+      expect(find.textContaining('Deep search running'), findsOneWidget);
+      deep.emit(
+        1,
+        DeepSearchDoneD(
+          completed: false,
+          pagesWalked: 2,
+          objectsSeen: 2000,
+          hitsTruncated: false,
+          pageCapped: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Deep search cancelled at page 2'),
+          findsOneWidget);
+      expect(find.textContaining('Nothing was committed'), findsOneWidget);
+      // A cancelled walk commits nothing — the tier-2 search is NOT
+      // re-run (the cache is untouched, and the card says so).
+      expect(state.searchCalls.length, 1);
+      // Cancelled re-arms the launcher (the operator may try again).
+      expect(find.text('Deep search the whole bucket on B2'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'T018 s3-UI: completion re-runs the cached search — the fresh card '
+    'IS the deep result',
+    (tester) async {
+      final (state, deep) = await _pumpEmptyResults(tester);
+      await tester.tap(find.text('Deep search the whole bucket on B2'));
+      await tester.pumpAndSettle();
+      // The walk just committed 6000 objects into the cache; the tier-2
+      // search over it now answers with hits and a fresh stamp.
+      state.nextSearch = _search(
+        'secrets',
+        hits: [_hit('vault/secrets.txt')],
+        cacheAgeSecs: BigInt.zero,
+      );
+      deep.emit(
+        1,
+        DeepSearchDoneD(
+          completed: true,
+          pagesWalked: 6,
+          objectsSeen: 6000,
+          hitsTruncated: false,
+          pageCapped: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(state.searchCalls, ['secrets', 'secrets']);
+      expect(find.textContaining('Deep search finished'), findsOneWidget);
+      expect(find.textContaining('6000 names read across 6 pages'),
+          findsOneWidget);
+      // Fresh card, fresh stamp, the deep-found row present.
+      expect(find.textContaining('last listed 0s ago'), findsOneWidget);
+      expect(find.text('secrets.txt'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'T018 s3-UI: declared caps are visible lines, never silence',
+    (tester) async {
+      final (state, deep) = await _pumpEmptyResults(tester);
+      await tester.tap(find.text('Deep search the whole bucket on B2'));
+      await tester.pumpAndSettle();
+      state.nextSearch = _search(
+        'secrets',
+        hits: const [],
+        cacheAgeSecs: null,
+      );
+      deep.emit(
+        1,
+        DeepSearchDoneD(
+          completed: true, // cap-truncated walks still complete
+          pagesWalked: 1000,
+          objectsSeen: 1000000,
+          hitsTruncated: true,
+          pageCapped: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('page ceiling'), findsOneWidget);
+      expect(find.textContaining('match cap'), findsOneWidget);
+      expect(find.textContaining('Deep search finished'), findsOneWidget);
+      // Completion still re-runs the tier-2 search (the walk committed;
+      // the canned answer keeps the SAME query — the card is for "secrets").
+      expect(state.searchCalls, ['secrets', 'secrets']);
+    },
+  );
+
+  testWidgets(
+    'T018 s3-UI: failure names the message, commits nothing, re-arms',
+    (tester) async {
+      final (state, deep) = await _pumpEmptyResults(tester);
+      await tester.tap(find.text('Deep search the whole bucket on B2'));
+      await tester.pumpAndSettle();
+      deep.emit(
+        1,
+        DeepSearchFailedD(message: 'bucket vanished mid-walk'),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Deep search failed — bucket vanished mid-walk'),
+        findsOneWidget,
+      );
+      expect(state.searchCalls.length, 1);
+      expect(find.text('Deep search the whole bucket on B2'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'T018 s3-UI: a busy refusal reads as its sentence',
+    (tester) async {
+      final (state, deep) = await _pumpEmptyResults(tester);
+      deep.nextRefusal = DeepSearchRefused(
+        DeepSearchRefusedKind.bucketBusy,
+        'a deep search is already running for this bucket',
+      );
+      await tester.tap(find.text('Deep search the whole bucket on B2'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('a deep search is already running'),
+        findsOneWidget,
+      );
+      // No phase was entered, no job taken — the launcher stays armed.
+      expect(find.text('Deep search the whole bucket on B2'), findsOneWidget);
+      expect(deep.cancelCalls, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'T018 s3-UI: closing the card stops the walk; the truth lands on the '
+    'dead view without a zombie',
+    (tester) async {
+      final (state, deep) = await _pumpEmptyResults(tester);
+      await tester.tap(find.text('Deep search the whole bucket on B2'));
+      await tester.pumpAndSettle();
+      deep.emit(
+        1,
+        DeepSearchProgressD(
+          pagesWalked: 1,
+          objectsSeen: 1000,
+          newHits: const [],
+        ),
+      );
+      await tester.pumpAndSettle();
+      // Close the card while the walk runs (the X in the query field).
+      await tester.tap(find.byIcon(Icons.close));
+      await tester.pumpAndSettle();
+      expect(deep.cancelCalls.single, 1);
+      // The card is gone; results view closed, folder view back.
+      expect(find.textContaining('Deep search'), findsNothing);
+      // The late terminal (the service's answer to the cancel) lands on
+      // the dead subscription — no crash, no zombie UI.
+      deep.emit(
+        1,
+        DeepSearchDoneD(
+          completed: false,
+          pagesWalked: 1,
+          objectsSeen: 1000,
+          hitsTruncated: false,
+          pageCapped: false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Deep search'), findsNothing);
+    },
+  );
 }
