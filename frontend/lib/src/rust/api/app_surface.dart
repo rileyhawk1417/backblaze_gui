@@ -5,6 +5,7 @@
 
 import '../frb_generated.dart';
 import 'browse_surface.dart';
+import 'deep_search_surface.dart';
 import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 import 'transfer_surface.dart';
@@ -60,6 +61,18 @@ abstract class ConnectionHandle implements RustOpaqueInterface {
     keyId: keyId,
     appKey: appKey,
   );
+
+  /// Start the tier-3 deep walk of a bucket's whole key space against
+  /// [query][`deep_search::start`]'s matcher. One walk per bucket at a
+  /// time (`BucketBusy` refusal otherwise); take the event stream with
+  /// [`deep_search_take_events`] right after. The fetcher closure is
+  /// built here from the live session (`Connection::deep_fetcher`) — the
+  /// closure owns ALL networking; the worker thread only pages.
+  Future<DeepSearchStartInfoDto> deepSearchStart({
+    required String bucketId,
+    required String bucketName,
+    required String query,
+  });
 
   Future<DownloadDto> downloadBytes({required String fileId});
 

@@ -10,6 +10,7 @@ import 'api/app_surface.dart';
 import 'api/boundary_lab.dart';
 import 'api/browse_surface.dart';
 import 'api/config_surface.dart';
+import 'api/deep_search_surface.dart';
 import 'api/simple.dart';
 import 'api/transfer_surface.dart';
 import 'api/trash_surface.dart';
@@ -117,6 +118,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<DeepSearchEventDto>
+  dco_decode_StreamSink_deep_search_event_dto_Sse(dynamic raw);
+
+  @protected
   RustStreamSink<ProgressEvent> dco_decode_StreamSink_progress_event_Sse(
     dynamic raw,
   );
@@ -176,6 +181,15 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConnectionProfileDto dco_decode_connection_profile_dto(dynamic raw);
+
+  @protected
+  DeepSearchEventDto dco_decode_deep_search_event_dto(dynamic raw);
+
+  @protected
+  DeepSearchStartInfoDto dco_decode_deep_search_start_info_dto(dynamic raw);
+
+  @protected
+  DeepSearchStateDto dco_decode_deep_search_state_dto(dynamic raw);
 
   @protected
   DirectoryChildActionDto dco_decode_directory_child_action_dto(dynamic raw);
@@ -470,6 +484,10 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  RustStreamSink<DeepSearchEventDto>
+  sse_decode_StreamSink_deep_search_event_dto_Sse(SseDeserializer deserializer);
+
+  @protected
   RustStreamSink<ProgressEvent> sse_decode_StreamSink_progress_event_Sse(
     SseDeserializer deserializer,
   );
@@ -537,6 +555,21 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
 
   @protected
   ConnectionProfileDto sse_decode_connection_profile_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DeepSearchEventDto sse_decode_deep_search_event_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DeepSearchStartInfoDto sse_decode_deep_search_start_info_dto(
+    SseDeserializer deserializer,
+  );
+
+  @protected
+  DeepSearchStateDto sse_decode_deep_search_state_dto(
     SseDeserializer deserializer,
   );
 
@@ -884,6 +917,12 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   );
 
   @protected
+  void sse_encode_StreamSink_deep_search_event_dto_Sse(
+    RustStreamSink<DeepSearchEventDto> self,
+    SseSerializer serializer,
+  );
+
+  @protected
   void sse_encode_StreamSink_progress_event_Sse(
     RustStreamSink<ProgressEvent> self,
     SseSerializer serializer,
@@ -967,6 +1006,24 @@ abstract class RustLibApiImplPlatform extends BaseApiImpl<RustLibWire> {
   @protected
   void sse_encode_connection_profile_dto(
     ConnectionProfileDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_deep_search_event_dto(
+    DeepSearchEventDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_deep_search_start_info_dto(
+    DeepSearchStartInfoDto self,
+    SseSerializer serializer,
+  );
+
+  @protected
+  void sse_encode_deep_search_state_dto(
+    DeepSearchStateDto self,
     SseSerializer serializer,
   );
 

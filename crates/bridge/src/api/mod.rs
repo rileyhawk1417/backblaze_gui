@@ -2,6 +2,7 @@ pub mod app_surface;
 pub mod boundary_lab;
 pub mod browse_surface;
 pub mod config_surface;
+pub mod deep_search_surface;
 pub mod simple;
 pub mod transfer_surface;
 pub mod trash_surface;

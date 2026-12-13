@@ -32,7 +32,7 @@ use crate::api::boundary_lab::*;
 use crate::api::transfer_surface::*;
 use crate::api::vault_surface::*;
 use flutter_rust_bridge::for_generated::byteorder::{NativeEndian, ReadBytesExt, WriteBytesExt};
-use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
+use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
 use flutter_rust_bridge::{Handler, IntoIntoDart};
 
 // Section: boilerplate
@@ -43,7 +43,7 @@ flutter_rust_bridge::frb_generated_boilerplate!(
     default_rust_auto_opaque = RustAutoOpaqueMoi,
 );
 pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_VERSION: &str = "2.13.0";
-pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = 314369480;
+pub(crate) const FLUTTER_RUST_BRIDGE_CODEGEN_CONTENT_HASH: i32 = -1779561697;
 
 // Section: executor
 
@@ -145,6 +145,64 @@ fn wire__crate__api__app_surface__ConnectionHandle_connect_impl(
                     let output_ok = crate::api::app_surface::ConnectionHandle::connect(
                         api_key_id,
                         api_app_key,
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })(
+                ))
+            }
+        },
+    )
+}
+fn wire__crate__api__app_surface__ConnectionHandle_deep_search_start_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "ConnectionHandle_deep_search_start",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_that = <RustOpaqueMoi<
+                flutter_rust_bridge::for_generated::RustAutoOpaqueInner<ConnectionHandle>,
+            >>::sse_decode(&mut deserializer);
+            let api_bucket_id = <String>::sse_decode(&mut deserializer);
+            let api_bucket_name = <String>::sse_decode(&mut deserializer);
+            let api_query = <String>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::app_surface::BridgeError>((move || {
+                    let mut api_that_guard = None;
+                    let decode_indices_ =
+                        flutter_rust_bridge::for_generated::lockable_compute_decode_order(vec![
+                            flutter_rust_bridge::for_generated::LockableOrderInfo::new(
+                                &api_that, 0, false,
+                            ),
+                        ]);
+                    for i in decode_indices_ {
+                        match i {
+                            0 => api_that_guard = Some(api_that.lockable_decode_sync_ref()),
+                            _ => unreachable!(),
+                        }
+                    }
+                    let api_that_guard = api_that_guard.unwrap();
+                    let output_ok = crate::api::app_surface::ConnectionHandle::deep_search_start(
+                        &*api_that_guard,
+                        api_bucket_id,
+                        api_bucket_name,
+                        api_query,
                     )?;
                     std::result::Result::Ok(output_ok)
                 })(
@@ -2580,6 +2638,117 @@ fn wire__crate__api__boundary_lab__create_lab_resource_impl(
         },
     )
 }
+fn wire__crate__api__deep_search_surface__deep_search_cancel_walk_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "deep_search_cancel_walk",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_job_id = <u64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>(
+                        crate::api::deep_search_surface::deep_search_cancel_walk(api_job_id),
+                    )?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
+fn wire__crate__api__deep_search_surface__deep_search_state_of_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "deep_search_state_of",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_job_id = <u64>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, crate::api::app_surface::BridgeError>((move || {
+                    let output_ok =
+                        crate::api::deep_search_surface::deep_search_state_of(api_job_id)?;
+                    std::result::Result::Ok(output_ok)
+                })(
+                ))
+            }
+        },
+    )
+}
+fn wire__crate__api__deep_search_surface__deep_search_take_events_impl(
+    port_: flutter_rust_bridge::for_generated::MessagePort,
+    ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
+    rust_vec_len_: i32,
+    data_len_: i32,
+) {
+    FLUTTER_RUST_BRIDGE_HANDLER.wrap_normal::<flutter_rust_bridge::for_generated::SseCodec, _, _>(
+        flutter_rust_bridge::for_generated::TaskInfo {
+            debug_name: "deep_search_take_events",
+            port: Some(port_),
+            mode: flutter_rust_bridge::for_generated::FfiCallMode::Normal,
+        },
+        move || {
+            let message = unsafe {
+                flutter_rust_bridge::for_generated::Dart2RustMessageSse::from_wire(
+                    ptr_,
+                    rust_vec_len_,
+                    data_len_,
+                )
+            };
+            let mut deserializer =
+                flutter_rust_bridge::for_generated::SseDeserializer::new(message);
+            let api_job_id = <u64>::sse_decode(&mut deserializer);
+            let api_sink = <StreamSink<
+                crate::api::deep_search_surface::DeepSearchEventDto,
+                flutter_rust_bridge::for_generated::SseCodec,
+            >>::sse_decode(&mut deserializer);
+            deserializer.end();
+            move |context| {
+                transform_result_sse::<_, ()>((move || {
+                    let output_ok = Ok::<_, ()>({
+                        crate::api::deep_search_surface::deep_search_take_events(
+                            api_job_id, api_sink,
+                        );
+                    })?;
+                    std::result::Result::Ok(output_ok)
+                })())
+            }
+        },
+    )
+}
 fn wire__crate__api__transfer_surface__directory_download_preview_dto_default_impl(
     port_: flutter_rust_bridge::for_generated::MessagePort,
     ptr_: flutter_rust_bridge::for_generated::PlatformGeneralizedUint8ListPtr,
@@ -3491,6 +3660,19 @@ impl SseDecode
 
 impl SseDecode
     for StreamSink<
+        crate::api::deep_search_surface::DeepSearchEventDto,
+        flutter_rust_bridge::for_generated::SseCodec,
+    >
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <String>::sse_decode(deserializer);
+        return StreamSink::deserialize(inner);
+    }
+}
+
+impl SseDecode
+    for StreamSink<
         crate::api::boundary_lab::ProgressEvent,
         flutter_rust_bridge::for_generated::SseCodec,
     >
@@ -3733,6 +3915,71 @@ impl SseDecode for crate::api::app_surface::ConnectionProfileDto {
             allowed_bucket_id: var_allowedBucketId,
             allowed_bucket_name: var_allowedBucketName,
             allowed_bucket_ids: var_allowedBucketIds,
+        };
+    }
+}
+
+impl SseDecode for crate::api::deep_search_surface::DeepSearchEventDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut tag_ = <i32>::sse_decode(deserializer);
+        match tag_ {
+            0 => {
+                let mut var_pagesWalked = <u32>::sse_decode(deserializer);
+                let mut var_objectsSeen = <u64>::sse_decode(deserializer);
+                let mut var_newHits =
+                    <Vec<crate::api::browse_surface::SearchHitDto>>::sse_decode(deserializer);
+                return crate::api::deep_search_surface::DeepSearchEventDto::Progress {
+                    pages_walked: var_pagesWalked,
+                    objects_seen: var_objectsSeen,
+                    new_hits: var_newHits,
+                };
+            }
+            1 => {
+                let mut var_completed = <bool>::sse_decode(deserializer);
+                let mut var_pagesWalked = <u32>::sse_decode(deserializer);
+                let mut var_objectsSeen = <u64>::sse_decode(deserializer);
+                let mut var_hitsTruncated = <bool>::sse_decode(deserializer);
+                let mut var_pageCapped = <bool>::sse_decode(deserializer);
+                return crate::api::deep_search_surface::DeepSearchEventDto::Done {
+                    completed: var_completed,
+                    pages_walked: var_pagesWalked,
+                    objects_seen: var_objectsSeen,
+                    hits_truncated: var_hitsTruncated,
+                    page_capped: var_pageCapped,
+                };
+            }
+            2 => {
+                let mut var_message = <String>::sse_decode(deserializer);
+                return crate::api::deep_search_surface::DeepSearchEventDto::Failed {
+                    message: var_message,
+                };
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseDecode for crate::api::deep_search_surface::DeepSearchStartInfoDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut var_jobId = <u64>::sse_decode(deserializer);
+        return crate::api::deep_search_surface::DeepSearchStartInfoDto { job_id: var_jobId };
+    }
+}
+
+impl SseDecode for crate::api::deep_search_surface::DeepSearchStateDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        let mut inner = <i32>::sse_decode(deserializer);
+        return match inner {
+            0 => crate::api::deep_search_surface::DeepSearchStateDto::Running,
+            1 => crate::api::deep_search_surface::DeepSearchStateDto::Complete,
+            2 => crate::api::deep_search_surface::DeepSearchStateDto::Cancelled,
+            3 => crate::api::deep_search_surface::DeepSearchStateDto::Failed,
+            _ => unreachable!("Invalid variant for DeepSearchStateDto: {}", inner),
         };
     }
 }
@@ -4775,71 +5022,75 @@ fn pde_ffi_dispatcher_primary_impl(
     match func_id {
                         1 => wire__crate__api__app_surface__ConnectionHandle_attach_to_engine_impl(port, ptr, rust_vec_len, data_len),
 2 => wire__crate__api__app_surface__ConnectionHandle_connect_impl(port, ptr, rust_vec_len, data_len),
-3 => wire__crate__api__app_surface__ConnectionHandle_download_bytes_impl(port, ptr, rust_vec_len, data_len),
-4 => wire__crate__api__app_surface__ConnectionHandle_list_buckets_impl(port, ptr, rust_vec_len, data_len),
-5 => wire__crate__api__app_surface__ConnectionHandle_list_file_versions_impl(port, ptr, rust_vec_len, data_len),
-6 => wire__crate__api__app_surface__ConnectionHandle_list_files_impl(port, ptr, rust_vec_len, data_len),
-7 => wire__crate__api__app_surface__ConnectionHandle_list_folder_impl(port, ptr, rust_vec_len, data_len),
-8 => wire__crate__api__app_surface__ConnectionHandle_list_trash_impl(port, ptr, rust_vec_len, data_len),
-9 => wire__crate__api__app_surface__ConnectionHandle_profile_impl(port, ptr, rust_vec_len, data_len),
-10 => wire__crate__api__app_surface__ConnectionHandle_search_bucket_cached_impl(port, ptr, rust_vec_len, data_len),
-11 => wire__crate__api__app_surface__ConnectionHandle_set_recycle_impl(port, ptr, rust_vec_len, data_len),
-12 => wire__crate__api__app_surface__ConnectionHandle_upload_small_impl(port, ptr, rust_vec_len, data_len),
-13 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_child_snapshots_impl(port, ptr, rust_vec_len, data_len),
-14 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_snapshot_impl(port, ptr, rust_vec_len, data_len),
-15 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_snapshots_impl(port, ptr, rust_vec_len, data_len),
-16 => wire__crate__api__transfer_surface__TransferEngineHandle_cancel_batch_impl(port, ptr, rust_vec_len, data_len),
-17 => wire__crate__api__transfer_surface__TransferEngineHandle_cancel_job_impl(port, ptr, rust_vec_len, data_len),
-18 => wire__crate__api__transfer_surface__TransferEngineHandle_detach_connection_impl(port, ptr, rust_vec_len, data_len),
-19 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_copy_directory_impl(port, ptr, rust_vec_len, data_len),
-20 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_copy_file_impl(port, ptr, rust_vec_len, data_len),
-21 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_delete_key_permanently_impl(port, ptr, rust_vec_len, data_len),
-22 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_delete_to_trash_impl(port, ptr, rust_vec_len, data_len),
-23 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_impl(port, ptr, rust_vec_len, data_len),
-24 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_directory_impl(port, ptr, rust_vec_len, data_len),
-25 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_directory_planned_impl(port, ptr, rust_vec_len, data_len),
-26 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_empty_trash_impl(port, ptr, rust_vec_len, data_len),
-27 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_move_directory_impl(port, ptr, rust_vec_len, data_len),
-28 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_move_file_impl(port, ptr, rust_vec_len, data_len),
-29 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_rename_file_impl(port, ptr, rust_vec_len, data_len),
-30 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_restore_from_trash_impl(port, ptr, rust_vec_len, data_len),
-31 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_restore_version_impl(port, ptr, rust_vec_len, data_len),
-32 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_upload_directory_impl(port, ptr, rust_vec_len, data_len),
-33 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_upload_file_impl(port, ptr, rust_vec_len, data_len),
-34 => wire__crate__api__transfer_surface__TransferEngineHandle_pause_batch_impl(port, ptr, rust_vec_len, data_len),
-35 => wire__crate__api__transfer_surface__TransferEngineHandle_pause_job_impl(port, ptr, rust_vec_len, data_len),
-36 => wire__crate__api__transfer_surface__TransferEngineHandle_preview_download_directory_impl(port, ptr, rust_vec_len, data_len),
-37 => wire__crate__api__transfer_surface__TransferEngineHandle_requeue_job_impl(port, ptr, rust_vec_len, data_len),
-38 => wire__crate__api__transfer_surface__TransferEngineHandle_resume_batch_impl(port, ptr, rust_vec_len, data_len),
-39 => wire__crate__api__transfer_surface__TransferEngineHandle_resume_job_impl(port, ptr, rust_vec_len, data_len),
-40 => wire__crate__api__transfer_surface__TransferEngineHandle_retry_batch_failed_impl(port, ptr, rust_vec_len, data_len),
-41 => wire__crate__api__transfer_surface__TransferEngineHandle_snapshot_impl(port, ptr, rust_vec_len, data_len),
-42 => wire__crate__api__transfer_surface__TransferEngineHandle_snapshots_impl(port, ptr, rust_vec_len, data_len),
-43 => wire__crate__api__transfer_surface__TransferEngineHandle_unhide_file_impl(port, ptr, rust_vec_len, data_len),
-44 => wire__crate__api__transfer_surface__TransferEngineHandle_watch_engine_events_impl(port, ptr, rust_vec_len, data_len),
-45 => wire__crate__api__vault_surface__VaultHandle_forget_connection_impl(port, ptr, rust_vec_len, data_len),
-46 => wire__crate__api__vault_surface__VaultHandle_list_saved_connections_impl(port, ptr, rust_vec_len, data_len),
-47 => wire__crate__api__vault_surface__VaultHandle_restore_connection_impl(port, ptr, rust_vec_len, data_len),
-48 => wire__crate__api__vault_surface__VaultHandle_save_connection_impl(port, ptr, rust_vec_len, data_len),
-49 => wire__crate__api__boundary_lab__create_lab_resource_impl(port, ptr, rust_vec_len, data_len),
-50 => wire__crate__api__transfer_surface__directory_download_preview_dto_default_impl(port, ptr, rust_vec_len, data_len),
-52 => wire__crate__api__transfer_surface__error_sentence_impl(port, ptr, rust_vec_len, data_len),
-53 => wire__crate__api__boundary_lab__fallible_step_impl(port, ptr, rust_vec_len, data_len),
-55 => wire__crate__api__config_surface__get_config_impl(port, ptr, rust_vec_len, data_len),
-56 => wire__crate__api__config_surface__get_daily_download_cap_impl(port, ptr, rust_vec_len, data_len),
-57 => wire__crate__api__config_surface__get_download_collision_impl(port, ptr, rust_vec_len, data_len),
-58 => wire__crate__api__transfer_surface__get_transfer_engine_impl(port, ptr, rust_vec_len, data_len),
-59 => wire__crate__api__vault_surface__get_vault_impl(port, ptr, rust_vec_len, data_len),
-61 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
-63 => wire__crate__api__boundary_lab__lab_resource_drop_count_impl(port, ptr, rust_vec_len, data_len),
-64 => wire__crate__api__transfer_surface__list_transfer_history_impl(port, ptr, rust_vec_len, data_len),
-66 => wire__crate__api__boundary_lab__panic_step_impl(port, ptr, rust_vec_len, data_len),
-67 => wire__crate__api__boundary_lab__progress_stream_impl(port, ptr, rust_vec_len, data_len),
-68 => wire__crate__api__config_surface__set_config_impl(port, ptr, rust_vec_len, data_len),
-69 => wire__crate__api__config_surface__set_daily_download_cap_impl(port, ptr, rust_vec_len, data_len),
-70 => wire__crate__api__app_surface__set_data_root_impl(port, ptr, rust_vec_len, data_len),
-71 => wire__crate__api__config_surface__set_download_collision_impl(port, ptr, rust_vec_len, data_len),
-72 => wire__crate__api__app_surface__usage_days_impl(port, ptr, rust_vec_len, data_len),
+3 => wire__crate__api__app_surface__ConnectionHandle_deep_search_start_impl(port, ptr, rust_vec_len, data_len),
+4 => wire__crate__api__app_surface__ConnectionHandle_download_bytes_impl(port, ptr, rust_vec_len, data_len),
+5 => wire__crate__api__app_surface__ConnectionHandle_list_buckets_impl(port, ptr, rust_vec_len, data_len),
+6 => wire__crate__api__app_surface__ConnectionHandle_list_file_versions_impl(port, ptr, rust_vec_len, data_len),
+7 => wire__crate__api__app_surface__ConnectionHandle_list_files_impl(port, ptr, rust_vec_len, data_len),
+8 => wire__crate__api__app_surface__ConnectionHandle_list_folder_impl(port, ptr, rust_vec_len, data_len),
+9 => wire__crate__api__app_surface__ConnectionHandle_list_trash_impl(port, ptr, rust_vec_len, data_len),
+10 => wire__crate__api__app_surface__ConnectionHandle_profile_impl(port, ptr, rust_vec_len, data_len),
+11 => wire__crate__api__app_surface__ConnectionHandle_search_bucket_cached_impl(port, ptr, rust_vec_len, data_len),
+12 => wire__crate__api__app_surface__ConnectionHandle_set_recycle_impl(port, ptr, rust_vec_len, data_len),
+13 => wire__crate__api__app_surface__ConnectionHandle_upload_small_impl(port, ptr, rust_vec_len, data_len),
+14 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_child_snapshots_impl(port, ptr, rust_vec_len, data_len),
+15 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_snapshot_impl(port, ptr, rust_vec_len, data_len),
+16 => wire__crate__api__transfer_surface__TransferEngineHandle_batch_snapshots_impl(port, ptr, rust_vec_len, data_len),
+17 => wire__crate__api__transfer_surface__TransferEngineHandle_cancel_batch_impl(port, ptr, rust_vec_len, data_len),
+18 => wire__crate__api__transfer_surface__TransferEngineHandle_cancel_job_impl(port, ptr, rust_vec_len, data_len),
+19 => wire__crate__api__transfer_surface__TransferEngineHandle_detach_connection_impl(port, ptr, rust_vec_len, data_len),
+20 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_copy_directory_impl(port, ptr, rust_vec_len, data_len),
+21 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_copy_file_impl(port, ptr, rust_vec_len, data_len),
+22 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_delete_key_permanently_impl(port, ptr, rust_vec_len, data_len),
+23 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_delete_to_trash_impl(port, ptr, rust_vec_len, data_len),
+24 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_impl(port, ptr, rust_vec_len, data_len),
+25 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_directory_impl(port, ptr, rust_vec_len, data_len),
+26 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_download_directory_planned_impl(port, ptr, rust_vec_len, data_len),
+27 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_empty_trash_impl(port, ptr, rust_vec_len, data_len),
+28 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_move_directory_impl(port, ptr, rust_vec_len, data_len),
+29 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_move_file_impl(port, ptr, rust_vec_len, data_len),
+30 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_rename_file_impl(port, ptr, rust_vec_len, data_len),
+31 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_restore_from_trash_impl(port, ptr, rust_vec_len, data_len),
+32 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_restore_version_impl(port, ptr, rust_vec_len, data_len),
+33 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_upload_directory_impl(port, ptr, rust_vec_len, data_len),
+34 => wire__crate__api__transfer_surface__TransferEngineHandle_enqueue_upload_file_impl(port, ptr, rust_vec_len, data_len),
+35 => wire__crate__api__transfer_surface__TransferEngineHandle_pause_batch_impl(port, ptr, rust_vec_len, data_len),
+36 => wire__crate__api__transfer_surface__TransferEngineHandle_pause_job_impl(port, ptr, rust_vec_len, data_len),
+37 => wire__crate__api__transfer_surface__TransferEngineHandle_preview_download_directory_impl(port, ptr, rust_vec_len, data_len),
+38 => wire__crate__api__transfer_surface__TransferEngineHandle_requeue_job_impl(port, ptr, rust_vec_len, data_len),
+39 => wire__crate__api__transfer_surface__TransferEngineHandle_resume_batch_impl(port, ptr, rust_vec_len, data_len),
+40 => wire__crate__api__transfer_surface__TransferEngineHandle_resume_job_impl(port, ptr, rust_vec_len, data_len),
+41 => wire__crate__api__transfer_surface__TransferEngineHandle_retry_batch_failed_impl(port, ptr, rust_vec_len, data_len),
+42 => wire__crate__api__transfer_surface__TransferEngineHandle_snapshot_impl(port, ptr, rust_vec_len, data_len),
+43 => wire__crate__api__transfer_surface__TransferEngineHandle_snapshots_impl(port, ptr, rust_vec_len, data_len),
+44 => wire__crate__api__transfer_surface__TransferEngineHandle_unhide_file_impl(port, ptr, rust_vec_len, data_len),
+45 => wire__crate__api__transfer_surface__TransferEngineHandle_watch_engine_events_impl(port, ptr, rust_vec_len, data_len),
+46 => wire__crate__api__vault_surface__VaultHandle_forget_connection_impl(port, ptr, rust_vec_len, data_len),
+47 => wire__crate__api__vault_surface__VaultHandle_list_saved_connections_impl(port, ptr, rust_vec_len, data_len),
+48 => wire__crate__api__vault_surface__VaultHandle_restore_connection_impl(port, ptr, rust_vec_len, data_len),
+49 => wire__crate__api__vault_surface__VaultHandle_save_connection_impl(port, ptr, rust_vec_len, data_len),
+50 => wire__crate__api__boundary_lab__create_lab_resource_impl(port, ptr, rust_vec_len, data_len),
+51 => wire__crate__api__deep_search_surface__deep_search_cancel_walk_impl(port, ptr, rust_vec_len, data_len),
+52 => wire__crate__api__deep_search_surface__deep_search_state_of_impl(port, ptr, rust_vec_len, data_len),
+53 => wire__crate__api__deep_search_surface__deep_search_take_events_impl(port, ptr, rust_vec_len, data_len),
+54 => wire__crate__api__transfer_surface__directory_download_preview_dto_default_impl(port, ptr, rust_vec_len, data_len),
+56 => wire__crate__api__transfer_surface__error_sentence_impl(port, ptr, rust_vec_len, data_len),
+57 => wire__crate__api__boundary_lab__fallible_step_impl(port, ptr, rust_vec_len, data_len),
+59 => wire__crate__api__config_surface__get_config_impl(port, ptr, rust_vec_len, data_len),
+60 => wire__crate__api__config_surface__get_daily_download_cap_impl(port, ptr, rust_vec_len, data_len),
+61 => wire__crate__api__config_surface__get_download_collision_impl(port, ptr, rust_vec_len, data_len),
+62 => wire__crate__api__transfer_surface__get_transfer_engine_impl(port, ptr, rust_vec_len, data_len),
+63 => wire__crate__api__vault_surface__get_vault_impl(port, ptr, rust_vec_len, data_len),
+65 => wire__crate__api__simple__init_app_impl(port, ptr, rust_vec_len, data_len),
+67 => wire__crate__api__boundary_lab__lab_resource_drop_count_impl(port, ptr, rust_vec_len, data_len),
+68 => wire__crate__api__transfer_surface__list_transfer_history_impl(port, ptr, rust_vec_len, data_len),
+70 => wire__crate__api__boundary_lab__panic_step_impl(port, ptr, rust_vec_len, data_len),
+71 => wire__crate__api__boundary_lab__progress_stream_impl(port, ptr, rust_vec_len, data_len),
+72 => wire__crate__api__config_surface__set_config_impl(port, ptr, rust_vec_len, data_len),
+73 => wire__crate__api__config_surface__set_daily_download_cap_impl(port, ptr, rust_vec_len, data_len),
+74 => wire__crate__api__app_surface__set_data_root_impl(port, ptr, rust_vec_len, data_len),
+75 => wire__crate__api__config_surface__set_download_collision_impl(port, ptr, rust_vec_len, data_len),
+76 => wire__crate__api__app_surface__usage_days_impl(port, ptr, rust_vec_len, data_len),
                         _ => unreachable!(),
                     }
 }
@@ -4852,12 +5103,12 @@ fn pde_ffi_dispatcher_sync_impl(
 ) -> flutter_rust_bridge::for_generated::WireSyncRust2DartSse {
     // Codec=Pde (Serialization + dispatch), see doc to use other codecs
     match func_id {
-        51 => wire__crate__api__boundary_lab__echo_caps_impl(ptr, rust_vec_len, data_len),
-        54 => wire__crate__api__app_surface__get_app_capabilities_impl(ptr, rust_vec_len, data_len),
-        60 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
-        62 => wire__crate__api__app_surface__install_panic_hook_impl(ptr, rust_vec_len, data_len),
-        65 => wire__crate__api__boundary_lab__next_page_after_impl(ptr, rust_vec_len, data_len),
-        73 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
+        55 => wire__crate__api__boundary_lab__echo_caps_impl(ptr, rust_vec_len, data_len),
+        58 => wire__crate__api__app_surface__get_app_capabilities_impl(ptr, rust_vec_len, data_len),
+        64 => wire__crate__api__simple__greet_impl(ptr, rust_vec_len, data_len),
+        66 => wire__crate__api__app_surface__install_panic_hook_impl(ptr, rust_vec_len, data_len),
+        69 => wire__crate__api__boundary_lab__next_page_after_impl(ptr, rust_vec_len, data_len),
+        77 => wire__crate__api__vault_surface__vault_status_impl(ptr, rust_vec_len, data_len),
         _ => unreachable!(),
     }
 }
@@ -5187,6 +5438,96 @@ impl flutter_rust_bridge::IntoIntoDart<crate::api::app_surface::ConnectionProfil
     for crate::api::app_surface::ConnectionProfileDto
 {
     fn into_into_dart(self) -> crate::api::app_surface::ConnectionProfileDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::deep_search_surface::DeepSearchEventDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            crate::api::deep_search_surface::DeepSearchEventDto::Progress {
+                pages_walked,
+                objects_seen,
+                new_hits,
+            } => [
+                0.into_dart(),
+                pages_walked.into_into_dart().into_dart(),
+                objects_seen.into_into_dart().into_dart(),
+                new_hits.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::deep_search_surface::DeepSearchEventDto::Done {
+                completed,
+                pages_walked,
+                objects_seen,
+                hits_truncated,
+                page_capped,
+            } => [
+                1.into_dart(),
+                completed.into_into_dart().into_dart(),
+                pages_walked.into_into_dart().into_dart(),
+                objects_seen.into_into_dart().into_dart(),
+                hits_truncated.into_into_dart().into_dart(),
+                page_capped.into_into_dart().into_dart(),
+            ]
+            .into_dart(),
+            crate::api::deep_search_surface::DeepSearchEventDto::Failed { message } => {
+                [2.into_dart(), message.into_into_dart().into_dart()].into_dart()
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::deep_search_surface::DeepSearchEventDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::deep_search_surface::DeepSearchEventDto>
+    for crate::api::deep_search_surface::DeepSearchEventDto
+{
+    fn into_into_dart(self) -> crate::api::deep_search_surface::DeepSearchEventDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::deep_search_surface::DeepSearchStartInfoDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        [self.job_id.into_into_dart().into_dart()].into_dart()
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::deep_search_surface::DeepSearchStartInfoDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::deep_search_surface::DeepSearchStartInfoDto>
+    for crate::api::deep_search_surface::DeepSearchStartInfoDto
+{
+    fn into_into_dart(self) -> crate::api::deep_search_surface::DeepSearchStartInfoDto {
+        self
+    }
+}
+// Codec=Dco (DartCObject based), see doc to use other codecs
+impl flutter_rust_bridge::IntoDart for crate::api::deep_search_surface::DeepSearchStateDto {
+    fn into_dart(self) -> flutter_rust_bridge::for_generated::DartAbi {
+        match self {
+            Self::Running => 0.into_dart(),
+            Self::Complete => 1.into_dart(),
+            Self::Cancelled => 2.into_dart(),
+            Self::Failed => 3.into_dart(),
+            _ => unreachable!(),
+        }
+    }
+}
+impl flutter_rust_bridge::for_generated::IntoDartExceptPrimitive
+    for crate::api::deep_search_surface::DeepSearchStateDto
+{
+}
+impl flutter_rust_bridge::IntoIntoDart<crate::api::deep_search_surface::DeepSearchStateDto>
+    for crate::api::deep_search_surface::DeepSearchStateDto
+{
+    fn into_into_dart(self) -> crate::api::deep_search_surface::DeepSearchStateDto {
         self
     }
 }
@@ -6120,6 +6461,18 @@ impl SseEncode
 
 impl SseEncode
     for StreamSink<
+        crate::api::deep_search_surface::DeepSearchEventDto,
+        flutter_rust_bridge::for_generated::SseCodec,
+    >
+{
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        unimplemented!("")
+    }
+}
+
+impl SseEncode
+    for StreamSink<
         crate::api::boundary_lab::ProgressEvent,
         flutter_rust_bridge::for_generated::SseCodec,
     >
@@ -6310,6 +6663,70 @@ impl SseEncode for crate::api::app_surface::ConnectionProfileDto {
         <Option<String>>::sse_encode(self.allowed_bucket_id, serializer);
         <Option<String>>::sse_encode(self.allowed_bucket_name, serializer);
         <Vec<String>>::sse_encode(self.allowed_bucket_ids, serializer);
+    }
+}
+
+impl SseEncode for crate::api::deep_search_surface::DeepSearchEventDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        match self {
+            crate::api::deep_search_surface::DeepSearchEventDto::Progress {
+                pages_walked,
+                objects_seen,
+                new_hits,
+            } => {
+                <i32>::sse_encode(0, serializer);
+                <u32>::sse_encode(pages_walked, serializer);
+                <u64>::sse_encode(objects_seen, serializer);
+                <Vec<crate::api::browse_surface::SearchHitDto>>::sse_encode(new_hits, serializer);
+            }
+            crate::api::deep_search_surface::DeepSearchEventDto::Done {
+                completed,
+                pages_walked,
+                objects_seen,
+                hits_truncated,
+                page_capped,
+            } => {
+                <i32>::sse_encode(1, serializer);
+                <bool>::sse_encode(completed, serializer);
+                <u32>::sse_encode(pages_walked, serializer);
+                <u64>::sse_encode(objects_seen, serializer);
+                <bool>::sse_encode(hits_truncated, serializer);
+                <bool>::sse_encode(page_capped, serializer);
+            }
+            crate::api::deep_search_surface::DeepSearchEventDto::Failed { message } => {
+                <i32>::sse_encode(2, serializer);
+                <String>::sse_encode(message, serializer);
+            }
+            _ => {
+                unimplemented!("");
+            }
+        }
+    }
+}
+
+impl SseEncode for crate::api::deep_search_surface::DeepSearchStartInfoDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <u64>::sse_encode(self.job_id, serializer);
+    }
+}
+
+impl SseEncode for crate::api::deep_search_surface::DeepSearchStateDto {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        <i32>::sse_encode(
+            match self {
+                crate::api::deep_search_surface::DeepSearchStateDto::Running => 0,
+                crate::api::deep_search_surface::DeepSearchStateDto::Complete => 1,
+                crate::api::deep_search_surface::DeepSearchStateDto::Cancelled => 2,
+                crate::api::deep_search_surface::DeepSearchStateDto::Failed => 3,
+                _ => {
+                    unimplemented!("");
+                }
+            },
+            serializer,
+        );
     }
 }
 
@@ -7104,7 +7521,7 @@ mod io {
     use flutter_rust_bridge::for_generated::byteorder::{
         NativeEndian, ReadBytesExt, WriteBytesExt,
     };
-    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
+    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate
@@ -7188,7 +7605,7 @@ mod web {
     };
     use flutter_rust_bridge::for_generated::wasm_bindgen;
     use flutter_rust_bridge::for_generated::wasm_bindgen::prelude::*;
-    use flutter_rust_bridge::for_generated::{transform_result_dco, Lifetimeable, Lockable};
+    use flutter_rust_bridge::for_generated::{Lifetimeable, Lockable, transform_result_dco};
     use flutter_rust_bridge::{Handler, IntoIntoDart};
 
     // Section: boilerplate
