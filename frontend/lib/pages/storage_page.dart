@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../src/rust/api/browse_surface.dart' as browse;
 import '../state/app_state.dart';
+import '../state/deep_search.dart';
 import '../util/format.dart';
 import '../widgets/download_dialogs.dart';
 import '../widgets/verb_dialogs.dart';
@@ -963,16 +964,47 @@ class _SearchResults extends StatelessWidget {
               style: TextStyle(color: theme.colorScheme.error),
             ),
           ),
+        // T018 s3-UI: the tier-3 walk's live strip — progress, cancel,
+        // honest terminals — rendered only when a deep-search source is
+        // wired at all (the pure-Dart seam today; the bridge later).
+        if (state.deepSearchService != null) _DeepSearchSection(state: state),
         const SizedBox(height: 4),
         Expanded(
           child: hits.isEmpty
               ? Center(
-                  child: Text(
-                    'No cached name contains “${result.query}”. This search '
-                    'only sees what this app has walked before — try the '
-                    'folders, or a deep search (T018 tier 3) to list the '
-                    'whole bucket.',
-                    textAlign: TextAlign.center,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'No cached name contains “${result.query}”. This search '
+                        'only sees what this app has walked before — try the '
+                        'folders, or a deep search (T018 tier 3) to list the '
+                        'whole bucket.',
+                        textAlign: TextAlign.center,
+                      ),
+                      // The tier-3 launcher the sentence above promises:
+                      // walk the whole bucket on B2 and prove presence —
+                      // the only absence proof there is. Hidden while a
+                      // walk runs (the strip owns that state) and in
+                      // non-empty caches (stale-cache deep refresh is an
+                      // s4 placement decision).
+                      if (state.deepSearchPhase == DeepSearchPhase.idle ||
+                          state.deepSearchPhase == DeepSearchPhase.cancelled ||
+                          state.deepSearchPhase == DeepSearchPhase.failed)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: TextButton.icon(
+                            onPressed: () => state.startDeepSearch(
+                              state.selectedBucket!,
+                              result.query,
+                            ),
+                            icon: const Icon(Icons.travel_explore, size: 18),
+                            label: const Text(
+                              'Deep search the whole bucket on B2',
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 )
               : ListView(
@@ -1004,6 +1036,89 @@ class _SearchResults extends StatelessWidget {
                 ),
         ),
       ],
+    );
+  }
+}
+
+/// T018 s3-UI — the tier-3 walk's own strip inside the results card:
+/// per-page progress (cumulative names read, matches so far), a Stop
+/// button (truth still arrives as the service's Done event — this button
+/// only asks), and the honest terminals: finished (with the page/match
+/// ceilings declared when hit), cancelled (nothing committed), failed
+/// (the service's message, verbatim). No indeterminate spinner — the
+/// counters ARE the progress, and pumpAndSettle must settle.
+class _DeepSearchSection extends StatelessWidget {
+  const _DeepSearchSection({required this.state});
+
+  final AppState state;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final done = state.deepSearchDone;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (state.deepSearchError != null)
+            Text(
+              state.deepSearchError!,
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          switch (state.deepSearchPhase) {
+            DeepSearchPhase.idle => const SizedBox.shrink(),
+            DeepSearchPhase.running => Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Deep search running — page ${state.deepSearchPagesWalked}, '
+                    '${state.deepSearchObjectsSeen} names read, '
+                    '${state.deepSearchHits} matches so far.',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                OutlinedButton.icon(
+                  onPressed: state.cancelDeepSearch,
+                  icon: const Icon(Icons.stop, size: 18),
+                  label: const Text('Stop the walk'),
+                ),
+              ],
+            ),
+            DeepSearchPhase.complete => Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Deep search finished — ${done?.objectsSeen ?? 0} names '
+                  'read across ${done?.pagesWalked ?? 0} pages.',
+                ),
+                if (done?.pageCapped ?? false)
+                  Text(
+                    'The walk stopped at its page ceiling — keys beyond it '
+                    'were never searched; everything shown is real, but '
+                    'the bucket has more.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                if (done?.hitsTruncated ?? false)
+                  Text(
+                    'More names matched than the cache holds — the walk '
+                    'stopped at its match cap.',
+                    style: theme.textTheme.bodySmall,
+                  ),
+              ],
+            ),
+            DeepSearchPhase.cancelled => Text(
+              'Deep search cancelled at page ${done?.pagesWalked ?? 0} — '
+              '${done?.objectsSeen ?? 0} names read. Nothing was '
+              'committed; the cache is untouched.',
+            ),
+            DeepSearchPhase.failed => Text(
+              'Deep search failed — ${state.deepSearchError ?? 'unknown'}',
+              style: TextStyle(color: theme.colorScheme.error),
+            ),
+          },
+        ],
+      ),
     );
   }
 }
