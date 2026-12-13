@@ -85,12 +85,13 @@ class AppState extends ChangeNotifier {
   DeepSearchService? deepSearchService;
   DeepSearchPhase deepSearchPhase = DeepSearchPhase.idle;
   int deepSearchPagesWalked = 0;
-  int deepSearchObjectsSeen = 0;
+  /// `u64` from the deep-walk events — `BigInt` per the numbers law.
+  BigInt deepSearchObjectsSeen = BigInt.zero;
   int deepSearchHits = 0;
   DeepSearchDoneD? deepSearchDone;
   String? deepSearchError;
   String? deepSearchQuery;
-  int? _deepSearchJob;
+  BigInt? _deepSearchJob;
   StreamSubscription<DeepSearchEventD>? _deepSearchSub;
 
   // --- T012 slice 2: the transfer engine as a service (D2: Dart is a
@@ -1645,7 +1646,7 @@ class AppState extends ChangeNotifier {
     deepSearchDone = null;
     deepSearchQuery = query;
     deepSearchPagesWalked = 0;
-    deepSearchObjectsSeen = 0;
+    deepSearchObjectsSeen = BigInt.zero;
     deepSearchHits = 0;
     notifyListeners();
     try {
@@ -1669,6 +1670,12 @@ class AppState extends ChangeNotifier {
       return true;
     } on DeepSearchRefused catch (e) {
       deepSearchError = e.message;
+      notifyListeners();
+      return false;
+    } on Object catch (e) {
+      // Not a start refusal (e.g. no live connection): show it and stay
+      // idle — never let a launcher tap crash the shell.
+      deepSearchError = e.toString();
       notifyListeners();
       return false;
     }

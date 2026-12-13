@@ -1089,7 +1089,7 @@ class _DeepSearchSection extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Deep search finished — ${done?.objectsSeen ?? 0} names '
+                  'Deep search finished — ${done?.objectsSeen ?? BigInt.zero} names '
                   'read across ${done?.pagesWalked ?? 0} pages.',
                 ),
                 if (done?.pageCapped ?? false)
@@ -1109,7 +1109,7 @@ class _DeepSearchSection extends StatelessWidget {
             ),
             DeepSearchPhase.cancelled => Text(
               'Deep search cancelled at page ${done?.pagesWalked ?? 0} — '
-              '${done?.objectsSeen ?? 0} names read. Nothing was '
+              '${done?.objectsSeen ?? BigInt.zero} names read. Nothing was '
               'committed; the cache is untouched.',
             ),
             DeepSearchPhase.failed => Text(

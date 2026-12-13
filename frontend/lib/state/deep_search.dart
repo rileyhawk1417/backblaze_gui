@@ -3,12 +3,13 @@ import 'package:backblaze_gui/src/rust/api/browse_surface.dart' as browse;
 
 /// T018 s3-UI — pure-Dart mirror of the Rust deep-search contract
 /// (crates/app-core/src/deep_search.rs). The Flutter UI speaks THIS and
-/// only this; the bridge realization (MethodChannel start, `take_events`
-/// → StreamSink) lands LAST per the co-location and T013 fire-and-forget
-/// cancel laws. Every field below is checked against the Rust source:
-/// progress carries cumulative counters plus ONLY the page's new hits,
-/// exactly one terminal event closes the stream, and the terminal state
-/// is stamped before the terminal event is sent.
+/// only this; the bridge realization (`state/deep_search_bridge.dart`)
+/// carries the bytes. Every field below is checked against the Rust
+/// source: progress carries cumulative counters plus ONLY the page's new
+/// hits, exactly one terminal event closes the stream, and the terminal
+/// state is stamped before the terminal event is sent. `u64` crossings
+/// are `BigInt` per the numbers law (ids and object counts); `u32` page
+/// counts stay `int`.
 
 /// Per-page progress: cumulative counters plus ONLY this page's new hits
 /// (`DeepSearchProgress` in deep_search.rs).
@@ -20,7 +21,8 @@ class DeepSearchProgressD extends DeepSearchEventD {
   });
 
   final int pagesWalked;
-  final int objectsSeen;
+  /// `u64` per the numbers law — the worker walks >5k-bucket key spaces.
+  final BigInt objectsSeen;
   final List<browse.SearchHitDto> newHits;
 }
 
@@ -40,7 +42,8 @@ class DeepSearchDoneD extends DeepSearchEventD {
 
   final bool completed;
   final int pagesWalked;
-  final int objectsSeen;
+  /// `u64` per the numbers law.
+  final BigInt objectsSeen;
   final bool hitsTruncated;
   final bool pageCapped;
 }
@@ -83,7 +86,8 @@ class DeepSearchRefused implements Exception {
 class DeepSearchStartD {
   const DeepSearchStartD({required this.jobId, required this.events});
 
-  final int jobId;
+  /// `u64` per the numbers law.
+  final BigInt jobId;
   final Stream<DeepSearchEventD> events;
 }
 
@@ -96,11 +100,11 @@ abstract class DeepSearchService {
   Future<DeepSearchStartD> start(BucketDto bucket, String query);
 
   /// The job's state (cancel-as-truth reads this, never assumes).
-  Future<DeepSearchStateD> stateOf(int jobId);
+  Future<DeepSearchStateD> stateOf(BigInt jobId);
 
   /// Ask the walk to stop between pages; `false` = no such running job.
   /// The truthful answer still arrives as a Done event on the stream.
-  Future<bool> cancel(int jobId);
+  Future<bool> cancel(BigInt jobId);
 }
 
 /// The UI's phase machine over the service contract: `idle` is the

@@ -11,6 +11,7 @@ import 'pages/storage_page.dart';
 import 'pages/trash_page.dart';
 import 'pages/transfers_page.dart';
 import 'state/app_state.dart';
+import 'state/deep_search_bridge.dart';
 import 'src/rust/api/app_surface.dart' show installPanicHook, setDataRoot;
 import 'src/rust/frb_generated.dart';
 
@@ -79,8 +80,15 @@ class BackblazeGuiApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // T018 s3 bridge — install the deep-search realization at boot. The
+    // service reads the live connection handle at start time; tests stay
+    // inert because they never install it.
+    final appState = AppState();
+    appState.deepSearchService = BridgeDeepSearchService(
+      () => appState.connection,
+    );
     return AppStateScope(
-      notifier: AppState(),
+      notifier: appState,
       child: Builder(
         builder: (context) {
           final state = AppStateScope.of(context, listen: false);
