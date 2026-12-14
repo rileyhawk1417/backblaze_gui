@@ -69,9 +69,15 @@ errors into loud, friendly state instead of a generic sentence.
   b2-client 51 · clippy -D warnings 0 · fmt/analyzer clean. Live reset-convention
   observation still pending (the T028 waiter's 30-min probe is the sensor — recorded
   into the contract doc when it fires).
-- [ ] **Slice 3 (PARKED — user decision):** live caps/usage via the console scrape lane
-  (account email+password in vault, TOTP possible, ToS surface). Only worth touching if
-  the user asks for TRUE account-side numbers; app-counted truth is the default.
+- [ ] **Slice 3 (PARKED indefinitely — user decision 2026-12-10, user owns the thread):** live caps/usage
+  remains out of the app. The lane review (A in-product scrape / B harness-only receipt /
+  C usage-report import) closed WITHOUT a pick: the user confirmed there is NO official or
+  true way to fetch account usage via the native API — anything the app emulates or scrapes
+  is a stale, brittle approximation that cannot beat the dashboard's own metrics, which stay
+  the single source of truth. The user is exploring other approaches on their own; if one
+  materializes it re-opens as a fresh research note here. Until then the s2 card (declared
+  cap + app-counted wire bytes + cap-hit stamp from engine failures) IS the product surface,
+  and the card's honesty line already says app-counted ≠ account-wide.
 - [x] **Docs:** contract doc gains the cap-interaction line's UI sibling (what the app
   shows when the cap wall appears) — LANDED 2026-12-09 under the T028 restore-trust
   bullet; board sweep rides the task-file commit.

@@ -9,7 +9,7 @@
 
 3b. [x] s4 — notification permission at boot LANDED (`03d3241`, notification half of item 6): request when 33+ boots lack the grant, grant logged, fresh boot shows the FGS notification in the shade (`t022-s4/` receipts). Battery half stays open.
 4. [x] Night ledger: emulator pid `338448` (headless, port 5584, swiftshader); app currently running standalone via monkey (flutter-run sessions rebuilt after each native change — pids `340591`→`360840`→`368165`→`371914`→`377569`→`384232` in `var/run/20261209/t022-s{1,3,4}/`; the last session was detached and the app force-stopped/relaunched for the grant re-proof).
-5. [ ] Owe from daytime (unchanged): user owns push decision (~109 ahead), T030 s3 lanes A/B/C, one-pull T030 re-proof on desktop (running app PID 79606 predates T018).
+5. [ ] Owe from daytime (unchanged): user owns push decision, one-pull T030 re-proof on desktop (running app PID 79606 predates T018). ~~T030 s3 lanes~~ → PARKED by the user 2026-12-10 (see T030 task file).
 Why: the POC proved the crossing but the app could not PERSIST on Android (no `$HOME`) — the seam is the first main-build item from POC-c's finding. Suites at landing: flutter 123 · app-core app_dirs+shared green (full app-core suite blocked by the OTHER thread's WIP test, not this slice) · bridge 21+1 · clippy 0 · analyzer clean. Board target updated `eec30c9` T018 tiers, `162f5e0` T022 s1.
 Why: the T028 restore leg died on the account's exhausted daily download cap
 (`b2_copy_file` → 403 `download_cap_exceeded`) and the UI had zero visibility of it.
